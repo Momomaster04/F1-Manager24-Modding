@@ -12,6 +12,7 @@
     {% if slot %}
     <nav class="tabs">
       <a href="{{ url_for('engines', slot=slot) }}" class="{{ 'active' if request.endpoint == 'engines' }}">Engines</a>
+      <a href="{{ url_for('suppliers', slot=slot) }}" class="{{ 'active' if request.endpoint in ('suppliers', 'saved') }}">Suppliers</a>
       <a href="{{ url_for('regulations', slot=slot) }}" class="{{ 'active' if request.endpoint == 'regulations' }}">Regulations</a>
       <a href="{{ url_for('money', slot=slot) }}" class="{{ 'active' if request.endpoint == 'money' }}">Money</a>
     </nav>
@@ -22,7 +23,7 @@
     {% endif %}
   </header>
   <main>
-    {% if slot %}<p class="readonly">Read-only view. Nothing here changes your save.</p>{% endif %}
+    {% if slot and request.endpoint not in ('suppliers', 'saved') %}<p class="readonly">Read-only view. Nothing here changes your save.</p>{% endif %}
     {% block content %}{% endblock %}
   </main>
 </body>

@@ -40,6 +40,7 @@ CREATE TABLE Seasons (SeasonID INTEGER, PrizePool INTEGER, EntryBaseFee INTEGER,
 CREATE TABLE Regulations_NonTechnical_PrizeShare (DistributionSystem INTEGER, FinishPosition INTEGER, PrizeShare REAL);
 CREATE TABLE Board_Payments (SeasonExpectation INTEGER, Budget INTEGER);
 CREATE TABLE Board_SeasonObjectives (TeamID INTEGER, SeasonID INTEGER, TargetPos INTEGER);
+CREATE TABLE Parts_EnginePurchase_MonthlyPayments (TeamID INTEGER, EngineManufacturerID INTEGER, MonthsLeft INTEGER);
 """
 
 
@@ -66,14 +67,16 @@ def make_career_db() -> bytes:
         # Master designs (1-3 Ferrari, 10-12 Renault) and engine copies on each car
         con.executemany("INSERT INTO Parts_Designs VALUES (?, ?, ?)", [
             (1, 1, 0), (2, 1, 1), (3, 1, 2), (10, 5, 0), (11, 5, 1), (12, 5, 2),
-            (100, 6, 0),   # Williams runs a Ferrari copy, but is recorded as Renault
+            (100, 6, 0), (102, 6, 1), (103, 6, 2),  # Williams runs Ferrari parts, but is recorded as Renault
             (101, 32, 0),  # Lamborghini runs a Ferrari copy, recorded as Ferrari
         ])
+        con.executemany("INSERT INTO Parts_EnginePurchase_MonthlyPayments VALUES (?, ?, 3)", [(6, 2), (32, 1)])
         ferrari_engine = [(10, 95), (6, 75), (14, 68)]
         renault_engine = [(10, 80), (6, 100), (14, 73)]
         rows = [(1, s, 0, v) for s, v in ferrari_engine] + [(10, s, 0, v) for s, v in renault_engine]
         rows += [(100, s, 0, v) for s, v in ferrari_engine] + [(101, s, 0, v) for s, v in ferrari_engine]
         rows += [(2, 15, 0, 50), (3, 15, 0, 57), (11, 15, 0, 75), (12, 15, 0, 100)]
+        rows += [(102, 15, 0, 50), (103, 15, 0, 57)]
         con.executemany("INSERT INTO Parts_Designs_StatValues VALUES (?, ?, ?, ?)", rows)
         con.executemany("INSERT INTO Parts_TeamHistory VALUES (2025, ?, ?)", [(1, 1), (5, 2), (6, 2), (32, 1)])
         con.executemany("INSERT INTO Regulations_Enum_Changes VALUES (?, ?, ?, ?, ?, ?)", [
@@ -239,6 +242,115 @@ class PanelTests(unittest.TestCase):
             self.client.get(path)
         self.assertEqual((self.save_dir / "save12.sav").read_bytes(), self.original)
         self.assertEqual(sorted(p.name for p in self.save_dir.iterdir()), ["save12.sav", "settings.sav"])
+
+
+def stats(con, design_id):
+    return sorted(con.execute("SELECT PartStat, Value, UnitValue FROM Parts_Designs_StatValues WHERE DesignID = ?",
+                              (design_id,)).fetchall())
+
+
+class SupplierEditTests(unittest.TestCase):
+    def setUp(self):
+        self.con = open_db()
+
+    def tearDown(self):
+        self.con.close()
+
+    def test_switching_changes_record_payments_and_car_together(self):
+        from f1mod.edits import set_supplier
+        summary = set_supplier(self.con, 6, 2)  # Williams: Ferrari parts on the car -> Renault
+        self.assertEqual(summary[0], "2025 supplier stays Renault")
+        self.assertEqual(self.con.execute("SELECT EngineManufacturer FROM Parts_TeamHistory "
+                                          "WHERE SeasonID = 2025 AND TeamID = 6").fetchone()[0], 2)
+        self.assertEqual(self.con.execute("SELECT EngineManufacturerID FROM Parts_EnginePurchase_MonthlyPayments "
+                                          "WHERE TeamID = 6").fetchone()[0], 2)
+        self.assertEqual(stats(self.con, 100), stats(self.con, 10))
+        self.assertEqual(stats(self.con, 102), stats(self.con, 11))
+        self.assertEqual(stats(self.con, 103), stats(self.con, 12))
+        self.assertEqual(stats(self.con, 10)[0][0], 6)  # the supplier's own designs are untouched
+        self.assertEqual(queries.engines(self.con)["mismatches"], [])
+
+    def test_works_teams_cant_switch(self):
+        from f1mod.edits import set_supplier
+        with self.assertRaises(ValueError):
+            set_supplier(self.con, 5, 1)
+
+    def test_suppliers_page_defaults_to_the_engine_on_the_car(self):
+        teams = {t["team"]: t for t in queries.engines(self.con)["teams"]}
+        self.assertEqual(teams["Williams"]["on_car_id"], 1)
+        self.assertEqual(teams["Williams"]["official_id"], 2)
+        self.assertTrue(teams["Alpine"]["works"])
+        self.assertFalse(teams["Williams"]["works"])
+
+
+class SaveButtonTests(unittest.TestCase):
+    def setUp(self):
+        from f1mod import Save
+        self.Save = Save
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.save_dir, self.backups = root / "SaveGames", root / "backups"
+        self.save_dir.mkdir()
+        self.slot = self.save_dir / "save12.sav"
+        self.slot.write_bytes(make_career_save())
+        (self.save_dir / "save13.sav").write_bytes(make_career_save())
+        self.original = self.slot.read_bytes()
+        self.app = create_app(self.save_dir, backup_dir=self.backups, check_game=False)
+        self.client = self.app.test_client()
+        page = self.client.get("/s/save12/suppliers").get_data(as_text=True)
+        self.token = page.split('name="token" value="')[1].split('"')[0]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_page_preselects_the_car_engines(self):
+        page = self.client.get("/s/save12/suppliers").get_data(as_text=True)
+        williams = page.split('name="team-6"')[1].split("</select>")[0]
+        self.assertIn('value="1" selected', williams)
+        self.assertNotIn('name="team-5"', page)  # works team has no dropdown
+
+    def test_save_writes_the_slot_and_keeps_a_backup(self):
+        response = self.client.post("/s/save12/suppliers", data={"token": self.token, "team-6": "1", "team-32": ""},
+                                    follow_redirects=True)
+        page = response.get_data(as_text=True)
+        self.assertIn("Saved to save12", page)
+        self.assertIn("2025 supplier: Renault → Ferrari", page)
+        self.assertNotEqual(self.slot.read_bytes(), self.original)
+        with self.Save.load(self.slot).read() as con:
+            self.assertEqual(queries.engines(con)["mismatches"], [])
+        backups = list(self.backups.glob("*/save12.sav"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), self.original)
+        self.assertEqual(sorted(p.name for p in self.save_dir.iterdir()), ["save12.sav", "save13.sav"])
+        self.assertEqual(self.Save.load(self.slot).dbs[1:], self.Save.from_bytes(self.original).dbs[1:])
+
+    def test_nothing_to_change_leaves_the_file_alone(self):
+        response = self.client.post("/s/save12/suppliers", data={"token": self.token, "team-6": ""},
+                                    follow_redirects=True)
+        self.assertIn("Nothing to save", response.get_data(as_text=True))
+        self.assertEqual(self.slot.read_bytes(), self.original)
+        self.assertFalse(self.backups.exists())
+
+    def test_save_without_the_page_token_is_refused(self):
+        response = self.client.post("/s/save12/suppliers", data={"team-6": "1"})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.slot.read_bytes(), self.original)
+
+    def test_refuses_while_the_game_runs(self):
+        import f1mod.panel as panel
+        app = create_app(self.save_dir, backup_dir=self.backups, check_game=True)
+        client = app.test_client()
+        token = client.get("/s/save12/suppliers").get_data(as_text=True).split('name="token" value="')[1].split('"')[0]
+        real = panel.game_running
+        panel.game_running = lambda: True
+        try:
+            page = client.post("/s/save12/suppliers", data={"token": token, "team-6": "1"},
+                               follow_redirects=True).get_data(as_text=True)
+        finally:
+            panel.game_running = real
+        self.assertIn("Not saved", page)
+        self.assertIn("Close the game", page)
+        self.assertEqual(self.slot.read_bytes(), self.original)
 
 
 class EmptySlotTests(unittest.TestCase):

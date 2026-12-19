@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Saved · FIA Control{% endblock %}
+{% block content %}
+{% set r = result %}
+{% if r.error %}
+  <h1>Not saved</h1>
+  <section class="warning">
+    <h2>Nothing was changed</h2>
+    <p>{{ r.error }}</p>
+  </section>
+{% elif not r.diffs %}
+  <h1>Nothing to save</h1>
+  <p class="muted">{{ slot }} already matched, so it wasn't touched.</p>
+{% else %}
+  <h1 class="ok-title">Saved to {{ slot }}</h1>
+  <p>Load <strong>{{ slot }}</strong> in the game to see the changes.</p>
+  <section class="card">
+    <h2>What changed</h2>
+    {% for item in r.summary %}
+      <h3>{{ item.team }}</h3>
+      <ul>{% for line in item.changes %}<li>{{ line }}</li>{% endfor %}</ul>
+    {% endfor %}
+  </section>
+  <section class="card">
+    <h2>Safety</h2>
+    <p>The previous version of {{ slot }} is kept in <code>{{ r.backup }}</code>.</p>
+    <details>
+      <summary>Every row changed in the save ({{ r.diffs | length }} table{{ 's' if r.diffs | length != 1 }})</summary>
+      {% for d in r.diffs %}
+        <h3>{{ d.table }}</h3>
+        <table class="diff">
+          {% for row in d.removed %}<tr class="before"><td>before</td><td>{{ row }}</td></tr>{% endfor %}
+          {% for row in d.added %}<tr class="after"><td>after</td><td>{{ row }}</td></tr>{% endfor %}
+        </table>
+      {% endfor %}
+    </details>
+  </section>
+{% endif %}
+<p><a class="btn" href="{{ url_for(r.back, slot=slot) }}">Back</a></p>
+{% endblock %}

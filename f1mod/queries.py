@@ -154,7 +154,9 @@ def engines(con: sqlite3.Connection) -> dict:
     by_id = {m["id"]: m for m in makers}
     from_editor = editor_engines(con)
 
-    mismatches = []
+    colours = team_colours(con)
+    works = {m["works_team"]: m["id"] for m in makers}
+    mismatches, teams = [], []
     for team_id in f1_teams(con):
         row = con.execute("SELECT DesignID FROM Parts_Designs WHERE TeamID = ? AND PartType = ? "
                           "ORDER BY DesignID DESC LIMIT 1", (team_id, ENGINE)).fetchone()
@@ -163,17 +165,21 @@ def engines(con: sqlite3.Connection) -> dict:
         record = official.get(team_id)
         if record in by_id and names[team_id] != by_id[record]["works_team"]:
             by_id[record]["customers"].append(names[team_id])
+        if on_car in by_id:
+            car_engine, source = by_id[on_car]["name"], "game"
+        elif _signature(car_stats) in from_editor:
+            car_engine, source = from_editor[_signature(car_stats)], "editor"
+        else:
+            car_engine, source = "Unrecognised", "unknown"
+        official_name = by_id[record]["name"] if record in by_id else "none"
+        teams.append({"team_id": team_id, "team": names[team_id], "colour": colours.get(team_id, "#888888"),
+                      "official_id": record, "official": official_name,
+                      "on_car_id": on_car if on_car in by_id else None, "on_car": car_engine, "source": source,
+                      "power": car_stats.get(POWER), "works": works.get(names[team_id]) is not None})
         if on_car != record:
-            if on_car in by_id:
-                car_engine, source = by_id[on_car]["name"], "game"
-            elif _signature(car_stats) in from_editor:
-                car_engine, source = from_editor[_signature(car_stats)], "editor"
-            else:
-                car_engine, source = "Unrecognised", "unknown"
-            mismatches.append({"team": names[team_id],
-                               "official": by_id[record]["name"] if record in by_id else "none",
+            mismatches.append({"team": names[team_id], "official": official_name,
                                "on_car": car_engine, "source": source, "power": car_stats.get(POWER)})
-    return {"season": season, "manufacturers": makers, "mismatches": mismatches}
+    return {"season": season, "manufacturers": makers, "mismatches": mismatches, "teams": teams}
 
 
 def regulations(con: sqlite3.Connection) -> dict:

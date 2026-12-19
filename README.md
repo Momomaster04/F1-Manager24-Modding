@@ -12,10 +12,11 @@ The game can't run new logic, so the tool works on the save file between session
 - Editing engine stats. Raising Renault's power rating from 80 to 90 showed up as 90 in game.
 - A map of the save's engine and supplier tables: [docs/db-map.md](docs/db-map.md)
 - A safe pipeline: automatic backups, a refusal to write while the game runs, and a table-by-table change report for every edit
-- A local control panel in the browser (view-only for now) showing engines, regulations and money for any career save
+- A local control panel in the browser showing engines, regulations and money for any career save
+- Engine supplier changes from the panel with one-click save. The supplier record, the engine payments and the car's engine, ERS and gearbox stats change together, so they never disagree. The game closed check, a backup and a change report are automatic.
 
 **In progress:**
-- Editing from the control panel, within the game's own limits: prize money, board payments, cost cap, wind tunnel and CFD hours, points, engine stats and more
+- More editing from the control panel, within the game's own limits: prize money, board payments, cost cap, wind tunnel and CFD hours, points, engine stats and more
 
 **Planned:**
 - A development model: hidden traits for each manufacturer (R&D strength, budget, risk-taking), random gains each development window, and diminishing returns so the field converges
@@ -64,7 +65,9 @@ python tools/install.py work/save_edited.sav save12 work/backups
 python -m f1mod.panel --label save12="Test save"
 ```
 
-Then open http://127.0.0.1:5000. It lists the career saves in your save folder and shows each one's engines, regulations and money. It only runs on your own machine and only reads saves. Use `--save-dir` to point it at another folder.
+Then open http://127.0.0.1:5000. It lists the career saves in your save folder and shows each one's engines, suppliers, regulations and money. It only runs on your own machine.
+
+Pages that change a save have a **Save** button. Saving refuses while the game is running, keeps a copy of the save first (in `work/backups`, or `--backup-dir`), checks the edited database, writes it back into the same slot and shows exactly what changed. Then you load that save in game. Use `--save-dir` to point the panel at another folder.
 
 ### Package
 

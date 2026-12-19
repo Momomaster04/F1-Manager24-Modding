@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Suppliers · FIA Control{% endblock %}
+{% block content %}
+<h1>Engine suppliers <span class="muted">· {{ data.season }}</span></h1>
+<p class="muted">Pick each team's engine. Saving changes three things together, so they always match: the supplier shown in game, who the team's remaining engine payments go to, and the engine, ERS and gearbox stats on the car.</p>
+
+<form method="post" id="suppliers-form">
+  <input type="hidden" name="token" value="{{ token }}">
+  <section class="card">
+    <div class="toolbar">
+      <button type="button" class="btn" data-preset="car">Match the engines on the cars (real-life)</button>
+      <button type="button" class="btn" data-preset="official">Keep the game's suppliers</button>
+    </div>
+    <table class="suppliers">
+      <thead><tr><th>Team</th><th>Supplier in game</th><th>Engine on the car</th><th>Engine for {{ data.season }}</th></tr></thead>
+      <tbody>
+      {% for t in data.teams %}
+        <tr data-team="{{ t.team }}" data-official="{{ t.official_id or '' }}" data-car="{{ t.on_car_id or '' }}"
+            data-official-name="{{ t.official }}" data-car-name="{{ t.on_car }}">
+          <td><span class="team"><i style="background: {{ t.colour }}"></i>{{ t.team }}</span></td>
+          <td>{{ t.official }}</td>
+          <td>{{ t.on_car }}{% if t.source == 'editor' %} <span class="badge">editor engine</span>{% endif %}</td>
+          <td>
+            {% if t.works %}
+              <span class="muted">{{ t.official }} (works team)</span>
+            {% else %}
+              <select name="team-{{ t.team_id }}">
+                <option value="">Leave as is</option>
+                {% for m in data.manufacturers %}
+                <option value="{{ m.id }}" {{ 'selected' if t.on_car_id == m.id }}>{{ m.name }}</option>
+                {% endfor %}
+              </select>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card save-box">
+    <h2>Changes to save</h2>
+    <ul id="pending"></ul>
+    <p id="nothing" class="empty">Nothing to change. Every team already matches.</p>
+    <p class="muted">Close the game before saving. A copy of {{ slot }} is kept first, so nothing is lost.</p>
+    <button type="submit" class="btn primary" id="save-btn">Save to {{ slot }}</button>
+  </section>
+</form>
+
+<script>
+(function () {
+  const rows = [...document.querySelectorAll("tr[data-team]")].filter(r => r.querySelector("select"));
+  const pending = document.getElementById("pending");
+  const nothing = document.getElementById("nothing");
+  const button = document.getElementById("save-btn");
+
+  function refresh() {
+    pending.innerHTML = "";
+    let count = 0;
+    for (const row of rows) {
+      const select = row.querySelector("select");
+      row.classList.remove("pending-row");
+      if (!select.value) continue;
+      const name = select.options[select.selectedIndex].text;
+      const parts = [];
+      if (select.value !== row.dataset.official) parts.push(`supplier ${row.dataset.officialName} → ${name}`);
+      if (select.value !== row.dataset.car) parts.push(`car engine ${row.dataset.carName} → ${name}`);
+      if (!parts.length) continue;
+      count++;
+      row.classList.add("pending-row");
+      const li = document.createElement("li");
+      li.innerHTML = `<strong></strong>: ${parts.join(", ")}`;
+      li.querySelector("strong").textContent = row.dataset.team;
+      pending.appendChild(li);
+    }
+    nothing.hidden = count > 0;
+    button.disabled = count === 0;
+  }
+
+  document.querySelectorAll("[data-preset]").forEach(btn => btn.addEventListener("click", () => {
+    for (const row of rows) {
+      const want = btn.dataset.preset === "car" ? row.dataset.car : row.dataset.official;
+      row.querySelector("select").value = want || "";
+    }
+    refresh();
+  }));
+  rows.forEach(row => row.querySelector("select").addEventListener("change", refresh));
+  refresh();
+})();
+</script>
+{% endblock %}
