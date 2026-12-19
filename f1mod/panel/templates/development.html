@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Development · FIA Control{% endblock %}
+{% block content %}
+<h1>Engine development</h1>
+<p class="muted">
+  Every manufacturer develops its own engine, driven by its traits and some luck.
+  The works team races with each upgrade straight away; customer teams get it at the next run.
+</p>
+
+<section class="card">
+  <h2>Run development</h2>
+  <p>
+    {% if data.has_run %}{{ data.races }} race{{ 's' if data.races != 1 }} finished since the last run.
+    {% else %}No development run yet in this career. {{ data.races }} race{{ 's' if data.races != 1 }} finished this season.{% endif %}
+    A run every 4–6 races feels about right.
+  </p>
+  {% if data.behind %}
+  <p class="muted">Customers waiting for the last upgrade, who get it in this run:
+    {{ data.behind | map(attribute='team') | join(', ') }}.</p>
+  {% endif %}
+  <h3>Preview of this run</h3>
+  <div class="dev-preview">
+    {% for m in data.preview %}
+    <div>
+      <h4>{{ m.name }}</h4>
+      {% if m.changes %}
+      <ul>
+        {% for c in m.changes %}
+        <li class="{{ 'loss' if c.after < c.before else '' }}">{{ c.label }}: {{ '%g' % c.before }} → {{ '%g' % c.after }}{% if c.note %} <span class="tag">{{ c.note }}</span>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="empty">No gains this run</p>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <form method="post" action="{{ url_for('development_run', slot=slot) }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="seed" value="{{ seed }}">
+    <p class="muted">Close the game before saving. A copy of {{ slot }} is kept first, so nothing is lost.
+      Don't like this result? Reload the page for a different roll.</p>
+    <button type="submit" class="btn primary">Save this run to {{ slot }}</button>
+    <a class="btn" href="{{ url_for('development_page', slot=slot) }}">Roll again</a>
+  </form>
+</section>
+
+<h2>Manufacturer traits</h2>
+<p class="muted">1–10. {% for t in trait_names %}<strong>{{ trait_labels[t] }}</strong>: {{ trait_help[t] | lower }}{{ '. ' if not loop.last else '.' }}{% endfor %}</p>
+<form method="post" id="edit-form">
+<input type="hidden" name="token" value="{{ token }}">
+<table class="data">
+  <thead><tr><th>Manufacturer</th>{% for t in trait_names %}<th>{{ trait_labels[t] }}</th>{% endfor %}</tr></thead>
+  <tbody>
+    {% for maker_id, name, _ in data.makers %}
+    <tr>
+      <td>{{ name }}</td>
+      {% for t in trait_names %}
+      <td><input type="number" min="1" max="10" step="1" name="trait-{{ maker_id }}-{{ t }}"
+                 value="{{ data.traits[maker_id][t] }}" data-label="{{ name }} {{ trait_labels[t] | lower }}"></td>
+      {% endfor %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% include "_savebox.html" %}
+</form>
+
+<h2>Development history</h2>
+{% if data.history %}
+  {% for run in data.history %}
+  <details class="card" {{ 'open' if loop.first }}>
+    <summary>Run {{ run.run }} · {{ run.season }}</summary>
+    <table class="data">
+      <thead><tr><th>Manufacturer</th><th>Stat</th><th>Before</th><th>After</th><th></th></tr></thead>
+      <tbody>
+        {% for r in run.rows %}
+        <tr><td>{{ r.maker }}</td><td>{{ r.label }}</td>
+            <td>{{ '%g' % r.before if r.before is not none else '' }}</td>
+            <td>{{ '%g' % r.after if r.after is not none else '' }}</td><td class="muted">{{ r.note or '' }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </details>
+  {% endfor %}
+{% else %}
+  <p class="empty">No runs yet.</p>
+{% endif %}
+{% endblock %}

@@ -153,6 +153,17 @@ def engines(con: sqlite3.Connection) -> dict:
         })
     by_id = {m["id"]: m for m in makers}
     from_editor = editor_engines(con)
+    # Customers get each development upgrade one run late, so until then their engine matches
+    # their supplier's engine as it was before the last run.
+    before_last_run = {}
+    if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'F1Mod_DevelopmentLog'").fetchone():
+        last = con.execute("SELECT MAX(RunID) FROM F1Mod_DevelopmentLog").fetchone()[0]
+        for m in makers:
+            stats = {POWER: m["power"], FUEL_EFFICIENCY: m["fuel_efficiency"], OPERATIONAL_RANGE: m["operational_range"]}
+            for stat, before in con.execute("SELECT PartStat, Before FROM F1Mod_DevelopmentLog WHERE RunID = ? "
+                                            "AND ManufacturerID = ? AND PartType = ?", (last, m["id"], ENGINE)):
+                stats[stat] = before
+            before_last_run[_signature(stats)] = m["id"]
 
     colours = team_colours(con)
     works = {m["works_team"]: m["id"] for m in makers}
@@ -163,9 +174,14 @@ def engines(con: sqlite3.Connection) -> dict:
         car_stats = _stat_values(con, row[0]) if row else {}
         on_car = signature_to_maker.get(_signature(car_stats)) if row else None
         record = official.get(team_id)
+        waiting = on_car is None and row is not None and before_last_run.get(_signature(car_stats)) == record
+        if waiting:
+            on_car = record
         if record in by_id and names[team_id] != by_id[record]["works_team"]:
             by_id[record]["customers"].append(names[team_id])
-        if on_car in by_id:
+        if waiting:
+            car_engine, source = by_id[on_car]["name"], "waiting"
+        elif on_car in by_id:
             car_engine, source = by_id[on_car]["name"], "game"
         elif _signature(car_stats) in from_editor:
             car_engine, source = from_editor[_signature(car_stats)], "editor"

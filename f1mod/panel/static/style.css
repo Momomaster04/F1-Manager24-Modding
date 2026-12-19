@@ -143,6 +143,11 @@ tfoot td { font-weight: 600; }
 .editable-stat > span { grid-area: label; }
 .editable-stat > input, .editable-stat > strong { grid-area: input; }
 .editable-stat > .bar { grid-area: bar; }
+.dev-preview { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.dev-preview h4 { margin: 0 0 6px; }
+.dev-preview ul { margin: 0; padding-left: 18px; }
+.dev-preview li.loss { color: #ff8080; }
+table.data input[type=number] { width: 56px; }
 .editable-stat input { width: 64px; text-align: right; padding: 3px 6px; }
 .save-box .btn + .btn { margin-left: 8px; }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }

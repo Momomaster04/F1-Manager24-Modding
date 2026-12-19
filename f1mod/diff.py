@@ -24,8 +24,9 @@ def diff_databases(before: sqlite3.Connection, after: sqlite3.Connection) -> lis
         if a != b:
             diffs.append(TableDiff(t, sorted(a - b, key=repr), sorted(b - a, key=repr)))
     for t in sorted(after_tables - set(tables)):
-        if not t.startswith("sqlite_"):
-            diffs.append(TableDiff(t, [], sorted(after.execute(f'SELECT * FROM "{t}"').fetchall(), key=repr)))
+        rows = [] if t.startswith("sqlite_") else after.execute(f'SELECT * FROM "{t}"').fetchall()
+        if rows:  # a new table that's still empty changes nothing
+            diffs.append(TableDiff(t, [], sorted(rows, key=repr)))
     return diffs
 
 

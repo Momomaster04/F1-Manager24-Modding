@@ -41,6 +41,7 @@ CREATE TABLE Regulations_NonTechnical_PrizeShare (DistributionSystem INTEGER, Fi
 CREATE TABLE Board_Payments (SeasonExpectation INTEGER, Budget INTEGER);
 CREATE TABLE Board_SeasonObjectives (TeamID INTEGER, SeasonID INTEGER, TargetPos INTEGER);
 CREATE TABLE Parts_EnginePurchase_MonthlyPayments (TeamID INTEGER, EngineManufacturerID INTEGER, MonthsLeft INTEGER);
+CREATE TABLE Races (RaceID INTEGER, SeasonID INTEGER, Day INTEGER, State INTEGER);
 """
 
 
@@ -109,6 +110,8 @@ def make_career_db() -> bytes:
                         [(1, 1, 0.6), (1, 2, 0.4), (2, 1, 0.5), (2, 2, 0.5)])
         con.executemany("INSERT INTO Board_Payments VALUES (?, ?)", [(1, 70_000_000), (7, 55_000_000)])
         con.execute("INSERT INTO Board_SeasonObjectives VALUES (5, 2025, 7)")
+        con.executemany("INSERT INTO Races VALUES (?, 2025, ?, ?)",
+                        [(1, 45800, 2), (2, 45830, 2), (3, 45860, 2), (4, 45900, 0)])
         con.commit()
         con.close()
         return path.read_bytes()
@@ -463,7 +466,7 @@ class EditPageTests(unittest.TestCase):
             return con.execute(sql).fetchone()[0]
 
     def test_unchanged_pages_save_nothing(self):
-        for page in ("money", "regulations", "suppliers", "engines"):
+        for page in ("money", "regulations", "suppliers", "engines", "development"):
             values = form_values(self.client.get(f"/s/save12/{page}").get_data(as_text=True))
             if page == "suppliers":
                 values = {k: "" if k.startswith("team-") else v for k, v in values.items()}
@@ -512,10 +515,103 @@ class EditPageTests(unittest.TestCase):
         self.assertEqual(self.read("SELECT UnitValue FROM Parts_Designs_StatValues WHERE DesignID = 1 "
                                    "AND PartStat = 10"), 95)  # Ferrari untouched
 
+    def test_development_run_saves_what_the_preview_showed(self):
+        page = self.client.get("/s/save12/development").get_data(as_text=True)
+        self.assertIn("3 races finished this season", page)
+        values = form_values(page)
+        from f1mod import development
+        with self.Save.load(self.slot).read() as con:
+            preview = development.plan_run(con, int(values["seed"]))
+        out = self.client.post("/s/save12/development/run", data={"token": values["token"], "seed": values["seed"]},
+                               follow_redirects=True).get_data(as_text=True)
+        self.assertIn("Saved to save12", out)
+        with self.Save.load(self.slot).read() as con:
+            for maker_id, _, masters in development.makers(con):
+                for c in next(p for p in preview if p["maker_id"] == maker_id)["changes"]:
+                    got = con.execute("SELECT UnitValue FROM Parts_Designs_StatValues WHERE DesignID = ? "
+                                      "AND PartStat = ?", (masters[c["part_type"]], c["stat"])).fetchone()[0]
+                    self.assertAlmostEqual(got, c["after"])
+            self.assertEqual(development.races_since_last_run(con)[0], 0)
+        self.assertIn("Run 1", self.client.get("/s/save12/development").get_data(as_text=True))
+
+    def test_trait_edit_saves(self):
+        out = self.submit("development", **{"trait-2-RnD": "10"})
+        self.assertIn("R&amp;D strength: 5 → 10", out)
+        self.assertEqual(self.read("SELECT RnD FROM F1Mod_EngineTraits WHERE ManufacturerID = 2"), 10)
+        out = self.submit("development", **{"trait-2-Risk": "11"})
+        self.assertIn("Not saved", out)
+
     def test_typo_saves_nothing(self):
         result = self.submit("money", **{"prize_pool": "lots"})
         self.assertIn("isn&#39;t a number", result)
         self.assertEqual(self.slot.read_bytes(), self.original)
+
+
+class DevelopmentModelTests(unittest.TestCase):
+    def setUp(self):
+        from f1mod import development
+        self.dev = development
+        self.con = open_db()
+
+    def unit(self, design, stat):
+        return self.con.execute("SELECT UnitValue, Value FROM Parts_Designs_StatValues WHERE DesignID = ? "
+                                "AND PartStat = ?", (design, stat)).fetchone()
+
+    def test_same_seed_same_result(self):
+        self.assertEqual(self.dev.plan_run(self.con, 7), self.dev.plan_run(self.con, 7))
+
+    def test_stats_stay_in_range_and_gains_shrink_near_100(self):
+        gains_low, gains_high = [], []
+        for seed in range(300):
+            for m in self.dev.plan_run(self.con, seed):
+                for c in m["changes"]:
+                    self.assertTrue(0 <= c["after"] <= 100)
+                    if not c["note"] and c["stat"] == 10:
+                        (gains_high if c["before"] >= 95 else gains_low).append(c["after"] - c["before"])
+        # Ferrari power starts at 95, Renault's at 80: the one near the top gains much less
+        self.assertLess(sum(gains_high) / len(gains_high), sum(gains_low) / len(gains_low) / 2)
+
+    def test_works_first_customers_next_run(self):
+        self.dev.set_traits(self.con, 2, {"RnD": 10, "Budget": 10})
+        # Williams is recorded as Renault but carries Ferrari parts: catching up copies Renault's exactly
+        self.con.execute("UPDATE Parts_Designs_StatValues SET Value = 750 WHERE DesignID = 1 AND PartStat = 10")
+        self.con.execute("UPDATE Parts_Designs_StatValues SET Value = 0 WHERE DesignID = 10 AND PartStat = 10")
+        self.dev.set_traits(self.con, 2, {"Budget": 1, "RnD": 1})
+        self.dev.apply_run(self.con, 0)
+        self.assertEqual(self.unit(100, 10), (80, 0))
+        self.dev.set_traits(self.con, 2, {"RnD": 10, "Budget": 10})
+        self.con.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 80, Value = 0 WHERE DesignID IN (10, 100) "
+                         "AND PartStat = 10")
+        seed = next(s for s in range(100) if any(c["stat"] == 10 for m in self.dev.plan_run(self.con, s)
+                                                 if m["maker_id"] == 2 for c in m["changes"]))
+        before = self.unit(100, 10)
+        self.dev.apply_run(self.con, seed)
+        renault_power = self.unit(10, 10)
+        self.assertGreater(renault_power[0], 80)
+        # the internal score moves with the shown value: 50 per point of power
+        self.assertAlmostEqual(renault_power[1], (renault_power[0] - 80) * 50)
+        self.assertEqual(self.unit(100, 10), before)  # Williams (Renault customer) not yet
+        self.assertIn({"team": "Williams", "maker": "Renault"}, self.dev.customers_behind(self.con))
+        williams = next(t for t in queries.engines(self.con)["teams"] if t["team"] == "Williams")
+        self.assertEqual((williams["on_car"], williams["source"]), ("Renault", "waiting"))
+        self.assertNotIn("Williams", [m["team"] for m in queries.engines(self.con)["mismatches"]])
+        groups = self.dev.apply_run(self.con, seed + 1)
+        self.assertEqual(self.unit(100, 10)[0], renault_power[0])  # caught up
+        self.assertIn("Williams now has Renault's upgrade from the last run", groups[0]["changes"])
+
+    def test_runs_are_logged(self):
+        self.dev.apply_run(self.con, 1)
+        self.dev.apply_run(self.con, 2)
+        runs = self.dev.history(self.con)
+        self.assertEqual([r["run"] for r in runs], [2, 1])
+        self.assertEqual({r["maker"] for r in runs[0]["rows"]}, {"Ferrari", "Renault"})
+
+    def test_traits_checked(self):
+        with self.assertRaises(ValueError):
+            self.dev.set_traits(self.con, 1, {"Risk": 0})
+        with self.assertRaises(ValueError):
+            self.dev.set_traits(self.con, 99, {"Risk": 5})
+        self.assertEqual(self.dev.set_traits(self.con, 1, {"Risk": 5}), [])  # Ferrari's default already
 
 
 class EmptySlotTests(unittest.TestCase):

@@ -8,7 +8,7 @@ from typing import Callable
 
 from flask import Flask, abort, redirect, render_template, request, url_for
 
-from .. import edits, queries
+from .. import development, edits, queries
 from ..diff import diff_databases
 from ..safety import GameRunningError, game_running, install_save
 from ..savefile import Save
@@ -143,6 +143,43 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             return groups
 
         return save_and_report(slot, change, "engines")
+
+    @app.route("/s/<slot>/development", methods=["GET", "POST"])
+    def development_page(slot):
+        if request.method == "GET":
+            seed = secrets.randbelow(2**31)
+
+            def view(con):
+                races, last_day = development.races_since_last_run(con)
+                return {"traits": development.get_traits(con), "makers": development.makers(con),
+                        "preview": development.plan_run(con, seed), "behind": development.customers_behind(con),
+                        "races": races, "has_run": last_day is not None, "history": development.history(con)}
+            return page("development.html", slot, view, seed=seed, trait_names=development.TRAITS,
+                        trait_labels=development.TRAIT_LABELS, trait_help=development.TRAIT_HELP)
+        form = request.form
+
+        def change(con):
+            groups = []
+            for maker_id, name, _ in development.makers(con):
+                values = {}
+                for trait in development.TRAITS:
+                    raw = form.get(f"trait-{maker_id}-{trait}", "").strip()
+                    if raw:
+                        values[trait] = parse_number(raw, f"{name} {development.TRAIT_LABELS[trait]}")
+                changes = development.set_traits(con, maker_id, values)
+                if changes:
+                    groups.append({"heading": f"{name} traits", "changes": changes})
+            return groups
+
+        return save_and_report(slot, change, "development_page")
+
+    @app.route("/s/<slot>/development/run", methods=["POST"])
+    def development_run(slot):
+        try:
+            seed = int(request.form.get("seed", ""))
+        except ValueError:
+            abort(400)
+        return save_and_report(slot, lambda con: development.apply_run(con, seed), "development_page")
 
     @app.route("/s/<slot>/suppliers", methods=["GET", "POST"])
     def suppliers(slot):
