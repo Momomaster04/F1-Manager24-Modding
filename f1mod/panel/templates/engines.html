@@ -5,16 +5,23 @@
 
 {% if data.mismatches %}
 <section class="warning">
-  <h2>Engines that don't match the supplier record</h2>
-  <p>These cars carry a different engine from their official {{ data.season }} supplier. The game may switch them back at the next season.</p>
+  <h2>Cars whose engine doesn't match their supplier</h2>
+  <p>The game keeps two separate things: who a team's <strong>supplier</strong> is (the name shown in game and who gets paid) and the <strong>engine stats on the car</strong> (what it actually races with). For these teams they disagree, usually because an editor changed the car's stats. Edits like this have been lost at season changes, which suggests the game rebuilds customer engines from their supplier then (not yet confirmed).</p>
   <table>
-    <thead><tr><th>Team</th><th>Official supplier</th><th>Engine on the car</th></tr></thead>
+    <thead><tr><th>Team</th><th>Official supplier</th><th>Engine stats on the car</th><th>Power</th></tr></thead>
     <tbody>
     {% for m in data.mismatches %}
-      <tr><td>{{ m.team }}</td><td>{{ m.official }}</td><td>{{ m.on_car }}</td></tr>
+      <tr>
+        <td>{{ m.team }}</td><td>{{ m.official }}</td>
+        <td>{{ m.on_car }}{% if m.source == 'editor' %} <span class="badge">editor engine</span>{% endif %}</td>
+        <td>{{ '%g' % m.power if m.power is not none else '–' }}</td>
+      </tr>
     {% endfor %}
     </tbody>
   </table>
+  {% if data.mismatches | selectattr('source', 'equalto', 'editor') | list %}
+  <p class="muted">An <em>editor engine</em> is one added with f1dbeditor.com. The game only has 4 engine slots, so it doesn't know these engines exist. It just sees the stats on the car.</p>
+  {% endif %}
 </section>
 {% endif %}
 

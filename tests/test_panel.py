@@ -145,7 +145,24 @@ class QueryTests(unittest.TestCase):
         self.assertEqual(renault["works_team"], "Alpine")
         self.assertEqual(renault["customers"], ["Williams"])  # the works team isn't its own customer
         self.assertEqual(ferrari["customers"], ["Lamborghini Racing"])
-        self.assertEqual(data["mismatches"], [{"team": "Williams", "official": "Renault", "on_car": "Ferrari"}])
+        self.assertEqual(data["mismatches"], [{"team": "Williams", "official": "Renault", "on_car": "Ferrari",
+                                               "source": "game", "power": 95}])
+
+    def test_editor_engines_are_named(self):
+        self.con.executescript("""
+            CREATE TABLE Custom_Engines_List (engineId INTEGER, name TEXT);
+            CREATE TABLE Custom_Engines_Stats (engineId INTEGER, designId INTEGER, partStat INTEGER,
+                                               unitValue REAL, Value REAL);
+            INSERT INTO Custom_Engines_List VALUES (17, 'Audi');
+            INSERT INTO Custom_Engines_Stats VALUES (17, 17, 10, 67.2, 0), (17, 17, 6, 57.9, 0),
+                                                    (17, 17, 14, 43, 0), (17, 18, 15, 50, 0);
+            UPDATE Parts_Designs_StatValues SET UnitValue = 67.2 WHERE DesignID = 101 AND PartStat = 10;
+            UPDATE Parts_Designs_StatValues SET UnitValue = 57.9 WHERE DesignID = 101 AND PartStat = 6;
+            UPDATE Parts_Designs_StatValues SET UnitValue = 43 WHERE DesignID = 101 AND PartStat = 14;
+        """)
+        lambo = [m for m in queries.engines(self.con)["mismatches"] if m["team"] == "Lamborghini Racing"]
+        self.assertEqual(lambo, [{"team": "Lamborghini Racing", "official": "Ferrari", "on_car": "Audi",
+                                  "source": "editor", "power": 67.2}])
 
     def test_regulations(self):
         data = queries.regulations(self.con)
@@ -189,12 +206,23 @@ class PanelTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_save_list_shows_careers_only(self):
+    def test_save_list(self):
+        (self.save_dir / "player.sav").write_bytes(b"GVAS game settings")
         page = self.client.get("/").get_data(as_text=True)
         self.assertIn("save12", page)
         self.assertIn("Test save", page)
         self.assertIn("Alpine", page)
-        self.assertNotIn("settings", page)
+        self.assertNotIn("player", page)  # the game's own settings file is left out
+        self.assertIn("couldn't read", page)  # a broken save is listed with the reason, not hidden
+        self.assertIn("<strong>settings</strong>", page)
+
+    def test_save_with_an_empty_snapshot_slot(self):
+        db = make_career_db()
+        compressed = zlib.compress(db * 2, 6)
+        data = b"GVAS" + bytes(60) + struct.pack("<4I", len(compressed), len(db), len(db), 0) + compressed
+        (self.save_dir / "save10.sav").write_bytes(data)
+        self.assertIn("save10", self.client.get("/").get_data(as_text=True))
+        self.assertEqual(self.client.get("/s/save10/engines").status_code, 200)
 
     def test_every_page_renders(self):
         for path, expected in (("engines", "Renault"), ("regulations", "Sidepods"), ("money", "-$26.6M")):
@@ -211,6 +239,20 @@ class PanelTests(unittest.TestCase):
             self.client.get(path)
         self.assertEqual((self.save_dir / "save12.sav").read_bytes(), self.original)
         self.assertEqual(sorted(p.name for p in self.save_dir.iterdir()), ["save12.sav", "settings.sav"])
+
+
+class EmptySlotTests(unittest.TestCase):
+    def test_empty_snapshot_round_trips_and_cant_be_opened(self):
+        from f1mod import Save
+        db = make_career_db()
+        compressed = zlib.compress(db * 2, 6)
+        data = b"GVAS" + bytes(60) + struct.pack("<4I", len(compressed), len(db), len(db), 0) + compressed
+        save = Save.from_bytes(data)
+        self.assertEqual(save.dbs[2], b"")
+        self.assertEqual(save.to_bytes(), data)
+        with self.assertRaises(ValueError):
+            with save.read(3):
+                pass
 
 
 if __name__ == "__main__":

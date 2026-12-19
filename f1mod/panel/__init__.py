@@ -9,21 +9,28 @@ from .. import queries
 from ..savefile import Save
 
 
-def list_saves(save_dir: Path, cache: dict) -> list[dict]:
-    """Every career save in the folder, newest first. Files that aren't career saves are skipped."""
-    saves = []
+NOT_CAREERS = {"player", "customisation", "scenario"}  # the game's settings files, not careers
+
+
+def list_saves(save_dir: Path, cache: dict) -> tuple[list[dict], list[dict]]:
+    """Career saves in the folder, newest first, plus any .sav that couldn't be read and why."""
+    saves, unreadable = [], []
     for path in save_dir.glob("*.sav"):
+        if path.stem in NOT_CAREERS:
+            continue
         mtime = path.stat().st_mtime
         key = (path.name, mtime)
         if key not in cache:
             try:
                 with Save.load(path).read() as con:
                     cache[key] = queries.summary(con)
-            except Exception:
-                cache[key] = None
-        if cache[key]:
+            except Exception as e:
+                cache[key] = str(e) or type(e).__name__
+        if isinstance(cache[key], dict):
             saves.append({"slot": path.stem, "mtime": mtime, **cache[key]})
-    return sorted(saves, key=lambda s: s["mtime"], reverse=True)
+        else:
+            unreadable.append({"slot": path.stem, "reason": cache[key]})
+    return sorted(saves, key=lambda s: s["mtime"], reverse=True), sorted(unreadable, key=lambda s: s["slot"])
 
 
 def create_app(save_dir: Path | str, labels: dict[str, str] | None = None) -> Flask:
@@ -35,7 +42,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None) -> Fl
     app.jinja_env.filters["pct"] = lambda v: f"{v * 100:.1f}%"
 
     def open_save(slot: str) -> tuple[Save, dict]:
-        saves = {s["slot"]: s for s in list_saves(save_dir, summaries)}
+        saves = {s["slot"]: s for s in list_saves(save_dir, summaries)[0]}
         if slot not in saves:
             abort(404)
         return Save.load(save_dir / f"{slot}.sav"), saves[slot]
@@ -48,7 +55,8 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None) -> Fl
 
     @app.route("/")
     def index():
-        return render_template("saves.html", saves=list_saves(save_dir, summaries), labels=labels,
+        saves, unreadable = list_saves(save_dir, summaries)
+        return render_template("saves.html", saves=saves, unreadable=unreadable, labels=labels,
                                save_dir=save_dir)
 
     @app.route("/s/<slot>/")

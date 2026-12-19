@@ -18,4 +18,12 @@
 {% else %}
 <p class="empty">No career saves found in this folder.</p>
 {% endif %}
+{% if unreadable %}
+<section class="warning" style="margin-top: 24px">
+  <h2>Saves the panel couldn't read</h2>
+  <ul>
+    {% for u in unreadable %}<li><strong>{{ u.slot }}</strong>: {{ u.reason }}</li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
 {% endblock %}

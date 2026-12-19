@@ -48,8 +48,11 @@ class Save:
     def __init__(self, header: bytes, dbs: list[bytes]):
         if len(dbs) != DB_COUNT:
             raise ValueError(f"expected {DB_COUNT} databases, got {len(dbs)}")
-        for i, db in enumerate(dbs, 1):
-            if not db.startswith(SQLITE_MAGIC):
+        if not dbs[0].startswith(SQLITE_MAGIC):
+            raise ValueError("database 1 (the live career) is not SQLite")
+        for i, db in enumerate(dbs[1:], 2):
+            # Older saves can have an empty snapshot slot that the game hasn't filled yet.
+            if db and not db.startswith(SQLITE_MAGIC):
                 raise ValueError(f"database {i} is not SQLite")
         self.header = header
         self.dbs = list(dbs)
@@ -89,10 +92,16 @@ class Save:
         out_dir.mkdir(parents=True, exist_ok=True)
         paths = []
         for i, db in enumerate(self.dbs, 1):
+            if not db:
+                continue
             path = out_dir / f"{stem}_db{i}.sqlite"
             path.write_bytes(db)
             paths.append(path)
         return paths
+
+    def _require(self, index: int) -> None:
+        if not self.dbs[index - 1]:
+            raise ValueError(f"database {index} is empty in this save")
 
     @contextmanager
     def edit(self, index: int = 1) -> Iterator[sqlite3.Connection]:
@@ -101,6 +110,7 @@ class Save:
         Changes are committed and stored back into this Save when the block
         exits cleanly, and thrown away if it raises.
         """
+        self._require(index)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "edit.sqlite"
             path.write_bytes(self.dbs[index - 1])
@@ -118,6 +128,7 @@ class Save:
     @contextmanager
     def read(self, index: int = 1) -> Iterator[sqlite3.Connection]:
         """Open database `index` read-only."""
+        self._require(index)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "read.sqlite"
             path.write_bytes(self.dbs[index - 1])

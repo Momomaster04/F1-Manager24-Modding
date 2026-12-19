@@ -108,6 +108,27 @@ def _stat_values(con: sqlite3.Connection, design_id: int) -> dict[int, float]:
                             (design_id,)))
 
 
+def _signature(stats: dict[int, float]) -> tuple:
+    """The stats that identify an engine (deprecated stats 11 and 12 are ignored)."""
+    return tuple(stats.get(s) for s in (POWER, FUEL_EFFICIENCY, OPERATIONAL_RANGE))
+
+
+def editor_engines(con: sqlite3.Connection) -> dict[tuple, str]:
+    """Engines added with the f1dbeditor.com tool, by stat signature.
+
+    The game only knows its 4 built-in manufacturers. The editor keeps extra
+    engines in its own Custom_* tables and copies their stats onto a team's car.
+    """
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'Custom_Engines_Stats'").fetchone():
+        return {}
+    names = dict(con.execute("SELECT engineId, name FROM Custom_Engines_List"))
+    stats: dict[int, dict[int, float]] = {}
+    for engine_id, stat, unit_value in con.execute(
+            "SELECT engineId, partStat, unitValue FROM Custom_Engines_Stats WHERE designId = engineId"):
+        stats.setdefault(engine_id, {})[stat] = unit_value
+    return {_signature(s): names.get(e, f"Editor engine {e}") for e, s in stats.items()}
+
+
 def engines(con: sqlite3.Connection) -> dict:
     """The engine manufacturers, who they supply, and teams whose car doesn't match the record."""
     names = team_names(con)
@@ -120,7 +141,7 @@ def engines(con: sqlite3.Connection) -> dict:
             "StartOfSeasonUpfrontCost, StartOfSeasonMonthlyCost, StartOfSeasonMonthlyCostNumMonths "
             "FROM Parts_Enum_EngineManufacturers ORDER BY Value"):
         engine_stats = _stat_values(con, eng)
-        signature_to_maker[tuple(sorted(engine_stats.items()))] = value
+        signature_to_maker[_signature(engine_stats)] = value
         makers.append({
             "id": value, "name": name, "works_team": names.get(works, "?"),
             "power": engine_stats.get(POWER), "fuel_efficiency": engine_stats.get(FUEL_EFFICIENCY),
@@ -131,19 +152,27 @@ def engines(con: sqlite3.Connection) -> dict:
             "customers": [],
         })
     by_id = {m["id"]: m for m in makers}
+    from_editor = editor_engines(con)
 
     mismatches = []
     for team_id in f1_teams(con):
         row = con.execute("SELECT DesignID FROM Parts_Designs WHERE TeamID = ? AND PartType = ? "
                           "ORDER BY DesignID DESC LIMIT 1", (team_id, ENGINE)).fetchone()
-        on_car = signature_to_maker.get(tuple(sorted(_stat_values(con, row[0]).items()))) if row else None
+        car_stats = _stat_values(con, row[0]) if row else {}
+        on_car = signature_to_maker.get(_signature(car_stats)) if row else None
         record = official.get(team_id)
         if record in by_id and names[team_id] != by_id[record]["works_team"]:
             by_id[record]["customers"].append(names[team_id])
         if on_car != record:
+            if on_car in by_id:
+                car_engine, source = by_id[on_car]["name"], "game"
+            elif _signature(car_stats) in from_editor:
+                car_engine, source = from_editor[_signature(car_stats)], "editor"
+            else:
+                car_engine, source = "Unrecognised", "unknown"
             mismatches.append({"team": names[team_id],
                                "official": by_id[record]["name"] if record in by_id else "none",
-                               "on_car": by_id[on_car]["name"] if on_car in by_id else "unknown"})
+                               "on_car": car_engine, "source": source, "power": car_stats.get(POWER)})
     return {"season": season, "manufacturers": makers, "mismatches": mismatches}
 
 
