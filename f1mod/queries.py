@@ -1,0 +1,232 @@
+"""Read-only views of a career database, shaped for the control panel."""
+from __future__ import annotations
+
+import re
+import sqlite3
+from datetime import date, timedelta
+
+# Parts_Enum_Stats values shown for powertrain parts
+POWER, FUEL_EFFICIENCY, OPERATIONAL_RANGE, DURABILITY = 10, 6, 14, 15
+ENGINE, ERS, GEARBOX = 0, 1, 2
+
+RULE_LABELS = {
+    "ExpertiseReduction": "Expertise reduction",
+    "PrizeShare": "Prize money split",
+    "SpendingCap": "Cost cap",
+    "EngineLimit": "Engines per season",
+    "ErsLimit": "ERS units per season",
+    "GearboxLimit": "Gearboxes per season",
+    "PartDevResourceLimit": "Wind tunnel / CFD allowance table",
+    "PointScheme": "Points system",
+    "DoubleLastRacePoints": "Double points at the final race",
+    "FastestLapBonusPoint": "Fastest lap bonus point",
+    "PolePositionBonusPoint": "Pole position bonus point",
+}
+
+GROUP_LABELS = {
+    "ChageToATRLimit": "Change the wind tunnel / CFD allowance",
+    "LowBudget": "Lower cost cap",
+    "HighBudget": "Higher cost cap",
+    "LowEngineLimits": "Fewer engine parts per season",
+    "HighEngineLimits": "More engine parts per season",
+    "DefulatPrizeShare": "Default prize money split",
+    "AltPrizeShare": "Alternative prize money split",
+    "ClosePointRange": "Points: close range",
+    "WidePointRange": "Points: wide range",
+    "ModernPointRange": "Points: modern system",
+    "WideAltPointRange": "Points: wide alternative",
+    "PolePoint": "Add a pole position point",
+    "NoPolePoint": "No pole position point",
+    "FastestLapPoint": "Add a fastest lap point",
+    "NoFastestLapPoint": "No fastest lap point",
+    "DoubleLaspPoints": "Double points at the final race",
+    "NoDoubleLaspPoints": "No double points at the final race",
+}
+
+PART_WORDS = {"Suspen": "Suspension", "SidePods": "Sidepods", "FrontWing": "Front wing",
+              "RearWing": "Rear wing", "AirflowPackage": "Airflow package",
+              "SweepingChange": "Sweeping change", "SpeedReduction": "Speed reduction",
+              "ChassisRedesign": "Chassis redesign", "WingPackage": "Wing package"}
+
+
+def game_date(day: int) -> date:
+    """The game stores days as spreadsheet serial numbers."""
+    return date(1899, 12, 30) + timedelta(days=day)
+
+
+def _loc_name(loc_key: str) -> str:
+    """Turn '[STRING_LITERAL:Value=|Lamborghini Racing|]' into 'Lamborghini Racing'."""
+    m = re.match(r"^\[STRING_LITERAL:Value=\|(.*)\|\]$", loc_key or "")
+    return m.group(1) if m else ""
+
+
+def group_label(loc_key: str) -> str:
+    """A readable name for a regulation change group."""
+    key = loc_key.strip("[]")
+    for prefix in ("Regulations_Technical_ChangeGroup_", "Regulations_Sporting_ChangeGroup_",
+                   "Regulations_Financial_ChangeGroup_", "Regulations_"):
+        if key.startswith(prefix):
+            key = key[len(prefix):]
+            break
+    if key in GROUP_LABELS:
+        return GROUP_LABELS[key]
+    m = re.match(r"^(\w+?)_(Major|Minor)_(\d+)$", key)
+    if m:
+        part = PART_WORDS.get(m.group(1), m.group(1))
+        return f"{part} ({m.group(2).lower()}, option {int(m.group(3))})"
+    return key.replace("_", " ")
+
+
+def team_names(con: sqlite3.Connection) -> dict[int, str]:
+    names = {}
+    for team_id, name, loc_key in con.execute("SELECT TeamID, TeamName, TeamNameLocKey FROM Teams"):
+        names[team_id] = _loc_name(loc_key) or name
+    return names
+
+
+def team_colours(con: sqlite3.Connection) -> dict[int, str]:
+    """First colour of each team as #RRGGBB (stored as ARGB integers)."""
+    colours = {}
+    for team_id, argb in con.execute("SELECT TeamID, Colour FROM Teams_Colours ORDER BY ColourID"):
+        colours.setdefault(team_id, f"#{argb & 0xFFFFFF:06X}")
+    return colours
+
+
+def f1_teams(con: sqlite3.Connection) -> list[int]:
+    return [r[0] for r in con.execute("SELECT TeamID FROM Teams WHERE Formula = 1 ORDER BY TeamID")]
+
+
+def summary(con: sqlite3.Connection) -> dict:
+    day, season = con.execute("SELECT Day, CurrentSeason FROM Player_State").fetchone()
+    team_id = con.execute("SELECT TeamID FROM Player").fetchone()[0]
+    return {"season": season, "date": game_date(day), "team_id": team_id,
+            "team": team_names(con)[team_id]}
+
+
+def _stat_values(con: sqlite3.Connection, design_id: int) -> dict[int, float]:
+    return dict(con.execute("SELECT PartStat, UnitValue FROM Parts_Designs_StatValues WHERE DesignID = ?",
+                            (design_id,)))
+
+
+def engines(con: sqlite3.Connection) -> dict:
+    """The engine manufacturers, who they supply, and teams whose car doesn't match the record."""
+    names = team_names(con)
+    season = con.execute("SELECT CurrentSeason FROM Player_State").fetchone()[0]
+    official = dict(con.execute("SELECT TeamID, EngineManufacturer FROM Parts_TeamHistory WHERE SeasonID = ?",
+                                (season,)))
+    makers, signature_to_maker = [], {}
+    for (value, name, works, eng, ers, gbx, cost, upfront, monthly, months) in con.execute(
+            "SELECT Value, Name, TeamID, EngineDesignID, ErsDesignID, GearboxDesignID, Cost, "
+            "StartOfSeasonUpfrontCost, StartOfSeasonMonthlyCost, StartOfSeasonMonthlyCostNumMonths "
+            "FROM Parts_Enum_EngineManufacturers ORDER BY Value"):
+        engine_stats = _stat_values(con, eng)
+        signature_to_maker[tuple(sorted(engine_stats.items()))] = value
+        makers.append({
+            "id": value, "name": name, "works_team": names.get(works, "?"),
+            "power": engine_stats.get(POWER), "fuel_efficiency": engine_stats.get(FUEL_EFFICIENCY),
+            "operational_range": engine_stats.get(OPERATIONAL_RANGE),
+            "ers_durability": _stat_values(con, ers).get(DURABILITY),
+            "gearbox_durability": _stat_values(con, gbx).get(DURABILITY),
+            "price": cost, "upfront": upfront, "monthly": monthly, "months": months,
+            "customers": [],
+        })
+    by_id = {m["id"]: m for m in makers}
+
+    mismatches = []
+    for team_id in f1_teams(con):
+        row = con.execute("SELECT DesignID FROM Parts_Designs WHERE TeamID = ? AND PartType = ? "
+                          "ORDER BY DesignID DESC LIMIT 1", (team_id, ENGINE)).fetchone()
+        on_car = signature_to_maker.get(tuple(sorted(_stat_values(con, row[0]).items()))) if row else None
+        record = official.get(team_id)
+        if record in by_id and names[team_id] != by_id[record]["works_team"]:
+            by_id[record]["customers"].append(names[team_id])
+        if on_car != record:
+            mismatches.append({"team": names[team_id],
+                               "official": by_id[record]["name"] if record in by_id else "none",
+                               "on_car": by_id[on_car]["name"] if on_car in by_id else "unknown"})
+    return {"season": season, "manufacturers": makers, "mismatches": mismatches}
+
+
+def regulations(con: sqlite3.Connection) -> dict:
+    rules_raw = con.execute("SELECT ChangeID, Name, CurrentValue, PreviousValue, MinValue, MaxValue "
+                            "FROM Regulations_Enum_Changes ORDER BY ChangeID").fetchall()
+    current = {name: cur for _, name, cur, _, _, _ in rules_raw}
+
+    schemes: dict[int, list[int]] = {}
+    for scheme, points in con.execute("SELECT PointScheme, Points FROM Regulations_NonTechnical_PointSchemes "
+                                      "ORDER BY PointScheme, RacePos"):
+        schemes.setdefault(scheme, []).append(points)
+
+    def show(name: str, value):
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        if name == "SpendingCap":
+            return money(value)
+        if name in ("DoubleLastRacePoints", "FastestLapBonusPoint", "PolePositionBonusPoint", "ExpertiseReduction"):
+            return "Yes" if value else "No"
+        if name == "PointScheme":
+            return "-".join(str(p) for p in schemes.get(value, []) if p) or str(value)
+        if name in ("PartDevResourceLimit", "PrizeShare"):
+            return f"Table {value}"
+        return str(value)
+
+    rules = [{"name": RULE_LABELS.get(name, name), "key": name, "current": show(name, cur),
+              "previous": show(name, prev), "changed": cur != prev,
+              "range": f"Scheme {lo} – {hi}" if name == "PointScheme" else f"{show(name, lo)} – {show(name, hi)}"}
+             for _, name, cur, prev, lo, hi in rules_raw]
+
+    resources: dict[int, list[tuple]] = {}
+    for package, pos, wt, cfd in con.execute("SELECT ResourcePackage, StandingPos, WindTunnelBlocks, CfdBlocks "
+                                             "FROM Regulations_NonTechnical_PartResources "
+                                             "ORDER BY ResourcePackage, StandingPos"):
+        resources.setdefault(package, []).append((pos, wt, cfd))
+
+    type_names = dict(con.execute("SELECT Value, Name FROM Regulations_Enum_ChangeType"))
+    state_names = dict(con.execute("SELECT Value, Name FROM Regulations_Enum_State"))
+    group_names = {g: group_label(k) for g, k in con.execute("SELECT GroupID, LocKey FROM Regulations_ChangeGroups")}
+    proposals = []
+    for pid, ctype, vote_day, target in con.execute("SELECT ProposalID, ChangeType, VoteDay, TargetSeason "
+                                                    "FROM Regulations_Proposals ORDER BY VoteDay DESC"):
+        options = [{"name": group_names.get(g, f"Group {g}"), "state": state_names.get(s, str(s))}
+                   for g, s in con.execute("SELECT GroupID, State FROM Regulations_Proposals_ChangeGroups "
+                                           "WHERE ProposalID = ? ORDER BY GroupID", (pid,))]
+        proposals.append({"type": re.sub(r"(?<!^)(?=[A-Z])", " ", type_names.get(ctype, "")).capitalize(),
+                          "vote_date": game_date(vote_day), "target": target, "options": options})
+
+    return {"rules": rules, "resources": resources, "active_resource_table": current.get("PartDevResourceLimit"),
+            "point_schemes": schemes, "active_point_scheme": current.get("PointScheme"), "proposals": proposals}
+
+
+def finances(con: sqlite3.Connection) -> dict:
+    names, colours = team_names(con), team_colours(con)
+    season = con.execute("SELECT CurrentSeason FROM Player_State").fetchone()[0]
+    player = con.execute("SELECT TeamID FROM Player").fetchone()[0]
+    balances = sorted(
+        ({"team": names[t], "colour": colours.get(t, "#888888"), "balance": b, "player": t == player}
+         for t, b in con.execute("SELECT TeamID, Balance FROM Finance_TeamBalance")
+         if t in set(f1_teams(con))),
+        key=lambda r: r["balance"], reverse=True)
+
+    pool, base_fee, per_point_first, per_point_other = con.execute(
+        "SELECT PrizePool, EntryBaseFee, EntryPerPointFirst, EntryPerPointOther FROM Seasons WHERE SeasonID = ?",
+        (season,)).fetchone()
+    system = con.execute("SELECT CurrentValue FROM Regulations_Enum_Changes WHERE Name = 'PrizeShare'").fetchone()[0]
+    prize_split = [{"position": pos, "share": share, "amount": share * pool}
+                   for pos, share in con.execute("SELECT FinishPosition, PrizeShare FROM Regulations_NonTechnical_PrizeShare "
+                                                 "WHERE DistributionSystem = ? ORDER BY FinishPosition", (system,))]
+    board = con.execute("SELECT SeasonExpectation, Budget FROM Board_Payments ORDER BY SeasonExpectation").fetchall()
+    target = con.execute("SELECT TargetPos FROM Board_SeasonObjectives WHERE TeamID = ? AND SeasonID = ?",
+                         (player, season)).fetchone()
+    return {"season": season, "balances": balances, "prize_pool": pool, "prize_system": system,
+            "prize_split": prize_split, "entry_fee": {"base": base_fee, "per_point_first": per_point_first,
+                                                      "per_point_other": per_point_other},
+            "board_payments": board, "player_target": target[0] if target else None}
+
+
+def money(value: float) -> str:
+    """$293.9M style, keeping the sign."""
+    sign = "-" if value < 0 else ""
+    value = abs(value)
+    if value >= 1_000_000:
+        return f"{sign}${value / 1_000_000:,.1f}M"
+    return f"{sign}${value:,.0f}"

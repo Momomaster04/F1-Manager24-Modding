@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Money · FIA Control{% endblock %}
+{% block content %}
+<h1>Money <span class="muted">· {{ data.season }}</span></h1>
+
+{% set top = [data.balances | map(attribute='balance') | map('abs') | max, 1] | max %}
+<section class="card">
+  <h2>Team balances</h2>
+  <div class="balances">
+  {% for b in data.balances %}
+    <div class="balance-row {{ 'player' if b.player }}">
+      <span class="team"><i style="background: {{ b.colour }}"></i>{{ b.team }}</span>
+      <div class="balance-bar">
+        <div class="{{ 'neg' if b.balance < 0 else 'pos' }}" style="width: {{ (b.balance | abs) / top * 50 }}%"></div>
+      </div>
+      <strong class="{{ 'neg-text' if b.balance < 0 }}">{{ b.balance | money }}</strong>
+    </div>
+  {% endfor %}
+  </div>
+</section>
+
+<div class="two-col">
+  <section class="card">
+    <h2>Board payments</h2>
+    <p class="muted">Yearly budget from the board, by the position they expect.{% if data.player_target %} Your target this season is P{{ data.player_target }}.{% endif %}</p>
+    <table>
+      <thead><tr><th>Target</th><th>Payment</th></tr></thead>
+      <tbody>
+      {% for pos, budget in data.board_payments %}
+        <tr class="{{ 'highlight' if pos == data.player_target }}"><td>P{{ pos }}</td><td>{{ budget | money }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>Prize money</h2>
+    <p class="muted">Pot of <strong>{{ data.prize_pool | money }}</strong>, split with table {{ data.prize_system }}.</p>
+    <table>
+      <thead><tr><th>Finish</th><th>Share</th><th>Amount</th></tr></thead>
+      <tbody>
+      {% for p in data.prize_split if p.share %}
+        <tr><td>P{{ p.position }}</td><td>{{ p.share | pct }}</td><td>{{ p.amount | money }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <h3>Entry fee</h3>
+    <p>{{ data.entry_fee.base | money }} base, plus {{ data.entry_fee.per_point_first | money }} per point for the champions and {{ data.entry_fee.per_point_other | money }} per point for everyone else.</p>
+  </section>
+</div>
+{% endblock %}

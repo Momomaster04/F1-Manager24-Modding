@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}FIA Control Panel{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark"></span>FIA Control</a>
+    {% if slot %}
+    <nav class="tabs">
+      <a href="{{ url_for('engines', slot=slot) }}" class="{{ 'active' if request.endpoint == 'engines' }}">Engines</a>
+      <a href="{{ url_for('regulations', slot=slot) }}" class="{{ 'active' if request.endpoint == 'regulations' }}">Regulations</a>
+      <a href="{{ url_for('money', slot=slot) }}" class="{{ 'active' if request.endpoint == 'money' }}">Money</a>
+    </nav>
+    <a class="save-chip" href="{{ url_for('index') }}" title="Change save">
+      <strong>{{ slot }}</strong>{% if label %}<span class="tag">{{ label }}</span>{% endif %}
+      <span>{{ info.team }} · {{ info.date.strftime('%d %b %Y') }}</span>
+    </a>
+    {% endif %}
+  </header>
+  <main>
+    {% if slot %}<p class="readonly">Read-only view. Nothing here changes your save.</p>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

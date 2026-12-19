@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Choose a save</h1>
+<p class="muted">Career saves in <code>{{ save_dir }}</code>, newest first.</p>
+{% if saves %}
+<div class="save-list">
+  {% for s in saves %}
+  <a class="save-card" href="{{ url_for('engines', slot=s.slot) }}">
+    <div class="save-card-top">
+      <strong>{{ s.slot }}</strong>
+      {% if labels.get(s.slot) %}<span class="tag">{{ labels[s.slot] }}</span>{% endif %}
+    </div>
+    <div class="save-card-team">{{ s.team }}</div>
+    <div class="muted">Season {{ s.season }} · {{ s.date.strftime('%d %b %Y') }}</div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<p class="empty">No career saves found in this folder.</p>
+{% endif %}
+{% endblock %}

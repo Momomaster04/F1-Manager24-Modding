@@ -12,6 +12,10 @@ The game can't run new logic, so the tool works on the save file between session
 - Editing engine stats. Raising Renault's power rating from 80 to 90 showed up as 90 in game.
 - A map of the save's engine and supplier tables: [docs/db-map.md](docs/db-map.md)
 - A safe pipeline: automatic backups, a refusal to write while the game runs, and a table-by-table change report for every edit
+- A local control panel in the browser (view-only for now) showing engines, regulations and money for any career save
+
+**In progress:**
+- Editing from the control panel, within the game's own limits: prize money, board payments, cost cap, wind tunnel and CFD hours, points, engine stats and more
 
 **Planned:**
 - A development model: hidden traits for each manufacturer (R&D strength, budget, risk-taking), random gains each development window, and diminishing returns so the field converges
@@ -35,7 +39,7 @@ Database 1 is the live career; 2 and 3 are older snapshots. Engine stats live in
 
 ## Usage
 
-Requires Python 3.10+ (standard library only). **Always work on a copy of your save.** Saves live in `%LOCALAPPDATA%\F1Manager24\Saved\SaveGames\`.
+Requires Python 3.10+. The command-line tools use only the standard library; the control panel needs Flask (`pip install -r requirements.txt`). **Always work on a copy of your save.** Saves live in `%LOCALAPPDATA%\F1Manager24\Saved\SaveGames\`.
 
 ```bash
 # Split a save into save_db1.sqlite, save_db2.sqlite and save_db3.sqlite
@@ -53,6 +57,16 @@ python tools/diff.py work/save.sav work/save_edited.sav
 # Put a save into a game slot: refuses while the game runs, and backs up the save folder first
 python tools/install.py work/save_edited.sav save12 work/backups
 ```
+
+### Control panel
+
+```bash
+python -m f1mod.panel --label save12="Test save"
+```
+
+Then open http://127.0.0.1:5000. It lists the career saves in your save folder and shows each one's engines, regulations and money. It only runs on your own machine and only reads saves. Use `--save-dir` to point it at another folder.
+
+### Package
 
 The tools are thin wrappers around the `f1mod` package, which handles the save format, edits, change reports and safety checks.
 

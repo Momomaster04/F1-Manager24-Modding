@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Regulations · FIA Control{% endblock %}
+{% block content %}
+<h1>Regulations</h1>
+
+<section class="card">
+  <h2>Current rules</h2>
+  <table>
+    <thead><tr><th>Rule</th><th>Now</th><th>Before</th><th>Game's allowed range</th></tr></thead>
+    <tbody>
+    {% for r in data.rules %}
+      <tr class="{{ 'changed' if r.changed }}">
+        <td>{{ r.name }}</td><td><strong>{{ r.current }}</strong></td>
+        <td class="muted">{{ r.previous if r.changed else '—' }}</td><td class="muted">{{ r.range }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>Wind tunnel and CFD allowance</h2>
+  <p class="muted">Hours by championship position. Table {{ data.active_resource_table }} is in use.</p>
+  <div class="scroll">
+  <table class="resources">
+    <thead>
+      <tr><th>Position</th>
+      {% for t in data.resources %}<th class="{{ 'active-col' if t == data.active_resource_table }}">Table {{ t }}<br><span class="muted">wind tunnel / CFD</span></th>{% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+    {% for i in range(data.resources[data.resources | first] | length) %}
+      <tr>
+        <td>P{{ i + 1 }}</td>
+        {% for t, rows in data.resources.items() %}
+        <td class="{{ 'active-col' if t == data.active_resource_table }}">{{ rows[i][1] }} / {{ rows[i][2] }}</td>
+        {% endfor %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Votes</h2>
+  {% for p in data.proposals %}
+  <div class="proposal">
+    <div class="proposal-head">
+      <strong>{{ p.type }}</strong>
+      <span class="muted">voted {{ p.vote_date.strftime('%d %b %Y') }} · for {{ p.target }}</span>
+    </div>
+    <ul>
+      {% for o in p.options %}<li><span class="badge {{ o.state | lower }}">{{ o.state }}</span> {{ o.name }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% else %}
+  <p class="empty">No votes yet.</p>
+  {% endfor %}
+</section>
+{% endblock %}

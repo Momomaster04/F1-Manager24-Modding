@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Engines · FIA Control{% endblock %}
+{% block content %}
+<h1>Engines <span class="muted">· {{ data.season }}</span></h1>
+
+{% if data.mismatches %}
+<section class="warning">
+  <h2>Engines that don't match the supplier record</h2>
+  <p>These cars carry a different engine from their official {{ data.season }} supplier. The game may switch them back at the next season.</p>
+  <table>
+    <thead><tr><th>Team</th><th>Official supplier</th><th>Engine on the car</th></tr></thead>
+    <tbody>
+    {% for m in data.mismatches %}
+      <tr><td>{{ m.team }}</td><td>{{ m.official }}</td><td>{{ m.on_car }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<div class="engine-grid">
+  {% for e in data.manufacturers %}
+  <article class="card engine">
+    <header>
+      <h2>{{ e.name }}</h2>
+      <span class="muted">Works team: {{ e.works_team }}</span>
+    </header>
+    {% for label, value in [('Power', e.power), ('Fuel efficiency', e.fuel_efficiency),
+                            ('Operational range', e.operational_range), ('ERS durability', e.ers_durability),
+                            ('Gearbox durability', e.gearbox_durability)] %}
+    <div class="stat">
+      <span>{{ label }}</span>
+      <div class="bar"><div style="width: {{ value or 0 }}%"></div></div>
+      <strong>{{ '%g' % value if value is not none else '–' }}</strong>
+    </div>
+    {% endfor %}
+    <dl class="facts">
+      <dt>Customers</dt><dd>{{ e.customers | join(', ') if e.customers else 'None' }}</dd>
+      <dt>Supply price</dt><dd>{{ e.price | money }}</dd>
+      <dt>Paid as</dt><dd>{{ e.upfront | money }} up front, then {{ e.monthly | money }} × {{ e.months }} months</dd>
+    </dl>
+  </article>
+  {% endfor %}
+</div>
+{% endblock %}
