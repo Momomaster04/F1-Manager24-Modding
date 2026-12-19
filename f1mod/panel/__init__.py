@@ -76,6 +76,9 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     app = Flask(__name__)
     app.jinja_env.filters["money"] = queries.money
     app.jinja_env.filters["pct"] = lambda v: f"{v * 100:.1f}%"
+    # Exact values for form boxes: millions (508.728294) and percentages (13.0)
+    app.jinja_env.filters["millions"] = lambda v: f"{v / 1_000_000:.6f}".rstrip("0").rstrip(".")
+    app.jinja_env.filters["percent"] = lambda v: f"{v * 100:.4f}".rstrip("0").rstrip(".")
 
     def open_save(slot: str) -> tuple[Save, dict]:
         saves = {s["slot"]: s for s in list_saves(save_dir, summaries)[0]}
@@ -134,7 +137,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
                     continue
                 if team["official_id"] == maker_id and team["on_car_id"] == maker_id:
                     continue
-                summary.append({"team": team["team"], "changes": edits.set_supplier(con, team_id, maker_id)})
+                summary.append({"heading": team["team"], "changes": edits.set_supplier(con, team_id, maker_id)})
             return summary
 
         return save_and_report(slot, change, "suppliers")
@@ -145,12 +148,92 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             return redirect(url_for("engines", slot=slot))
         return page("saved.html", slot, lambda con: None, result=results[key])
 
-    @app.route("/s/<slot>/regulations")
+    @app.route("/s/<slot>/regulations", methods=["GET", "POST"])
     def regulations(slot):
-        return page("regulations.html", slot, queries.regulations)
+        if request.method == "GET":
+            return page("regulations.html", slot, queries.regulations)
+        form = request.form
 
-    @app.route("/s/<slot>/money")
+        def change(con):
+            data = queries.regulations(con)
+            rules = []
+            for rule in data["rules"]:
+                raw = form.get(f"rule-{rule['key']}", "").strip()
+                if not raw:
+                    continue
+                value = parse_millions(raw, rule["name"]) if rule["money"] else parse_number(raw, rule["name"])
+                rules += edits.set_rule(con, rule["key"], value)
+            hours = []
+            for package, rows in data["resources"].items():
+                for pos, wind_tunnel, cfd in rows:
+                    wt_raw = form.get(f"res-{package}-{pos}-wt", "").strip()
+                    cfd_raw = form.get(f"res-{package}-{pos}-cfd", "").strip()
+                    if wt_raw or cfd_raw:
+                        hours += edits.set_part_resources(
+                            con, package, pos,
+                            parse_number(wt_raw, f"Wind tunnel P{pos}") if wt_raw else wind_tunnel,
+                            parse_number(cfd_raw, f"CFD P{pos}") if cfd_raw else cfd)
+            return [g for g in ({"heading": "Rules", "changes": rules},
+                                {"heading": "Wind tunnel and CFD", "changes": hours}) if g["changes"]]
+
+        return save_and_report(slot, change, "regulations")
+
+    @app.route("/s/<slot>/money", methods=["GET", "POST"])
     def money(slot):
-        return page("money.html", slot, queries.finances)
+        if request.method == "GET":
+            return page("money.html", slot, queries.finances)
+        form = request.form
+
+        def optional(name, label, parse):
+            raw = form.get(name, "").strip()
+            return parse(raw, label) if raw else None
+
+        def change(con):
+            data = queries.finances(con)
+            groups = []
+            season = edits.set_season_money(
+                con,
+                prize_pool=optional("prize_pool", "Prize pot", parse_millions),
+                entry_base=optional("entry_base", "Entry fee", parse_number),
+                entry_per_point_first=optional("entry_first", "Entry fee per point", parse_number),
+                entry_per_point_other=optional("entry_other", "Entry fee per point", parse_number))
+            shares = {}
+            for p in data["prize_split"]:
+                raw = form.get(f"share-{p['position']}", "").strip()
+                if raw:
+                    shares[p["position"]] = parse_number(raw, f"P{p['position']} share", whole=False) / 100
+            season += edits.set_prize_split(con, shares) if shares else []
+            groups.append({"heading": "Prize money and entry fees", "changes": season})
+            board = []
+            for pos, _ in data["board_payments"]:
+                value = optional(f"board-{pos}", f"Board payment P{pos}", parse_millions)
+                if value is not None:
+                    board += edits.set_board_payment(con, pos, value)
+            groups.append({"heading": "Board payments", "changes": board})
+            for b in data["balances"]:
+                value = optional(f"balance-{b['team_id']}", f"{b['team']} balance", parse_millions)
+                if value is not None:
+                    groups.append({"heading": b["team"], "changes": edits.set_balance(con, b["team_id"], value)})
+            return [g for g in groups if g["changes"]]
+
+        return save_and_report(slot, change, "money")
 
     return app
+
+
+def parse_number(raw: str, label: str, whole: bool = True) -> float:
+    """A number typed in a form. Commas and $ are allowed."""
+    try:
+        value = float(raw.replace(",", "").replace("$", "").strip())
+    except ValueError:
+        raise ValueError(f"{label}: '{raw}' isn't a number") from None
+    if whole:
+        if not value.is_integer():
+            raise ValueError(f"{label} must be a whole number")
+        return int(value)
+    return value
+
+
+def parse_millions(raw: str, label: str) -> int:
+    """An amount typed in millions of dollars (508.7 means $508,700,000)."""
+    return round(parse_number(raw.upper().rstrip("M"), label, whole=False) * 1_000_000)

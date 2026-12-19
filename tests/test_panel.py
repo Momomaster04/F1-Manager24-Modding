@@ -228,7 +228,7 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(self.client.get("/s/save10/engines").status_code, 200)
 
     def test_every_page_renders(self):
-        for path, expected in (("engines", "Renault"), ("regulations", "Sidepods"), ("money", "-$26.6M")):
+        for path, expected in (("engines", "Renault"), ("regulations", "Sidepods"), ("money", 'value="-26.645989"')):
             response = self.client.get(f"/s/save12/{path}")
             self.assertEqual(response.status_code, 200, path)
             self.assertIn(expected, response.get_data(as_text=True))
@@ -350,6 +350,140 @@ class SaveButtonTests(unittest.TestCase):
             panel.game_running = real
         self.assertIn("Not saved", page)
         self.assertIn("Close the game", page)
+        self.assertEqual(self.slot.read_bytes(), self.original)
+
+
+class MoneyAndRuleEditTests(unittest.TestCase):
+    def setUp(self):
+        self.con = open_db()
+
+    def tearDown(self):
+        self.con.close()
+
+    def one(self, sql, *args):
+        return self.con.execute(sql, args).fetchone()[0]
+
+    def test_rule_within_the_games_range(self):
+        from f1mod import edits
+        self.assertEqual(edits.set_rule(self.con, "SpendingCap", 150_000_000), ["Cost cap: $139.2M → $150.0M"])
+        self.assertEqual(self.one("SELECT CurrentValue FROM Regulations_Enum_Changes WHERE Name = 'SpendingCap'"),
+                         150_000_000)
+        self.assertEqual(edits.set_rule(self.con, "SpendingCap", 150_000_000), [])
+        with self.assertRaises(ValueError):
+            edits.set_rule(self.con, "SpendingCap", 200_000_000)
+        with self.assertRaises(ValueError):
+            edits.set_rule(self.con, "EngineLimit", 7)
+
+    def test_prize_split_must_add_up(self):
+        from f1mod import edits
+        with self.assertRaises(ValueError):
+            edits.set_prize_split(self.con, {1: 0.7})
+        self.assertEqual(len(edits.set_prize_split(self.con, {1: 0.5, 2: 0.5})), 2)
+        self.assertEqual(self.one("SELECT PrizeShare FROM Regulations_NonTechnical_PrizeShare "
+                                  "WHERE DistributionSystem = 1 AND FinishPosition = 1"), 0.5)
+        self.assertEqual(self.one("SELECT PrizeShare FROM Regulations_NonTechnical_PrizeShare "
+                                  "WHERE DistributionSystem = 2 AND FinishPosition = 1"), 0.5)  # other table untouched
+
+    def test_money_values(self):
+        from f1mod import edits
+        self.assertEqual(edits.set_season_money(self.con, prize_pool=600_000_000),
+                         ["Prize pot 2025: $500.0M → $600.0M"])
+        edits.set_board_payment(self.con, 7, 80_000_000)
+        edits.set_balance(self.con, 5, 10_000_000)
+        self.assertEqual(self.one("SELECT PrizePool FROM Seasons WHERE SeasonID = 2025"), 600_000_000)
+        self.assertEqual(self.one("SELECT Budget FROM Board_Payments WHERE SeasonExpectation = 7"), 80_000_000)
+        self.assertEqual(self.one("SELECT Balance FROM Finance_TeamBalance WHERE TeamID = 5"), 10_000_000)
+        with self.assertRaises(ValueError):
+            edits.set_balance(self.con, 5, 50_000_000_000)  # an extra zero or three
+
+    def test_wind_tunnel_and_cfd(self):
+        from f1mod import edits
+        edits.set_part_resources(self.con, 2, 1, 80, 60)
+        self.assertEqual(self.con.execute("SELECT WindTunnelBlocks, CfdBlocks FROM Regulations_NonTechnical_PartResources "
+                                          "WHERE ResourcePackage = 2 AND StandingPos = 1").fetchone(), (80, 60))
+        with self.assertRaises(ValueError):
+            edits.set_part_resources(self.con, 2, 1, -1, 60)
+
+
+def form_values(page: str) -> dict:
+    """Every input and select on a page, as the browser would submit it untouched."""
+    import re
+    values = dict(re.findall(r'<input[^>]*name="([^"]+)"[^>]*value="([^"]*)"', page))
+    for name, body in re.findall(r'<select name="([^"]+)"[^>]*>(.*?)</select>', page, re.S):
+        chosen = re.search(r'<option value="([^"]*)" selected', body)
+        values[name] = chosen.group(1) if chosen else ""
+    return values
+
+
+class EditPageTests(unittest.TestCase):
+    def setUp(self):
+        from f1mod import Save
+        self.Save = Save
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.save_dir, self.backups = root / "SaveGames", root / "backups"
+        self.save_dir.mkdir()
+        self.slot = self.save_dir / "save12.sav"
+        self.slot.write_bytes(make_career_save())
+        self.original = self.slot.read_bytes()
+        self.client = create_app(self.save_dir, backup_dir=self.backups, check_game=False).test_client()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def submit(self, page: str, **changes) -> str:
+        values = form_values(self.client.get(f"/s/save12/{page}").get_data(as_text=True))
+        values.update(changes)
+        return self.client.post(f"/s/save12/{page}", data=values, follow_redirects=True).get_data(as_text=True)
+
+    def read(self, sql):
+        with self.Save.load(self.slot).read() as con:
+            return con.execute(sql).fetchone()[0]
+
+    def test_unchanged_pages_save_nothing(self):
+        for page in ("money", "regulations", "suppliers"):
+            values = form_values(self.client.get(f"/s/save12/{page}").get_data(as_text=True))
+            if page == "suppliers":
+                values = {k: "" if k.startswith("team-") else v for k, v in values.items()}
+            result = self.client.post(f"/s/save12/{page}", data=values, follow_redirects=True).get_data(as_text=True)
+            self.assertIn("Nothing to save", result, page)
+        self.assertEqual(self.slot.read_bytes(), self.original)
+
+    def test_money_page_saves(self):
+        result = self.submit("money", **{"balance-5": "12.5", "prize_pool": "600", "board-7": "80",
+                                         "share-1": "50", "share-2": "50"})
+        self.assertIn("Saved to save12", result)
+        self.assertIn("Balance: -$26.6M → $12.5M", result)
+        self.assertEqual(self.read("SELECT Balance FROM Finance_TeamBalance WHERE TeamID = 5"), 12_500_000)
+        self.assertEqual(self.read("SELECT PrizePool FROM Seasons WHERE SeasonID = 2025"), 600_000_000)
+        self.assertEqual(self.read("SELECT Budget FROM Board_Payments WHERE SeasonExpectation = 7"), 80_000_000)
+        self.assertEqual(self.read("SELECT PrizeShare FROM Regulations_NonTechnical_PrizeShare "
+                                   "WHERE DistributionSystem = 1 AND FinishPosition = 1"), 0.5)
+
+    def test_bad_prize_split_saves_nothing(self):
+        result = self.submit("money", **{"share-1": "70", "balance-5": "12.5"})
+        self.assertIn("Not saved", result)
+        self.assertIn("100%", result)
+        self.assertEqual(self.slot.read_bytes(), self.original)
+
+    def test_regulations_page_saves(self):
+        result = self.submit("regulations", **{"rule-SpendingCap": "150", "rule-PointScheme": "2",
+                                               "rule-FastestLapBonusPoint": "0", "res-1-1-wt": "70"})
+        self.assertIn("Saved to save12", result)
+        self.assertEqual(self.read("SELECT CurrentValue FROM Regulations_Enum_Changes WHERE Name = 'SpendingCap'"),
+                         150_000_000)
+        self.assertEqual(self.read("SELECT CurrentValue FROM Regulations_Enum_Changes WHERE Name = 'PointScheme'"), 2)
+        self.assertEqual(self.read("SELECT WindTunnelBlocks FROM Regulations_NonTechnical_PartResources "
+                                   "WHERE ResourcePackage = 1 AND StandingPos = 1"), 70)
+
+    def test_rule_outside_the_games_range_saves_nothing(self):
+        result = self.submit("regulations", **{"rule-SpendingCap": "300", "res-1-1-wt": "70"})
+        self.assertIn("Not saved", result)
+        self.assertEqual(self.slot.read_bytes(), self.original)
+
+    def test_typo_saves_nothing(self):
+        result = self.submit("money", **{"prize_pool": "lots"})
+        self.assertIn("isn&#39;t a number", result)
         self.assertEqual(self.slot.read_bytes(), self.original)
 
 

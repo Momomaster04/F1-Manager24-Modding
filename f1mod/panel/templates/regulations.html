@@ -2,16 +2,35 @@
 {% block title %}Regulations · FIA Control{% endblock %}
 {% block content %}
 <h1>Regulations</h1>
+<p class="muted">You're the FIA. Change any rule, then press Save at the bottom. Every rule stays within the range the game allows.</p>
+
+<form method="post" id="edit-form">
+<input type="hidden" name="token" value="{{ token }}">
 
 <section class="card">
   <h2>Current rules</h2>
   <table>
-    <thead><tr><th>Rule</th><th>Now</th><th>Before</th><th>Game's allowed range</th></tr></thead>
+    <thead><tr><th>Rule</th><th>Setting</th><th>Before last change</th><th>Game's allowed range</th></tr></thead>
     <tbody>
     {% for r in data.rules %}
       <tr class="{{ 'changed' if r.changed }}">
-        <td>{{ r.name }}</td><td><strong>{{ r.current }}</strong></td>
-        <td class="muted">{{ r.previous if r.changed else '—' }}</td><td class="muted">{{ r.range }}</td>
+        <td>{{ r.name }}</td>
+        <td>
+          {% if r.options %}
+            <select name="rule-{{ r.key }}" data-label="{{ r.name }}">
+              {% for value, text in r.options %}<option value="{{ value }}" {{ 'selected' if value == r.value }}>{{ text }}</option>{% endfor %}
+            </select>
+          {% elif r.money %}
+            <label class="money-input">$<input type="number" step="any" name="rule-{{ r.key }}"
+                   min="{{ r.min | millions }}" max="{{ r.max | millions }}" value="{{ r.value | millions }}"
+                   data-label="{{ r.name }}" data-unit="M">M</label>
+          {% else %}
+            <input type="number" step="1" name="rule-{{ r.key }}" min="{{ r.min }}" max="{{ r.max }}"
+                   value="{{ r.value }}" data-label="{{ r.name }}">
+          {% endif %}
+        </td>
+        <td class="muted">{{ r.previous if r.changed else '—' }}</td>
+        <td class="muted">{{ r.range }}</td>
       </tr>
     {% endfor %}
     </tbody>
@@ -20,7 +39,7 @@
 
 <section class="card">
   <h2>Wind tunnel and CFD allowance</h2>
-  <p class="muted">Hours by championship position. Table {{ data.active_resource_table }} is in use.</p>
+  <p class="muted">Blocks by championship position: wind tunnel / CFD. Table {{ data.active_resource_table }} is in use. Pick another with the "Wind tunnel / CFD allowance table" rule above.</p>
   <div class="scroll">
   <table class="resources">
     <thead>
@@ -33,7 +52,15 @@
       <tr>
         <td>P{{ i + 1 }}</td>
         {% for t, rows in data.resources.items() %}
-        <td class="{{ 'active-col' if t == data.active_resource_table }}">{{ rows[i][1] }} / {{ rows[i][2] }}</td>
+        {% set pos, wt, cfd = rows[i] %}
+        <td class="{{ 'active-col' if t == data.active_resource_table }}">
+          <span class="pair">
+            <input type="number" step="1" min="0" max="1000" name="res-{{ t }}-{{ pos }}-wt" value="{{ wt }}"
+                   data-label="Table {{ t }} P{{ pos }} wind tunnel">
+            <input type="number" step="1" min="0" max="1000" name="res-{{ t }}-{{ pos }}-cfd" value="{{ cfd }}"
+                   data-label="Table {{ t }} P{{ pos }} CFD">
+          </span>
+        </td>
         {% endfor %}
       </tr>
     {% endfor %}
@@ -42,8 +69,12 @@
   </div>
 </section>
 
+{% include "_savebox.html" %}
+</form>
+
 <section class="card">
   <h2>Votes</h2>
+  <p class="muted">Changing vote results comes later, after testing how the game applies them at a new season.</p>
   {% for p in data.proposals %}
   <div class="proposal">
     <div class="proposal-head">

@@ -127,6 +127,19 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 8px; }
 .diff td { font-family: Consolas, monospace; font-size: 12px; word-break: break-all; }
 .diff tr.before td:first-child { color: var(--bad); width: 60px; }
 .diff tr.after td:first-child { color: var(--good); width: 60px; }
+input[type=number] { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; font-size: 14px; width: 110px; }
+input[type=number]:focus, select:focus { outline: none; border-color: var(--muted); }
+.changed-input { border-color: var(--warn) !important; background: rgba(245, 166, 35, 0.12) !important; }
+.money-input { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); white-space: nowrap; }
+.field { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 8px 0; font-size: 14px; }
+.balance-row.editable { grid-template-columns: 220px 1fr 150px; }
+.balance-row .money-input { justify-self: end; }
+.pair { display: inline-flex; gap: 4px; }
+.pair input { width: 64px; text-align: center; }
+.warn-text { color: var(--warn); }
+tfoot td { font-weight: 600; }
+.save-box { border-color: var(--accent); }
+.save-box .btn + .btn { margin-left: 8px; }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 
 /* Narrow screens */

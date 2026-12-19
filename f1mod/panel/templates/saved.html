@@ -17,7 +17,7 @@
   <section class="card">
     <h2>What changed</h2>
     {% for item in r.summary %}
-      <h3>{{ item.team }}</h3>
+      <h3>{{ item.heading }}</h3>
       <ul>{% for line in item.changes %}<li>{{ line }}</li>{% endfor %}</ul>
     {% endfor %}
   </section>

@@ -23,6 +23,138 @@ def set_part_stat(con: sqlite3.Connection, design_id: int, stat: int,
     return before
 
 
+# Limits for money values the game doesn't limit itself. Generous, but they stop typos like an extra zero.
+MONEY_LIMITS = {
+    "prize_pool": (0, 5_000_000_000),
+    "entry_fee": (0, 100_000_000),
+    "board_payment": (0, 1_000_000_000),
+    "balance": (-1_000_000_000, 10_000_000_000),
+}
+RESOURCE_LIMIT = (0, 1000)  # wind tunnel or CFD blocks for one position
+
+
+def _money(value: int) -> str:
+    sign = "-" if value < 0 else ""
+    value = abs(value)
+    return f"{sign}${value / 1_000_000:,.1f}M" if value >= 1_000_000 else f"{sign}${value:,}"
+
+
+def _check(name: str, value: float, low: float, high: float) -> None:
+    if not low <= value <= high:
+        raise ValueError(f"{name} must be between {low:,} and {high:,} (got {value:,})")
+
+
+def _current_season(con: sqlite3.Connection) -> int:
+    return con.execute("SELECT CurrentSeason FROM Player_State").fetchone()[0]
+
+
+def set_rule(con: sqlite3.Connection, name: str, value: int) -> list[str]:
+    """Set a rule in Regulations_Enum_Changes, within the game's own Min/Max."""
+    row = con.execute("SELECT CurrentValue, MinValue, MaxValue FROM Regulations_Enum_Changes WHERE Name = ?",
+                      (name,)).fetchone()
+    if row is None:
+        raise ValueError(f"no rule called {name}")
+    current, low, high = row
+    if value != int(value):
+        raise ValueError(f"{name} must be a whole number")
+    _check(name, value, low, high)
+    if int(value) == current:
+        return []
+    con.execute("UPDATE Regulations_Enum_Changes SET CurrentValue = ? WHERE Name = ?", (int(value), name))
+    from .queries import RULE_LABELS
+    show = _money if name == "SpendingCap" else (lambda v: f"{v:,}")
+    return [f"{RULE_LABELS.get(name, name)}: {show(current)} → {show(int(value))}"]
+
+
+def set_season_money(con: sqlite3.Connection, prize_pool: int | None = None, entry_base: int | None = None,
+                     entry_per_point_first: int | None = None, entry_per_point_other: int | None = None) -> list[str]:
+    """Change the current season's prize pot and entry fees (None leaves a value alone)."""
+    season = _current_season(con)
+    fields = (("PrizePool", "Prize pot", prize_pool, "prize_pool"),
+              ("EntryBaseFee", "Entry fee (base)", entry_base, "entry_fee"),
+              ("EntryPerPointFirst", "Entry fee per point (champions)", entry_per_point_first, "entry_fee"),
+              ("EntryPerPointOther", "Entry fee per point (others)", entry_per_point_other, "entry_fee"))
+    summary = []
+    for column, label, value, limit in fields:
+        if value is None:
+            continue
+        _check(label, value, *MONEY_LIMITS[limit])
+        old = con.execute(f"SELECT {column} FROM Seasons WHERE SeasonID = ?", (season,)).fetchone()[0]
+        if int(value) != old:
+            con.execute(f"UPDATE Seasons SET {column} = ? WHERE SeasonID = ?", (int(value), season))
+            summary.append(f"{label} {season}: {_money(old)} → {_money(int(value))}")
+    return summary
+
+
+def set_prize_split(con: sqlite3.Connection, shares: dict[int, float]) -> list[str]:
+    """Set the share of the prize pot for each finishing position, in the split table in use.
+
+    Shares are fractions (0.13 = 13%). The full table must add up to 100%.
+    """
+    system = con.execute("SELECT CurrentValue FROM Regulations_Enum_Changes WHERE Name = 'PrizeShare'").fetchone()[0]
+    table = dict(con.execute("SELECT FinishPosition, PrizeShare FROM Regulations_NonTechnical_PrizeShare "
+                             "WHERE DistributionSystem = ?", (system,)))
+    unknown = set(shares) - set(table)
+    if unknown:
+        raise ValueError(f"no finishing position {sorted(unknown)} in the prize table")
+    for pos, share in shares.items():
+        _check(f"P{pos} share", share, 0, 1)
+    new_table = {**table, **{p: s for p, s in shares.items() if abs(s - table[p]) > 1e-6}}
+    total = sum(new_table.values())
+    if abs(total - 1) > 0.0005:
+        raise ValueError(f"the prize split must add up to 100% (it adds up to {total * 100:.1f}%)")
+    summary = []
+    for pos in sorted(new_table):
+        if new_table[pos] != table[pos]:
+            con.execute("UPDATE Regulations_NonTechnical_PrizeShare SET PrizeShare = ? "
+                        "WHERE DistributionSystem = ? AND FinishPosition = ?", (new_table[pos], system, pos))
+            summary.append(f"Prize share P{pos}: {table[pos] * 100:.1f}% → {new_table[pos] * 100:.1f}%")
+    return summary
+
+
+def set_board_payment(con: sqlite3.Connection, target_pos: int, amount: int) -> list[str]:
+    """The yearly budget the board pays when it expects `target_pos`."""
+    _check(f"Board payment for P{target_pos}", amount, *MONEY_LIMITS["board_payment"])
+    row = con.execute("SELECT Budget FROM Board_Payments WHERE SeasonExpectation = ?", (target_pos,)).fetchone()
+    if row is None:
+        raise ValueError(f"no board payment for P{target_pos}")
+    if int(amount) == row[0]:
+        return []
+    con.execute("UPDATE Board_Payments SET Budget = ? WHERE SeasonExpectation = ?", (int(amount), target_pos))
+    return [f"Board payment for P{target_pos}: {_money(row[0])} → {_money(int(amount))}"]
+
+
+def set_balance(con: sqlite3.Connection, team_id: int, amount: int) -> list[str]:
+    """Set a team's bank balance."""
+    _check("Balance", amount, *MONEY_LIMITS["balance"])
+    row = con.execute("SELECT b.Balance, t.TeamName FROM Finance_TeamBalance b JOIN Teams t ON t.TeamID = b.TeamID "
+                      "WHERE b.TeamID = ?", (team_id,)).fetchone()
+    if row is None:
+        raise ValueError(f"no balance for team {team_id}")
+    if int(amount) == row[0]:
+        return []
+    con.execute("UPDATE Finance_TeamBalance SET Balance = ? WHERE TeamID = ?", (int(amount), team_id))
+    return [f"Balance: {_money(row[0])} → {_money(int(amount))}"]
+
+
+def set_part_resources(con: sqlite3.Connection, package: int, position: int,
+                       wind_tunnel: int, cfd: int) -> list[str]:
+    """Wind tunnel and CFD blocks for one championship position in one allowance table."""
+    for label, value in (("Wind tunnel", wind_tunnel), ("CFD", cfd)):
+        if value != int(value):
+            raise ValueError(f"{label} must be a whole number")
+        _check(f"{label} for P{position}", value, *RESOURCE_LIMIT)
+    row = con.execute("SELECT WindTunnelBlocks, CfdBlocks FROM Regulations_NonTechnical_PartResources "
+                      "WHERE ResourcePackage = ? AND StandingPos = ?", (package, position)).fetchone()
+    if row is None:
+        raise ValueError(f"no allowance table {package} row for P{position}")
+    if (int(wind_tunnel), int(cfd)) == tuple(row):
+        return []
+    con.execute("UPDATE Regulations_NonTechnical_PartResources SET WindTunnelBlocks = ?, CfdBlocks = ? "
+                "WHERE ResourcePackage = ? AND StandingPos = ?", (int(wind_tunnel), int(cfd), package, position))
+    return [f"Table {package} P{position}: wind tunnel {row[0]} → {int(wind_tunnel)}, CFD {row[1]} → {int(cfd)}"]
+
+
 def _copy_stats(con: sqlite3.Connection, source: int, target: int) -> None:
     """Make design `target` carry exactly the stats of design `source`."""
     cols = [r[1] for r in con.execute("PRAGMA table_info(Parts_Designs_StatValues)") if r[1] != "DesignID"]

@@ -2,18 +2,23 @@
 {% block title %}Money · FIA Control{% endblock %}
 {% block content %}
 <h1>Money <span class="muted">· {{ data.season }}</span></h1>
+<p class="muted">Amounts in boxes are in millions of dollars ($M) unless marked otherwise. Change any box, then press Save at the bottom.</p>
+
+<form method="post" id="edit-form">
+<input type="hidden" name="token" value="{{ token }}">
 
 {% set top = [data.balances | map(attribute='balance') | map('abs') | max, 1] | max %}
 <section class="card">
   <h2>Team balances</h2>
   <div class="balances">
   {% for b in data.balances %}
-    <div class="balance-row {{ 'player' if b.player }}">
+    <div class="balance-row editable {{ 'player' if b.player }}">
       <span class="team"><i style="background: {{ b.colour }}"></i>{{ b.team }}</span>
       <div class="balance-bar">
         <div class="{{ 'neg' if b.balance < 0 else 'pos' }}" style="width: {{ (b.balance | abs) / top * 50 }}%"></div>
       </div>
-      <strong class="{{ 'neg-text' if b.balance < 0 }}">{{ b.balance | money }}</strong>
+      <label class="money-input">$<input type="number" step="any" name="balance-{{ b.team_id }}"
+             value="{{ b.balance | millions }}" data-label="{{ b.team }} balance" data-unit="M">M</label>
     </div>
   {% endfor %}
   </div>
@@ -24,10 +29,14 @@
     <h2>Board payments</h2>
     <p class="muted">Yearly budget from the board, by the position they expect.{% if data.player_target %} Your target this season is P{{ data.player_target }}.{% endif %}</p>
     <table>
-      <thead><tr><th>Target</th><th>Payment</th></tr></thead>
+      <thead><tr><th>Target</th><th>Payment ($M)</th></tr></thead>
       <tbody>
       {% for pos, budget in data.board_payments %}
-        <tr class="{{ 'highlight' if pos == data.player_target }}"><td>P{{ pos }}</td><td>{{ budget | money }}</td></tr>
+        <tr class="{{ 'highlight' if pos == data.player_target }}">
+          <td>P{{ pos }}</td>
+          <td><input type="number" step="any" min="0" name="board-{{ pos }}" value="{{ budget | millions }}"
+                     data-label="Board payment P{{ pos }}" data-unit="M"></td>
+        </tr>
       {% endfor %}
       </tbody>
     </table>
@@ -35,17 +44,51 @@
 
   <section class="card">
     <h2>Prize money</h2>
-    <p class="muted">Pot of <strong>{{ data.prize_pool | money }}</strong>, split with table {{ data.prize_system }}.</p>
+    <label class="field">Prize pot for {{ data.season }} ($M)
+      <input type="number" step="any" min="0" name="prize_pool" id="prize-pool" value="{{ data.prize_pool | millions }}"
+             data-label="Prize pot" data-unit="M"></label>
+    <p class="muted">Split with table {{ data.prize_system | int }}. The shares must add up to 100%.</p>
     <table>
-      <thead><tr><th>Finish</th><th>Share</th><th>Amount</th></tr></thead>
+      <thead><tr><th>Finish</th><th>Share (%)</th><th>Amount</th></tr></thead>
       <tbody>
-      {% for p in data.prize_split if p.share %}
-        <tr><td>P{{ p.position }}</td><td>{{ p.share | pct }}</td><td>{{ p.amount | money }}</td></tr>
+      {% for p in data.prize_split %}
+        <tr>
+          <td>P{{ p.position }}</td>
+          <td><input type="number" step="any" min="0" max="100" class="share" name="share-{{ p.position }}"
+                     value="{{ p.share | percent }}" data-label="P{{ p.position }} prize share" data-unit="%"></td>
+          <td class="amount">{{ p.amount | money }}</td>
+        </tr>
       {% endfor %}
       </tbody>
+      <tfoot><tr><td>Total</td><td id="share-total"></td><td></td></tr></tfoot>
     </table>
     <h3>Entry fee</h3>
-    <p>{{ data.entry_fee.base | money }} base, plus {{ data.entry_fee.per_point_first | money }} per point for the champions and {{ data.entry_fee.per_point_other | money }} per point for everyone else.</p>
+    <label class="field">Base fee ($)
+      <input type="number" step="1" min="0" name="entry_base" value="{{ data.entry_fee.base }}" data-label="Entry fee (base)"></label>
+    <label class="field">Per point, champions ($)
+      <input type="number" step="1" min="0" name="entry_first" value="{{ data.entry_fee.per_point_first }}" data-label="Entry fee per point (champions)"></label>
+    <label class="field">Per point, everyone else ($)
+      <input type="number" step="1" min="0" name="entry_other" value="{{ data.entry_fee.per_point_other }}" data-label="Entry fee per point (others)"></label>
   </section>
 </div>
+
+<script>
+// Keep the prize amounts and the share total up to date while typing.
+window.pendingCheck = function () {
+  const pool = Number(document.getElementById("prize-pool").value) * 1e6;
+  let total = 0;
+  document.querySelectorAll("input.share").forEach(input => {
+    const share = Number(input.value) || 0;
+    total += share;
+    input.closest("tr").querySelector(".amount").textContent = "$" + (pool * share / 100 / 1e6).toFixed(1) + "M";
+  });
+  const totalCell = document.getElementById("share-total");
+  totalCell.textContent = total.toFixed(1) + "%";
+  const off = Math.abs(total - 100) > 0.05;
+  totalCell.classList.toggle("warn-text", off);
+  return off ? `The prize shares add up to ${total.toFixed(1)}%, not 100%. Fix them before saving.` : "";
+};
+</script>
+{% include "_savebox.html" %}
+</form>
 {% endblock %}

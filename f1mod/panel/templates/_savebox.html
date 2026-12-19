@@ -1,0 +1,10 @@
+<section class="card save-box">
+  <h2>Changes to save</h2>
+  <ul id="pending"></ul>
+  <p id="pending-extra" class="warn-text"></p>
+  <p id="nothing" class="empty">Nothing changed yet. Edit any box above.</p>
+  <p class="muted">Close the game before saving. A copy of {{ slot }} is kept first, so nothing is lost.</p>
+  <button type="submit" class="btn primary" id="save-btn">Save to {{ slot }}</button>
+  <button type="reset" class="btn">Undo my edits</button>
+</section>
+<script src="{{ url_for('static', filename='changes.js') }}"></script>

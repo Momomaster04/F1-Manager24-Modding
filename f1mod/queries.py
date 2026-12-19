@@ -205,9 +205,16 @@ def regulations(con: sqlite3.Connection) -> dict:
             return f"Table {value}"
         return str(value)
 
+    def options(name: str, lo: int, hi: int) -> list[tuple[int, str]] | None:
+        """Choices for rules picked from a list; None for rules typed as a number."""
+        if name == "SpendingCap" or hi - lo > 20:
+            return None
+        return [(v, show(name, v)) for v in range(int(lo), int(hi) + 1)]
+
     rules = [{"name": RULE_LABELS.get(name, name), "key": name, "current": show(name, cur),
               "previous": show(name, prev), "changed": cur != prev,
-              "range": f"Scheme {lo} – {hi}" if name == "PointScheme" else f"{show(name, lo)} – {show(name, hi)}"}
+              "range": f"Scheme {lo} – {hi}" if name == "PointScheme" else f"{show(name, lo)} – {show(name, hi)}",
+              "value": cur, "min": lo, "max": hi, "options": options(name, lo, hi), "money": name == "SpendingCap"}
              for _, name, cur, prev, lo, hi in rules_raw]
 
     resources: dict[int, list[tuple]] = {}
@@ -237,7 +244,7 @@ def finances(con: sqlite3.Connection) -> dict:
     season = con.execute("SELECT CurrentSeason FROM Player_State").fetchone()[0]
     player = con.execute("SELECT TeamID FROM Player").fetchone()[0]
     balances = sorted(
-        ({"team": names[t], "colour": colours.get(t, "#888888"), "balance": b, "player": t == player}
+        ({"team_id": t, "team": names[t], "colour": colours.get(t, "#888888"), "balance": b, "player": t == player}
          for t, b in con.execute("SELECT TeamID, Balance FROM Finance_TeamBalance")
          if t in set(f1_teams(con))),
         key=lambda r: r["balance"], reverse=True)
