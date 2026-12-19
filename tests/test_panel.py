@@ -396,6 +396,28 @@ class MoneyAndRuleEditTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             edits.set_balance(self.con, 5, 50_000_000_000)  # an extra zero or three
 
+    def test_engine_stats_reach_works_and_customer_teams(self):
+        from f1mod import edits
+        summary = edits.set_engine_stats(self.con, 2, {(0, 10): 90, (1, 15): 80, (0, 6): 100})
+        self.assertEqual(summary, ["Power: 80 → 90 (1 customer team too)",
+                                   "ERS durability: 75 → 80 (1 customer team too)"])  # fuel was already 100
+        unit_value = "SELECT UnitValue, Value FROM Parts_Designs_StatValues WHERE DesignID = ? AND PartStat = ?"
+        self.assertEqual(self.con.execute(unit_value, (10, 10)).fetchone(), (90, 500))   # Renault master
+        self.assertEqual(self.con.execute(unit_value, (100, 10)).fetchone(), (90, 500))  # Williams' engine
+        self.assertEqual(self.con.execute(unit_value, (11, 15)).fetchone(), (80, 1500))  # Renault ERS
+        self.assertEqual(self.con.execute(unit_value, (102, 15)).fetchone(), (80, 1500))  # Williams' ERS
+        self.assertEqual(self.con.execute(unit_value, (1, 10)).fetchone()[0], 95)        # Ferrari untouched
+        self.assertEqual(self.con.execute(unit_value, (101, 10)).fetchone()[0], 95)      # Ferrari customer too
+        with self.assertRaises(ValueError):
+            edits.set_engine_stats(self.con, 2, {(0, 10): 120})
+
+    def test_score_rule_matches_the_game(self):
+        from f1mod.edits import stat_score
+        self.assertEqual(stat_score(0, 10, 90), 500)   # the power edit tested in game
+        self.assertEqual(stat_score(0, 6, 75), 500)
+        self.assertEqual(stat_score(0, 14, 68), 400)
+        self.assertEqual(stat_score(2, 15, 57), 350)
+
     def test_wind_tunnel_and_cfd(self):
         from f1mod import edits
         edits.set_part_resources(self.con, 2, 1, 80, 60)
@@ -441,7 +463,7 @@ class EditPageTests(unittest.TestCase):
             return con.execute(sql).fetchone()[0]
 
     def test_unchanged_pages_save_nothing(self):
-        for page in ("money", "regulations", "suppliers"):
+        for page in ("money", "regulations", "suppliers", "engines"):
             values = form_values(self.client.get(f"/s/save12/{page}").get_data(as_text=True))
             if page == "suppliers":
                 values = {k: "" if k.startswith("team-") else v for k, v in values.items()}
@@ -480,6 +502,15 @@ class EditPageTests(unittest.TestCase):
         result = self.submit("regulations", **{"rule-SpendingCap": "300", "res-1-1-wt": "70"})
         self.assertIn("Not saved", result)
         self.assertEqual(self.slot.read_bytes(), self.original)
+
+    def test_engines_page_saves(self):
+        result = self.submit("engines", **{"stat-2-0-10": "90"})
+        self.assertIn("Saved to save12", result)
+        self.assertIn("Power: 80 → 90 (1 customer team too)", result)
+        self.assertEqual(self.read("SELECT UnitValue FROM Parts_Designs_StatValues WHERE DesignID = 100 "
+                                   "AND PartStat = 10"), 90)  # Williams, a Renault customer
+        self.assertEqual(self.read("SELECT UnitValue FROM Parts_Designs_StatValues WHERE DesignID = 1 "
+                                   "AND PartStat = 10"), 95)  # Ferrari untouched
 
     def test_typo_saves_nothing(self):
         result = self.submit("money", **{"prize_pool": "lots"})

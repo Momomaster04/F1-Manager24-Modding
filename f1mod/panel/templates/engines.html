@@ -25,6 +25,9 @@
 </section>
 {% endif %}
 
+<p class="muted">Change any engine's stats (0–100), then press Save at the bottom. The works team and every customer team with that engine get the new stats.</p>
+<form method="post" id="edit-form">
+<input type="hidden" name="token" value="{{ token }}">
 <div class="engine-grid">
   {% for e in data.manufacturers %}
   <article class="card engine">
@@ -32,13 +35,15 @@
       <h2>{{ e.name }}</h2>
       <span class="muted">Works team: {{ e.works_team }}</span>
     </header>
-    {% for label, value in [('Power', e.power), ('Fuel efficiency', e.fuel_efficiency),
-                            ('Operational range', e.operational_range), ('ERS durability', e.ers_durability),
-                            ('Gearbox durability', e.gearbox_durability)] %}
-    <div class="stat">
+    {% for key, (part_type, stat), label in stat_fields %}
+    {% set value = e[key] %}
+    <div class="stat editable-stat">
       <span>{{ label }}</span>
       <div class="bar"><div style="width: {{ value or 0 }}%"></div></div>
-      <strong>{{ '%g' % value if value is not none else '–' }}</strong>
+      {% if value is not none %}
+      <input type="number" step="any" min="0" max="100" name="stat-{{ e.id }}-{{ part_type }}-{{ stat }}"
+             value="{{ '%g' % value }}" data-label="{{ e.name }} {{ label | lower }}">
+      {% else %}<strong>–</strong>{% endif %}
     </div>
     {% endfor %}
     <dl class="facts">
@@ -49,4 +54,13 @@
   </article>
   {% endfor %}
 </div>
+{% include "_savebox.html" %}
+</form>
+<script>
+// Move each stat's bar as you type.
+document.querySelectorAll(".editable-stat input").forEach(input => input.addEventListener("input", () => {
+  const value = Math.max(0, Math.min(100, Number(input.value) || 0));
+  input.closest(".stat").querySelector(".bar div").style.width = value + "%";
+}));
+</script>
 {% endblock %}

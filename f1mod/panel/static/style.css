@@ -139,6 +139,11 @@ input[type=number]:focus, select:focus { outline: none; border-color: var(--mute
 .warn-text { color: var(--warn); }
 tfoot td { font-weight: 600; }
 .save-box { border-color: var(--accent); }
+.editable-stat { grid-template-columns: 1fr 64px; grid-template-areas: "label input" "bar bar"; gap: 4px 10px; margin: 10px 0; }
+.editable-stat > span { grid-area: label; }
+.editable-stat > input, .editable-stat > strong { grid-area: input; }
+.editable-stat > .bar { grid-area: bar; }
+.editable-stat input { width: 64px; text-align: right; padding: 3px 6px; }
 .save-box .btn + .btn { margin-left: 8px; }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 

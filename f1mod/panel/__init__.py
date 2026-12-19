@@ -15,6 +15,14 @@ from ..savefile import Save
 
 NOT_CAREERS = {"player", "customisation", "scenario"}  # the game's settings files, not careers
 DEFAULT_BACKUP_DIR = Path(__file__).resolve().parents[2] / "work" / "backups"
+# (key in queries.engines' manufacturer dict, (part type, stat), label)
+ENGINE_FIELDS = [
+    ("power", (0, 10), "Power"),
+    ("fuel_efficiency", (0, 6), "Fuel efficiency"),
+    ("operational_range", (0, 14), "Operational range"),
+    ("ers_durability", (1, 15), "ERS durability"),
+    ("gearbox_durability", (2, 15), "Gearbox durability"),
+]
 
 
 def list_saves(save_dir: Path, cache: dict) -> tuple[list[dict], list[dict]]:
@@ -115,9 +123,26 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     def save_home(slot):
         return redirect(url_for("engines", slot=slot))
 
-    @app.route("/s/<slot>/engines")
+    @app.route("/s/<slot>/engines", methods=["GET", "POST"])
     def engines(slot):
-        return page("engines.html", slot, queries.engines)
+        if request.method == "GET":
+            return page("engines.html", slot, queries.engines, stat_fields=ENGINE_FIELDS)
+        form = request.form
+
+        def change(con):
+            groups = []
+            for maker in queries.engines(con)["manufacturers"]:
+                stats = {}
+                for key, (part_type, stat), label in ENGINE_FIELDS:
+                    raw = form.get(f"stat-{maker['id']}-{part_type}-{stat}", "").strip()
+                    if raw:
+                        stats[(part_type, stat)] = parse_number(raw, f"{maker['name']} {label}", whole=False)
+                changes = edits.set_engine_stats(con, maker["id"], stats)
+                if changes:
+                    groups.append({"heading": maker["name"], "changes": changes})
+            return groups
+
+        return save_and_report(slot, change, "engines")
 
     @app.route("/s/<slot>/suppliers", methods=["GET", "POST"])
     def suppliers(slot):

@@ -155,6 +155,71 @@ def set_part_resources(con: sqlite3.Connection, package: int, position: int,
     return [f"Table {package} P{position}: wind tunnel {row[0]} → {int(wind_tunnel)}, CFD {row[1]} → {int(cfd)}"]
 
 
+# How a shown stat (UnitValue) maps to the game's internal score (Value): (shown value at score 0,
+# shown value at score 1000), straight line in between. Worked out from the game's own parts in
+# several careers; every engine stat fits exactly. Durability fits 6 of the 8 original ERS and
+# gearbox parts (Renault's two follow a 50..100 scale instead), and is what the editor wrote too.
+STAT_SCALE = {
+    (0, 10): (80, 100),   # engine power
+    (0, 6): (50, 100),    # engine fuel efficiency
+    (0, 14): (60, 80),    # engine operational range
+    (1, 15): (50, 70),    # ERS durability
+    (2, 15): (50, 70),    # gearbox durability
+}
+STAT_NAMES = {(0, 10): "Power", (0, 6): "Fuel efficiency", (0, 14): "Operational range",
+              (1, 15): "ERS durability", (2, 15): "Gearbox durability"}
+SHOWN_LIMIT = (0, 100)
+
+
+def stat_score(part_type: int, stat: int, shown: float) -> float:
+    """The internal score for a shown stat value."""
+    at_zero, at_thousand = STAT_SCALE[(part_type, stat)]
+    return (shown - at_zero) / (at_thousand - at_zero) * 1000
+
+
+def set_engine_stats(con: sqlite3.Connection, maker_id: int, stats: dict[tuple[int, int], float]) -> list[str]:
+    """Change an engine manufacturer's stats, for the works team and every customer team.
+
+    `stats` maps (part type, stat) to the shown value, e.g. {(0, 10): 92} for power 92.
+    Stats that already have that value are left alone.
+    """
+    maker = con.execute("SELECT Name, EngineDesignID, ErsDesignID, GearboxDesignID "
+                        "FROM Parts_Enum_EngineManufacturers WHERE Value = ?", (maker_id,)).fetchone()
+    if maker is None:
+        raise ValueError(f"no engine manufacturer {maker_id}")
+    name, *masters = maker
+    master_for = dict(zip((0, 1, 2), masters))
+    season = _current_season(con)
+    works = {r[0] for r in con.execute("SELECT TeamID FROM Parts_Enum_EngineManufacturers")}
+    customers = [t for (t,) in con.execute("SELECT TeamID FROM Parts_TeamHistory WHERE SeasonID = ? "
+                                           "AND EngineManufacturer = ?", (season, maker_id)) if t not in works]
+    summary = []
+    for (part_type, stat), shown in sorted(stats.items()):
+        if (part_type, stat) not in STAT_SCALE:
+            raise ValueError(f"stat {stat} of part type {part_type} can't be edited")
+        label = STAT_NAMES[(part_type, stat)]
+        _check(f"{name} {label}", shown, *SHOWN_LIMIT)
+        old = con.execute("SELECT UnitValue FROM Parts_Designs_StatValues WHERE DesignID = ? AND PartStat = ?",
+                          (master_for[part_type], stat)).fetchone()
+        if old is None:
+            raise ValueError(f"{name} has no {label} stat")
+        if abs(old[0] - shown) < 1e-9:
+            continue
+        designs = [master_for[part_type]]
+        for team_id in customers:
+            row = con.execute("SELECT MAX(DesignID) FROM Parts_Designs WHERE TeamID = ? AND PartType = ?",
+                              (team_id, part_type)).fetchone()
+            if row[0] is not None:
+                designs.append(row[0])
+        for design in designs:
+            con.execute("UPDATE Parts_Designs_StatValues SET UnitValue = ?, Value = ? "
+                        "WHERE DesignID = ? AND PartStat = ?",
+                        (shown, stat_score(part_type, stat, shown), design, stat))
+        summary.append(f"{label}: {old[0]:g} → {shown:g} ({len(designs) - 1} customer team"
+                       f"{'s' if len(designs) != 2 else ''} too)")
+    return summary
+
+
 def _copy_stats(con: sqlite3.Connection, source: int, target: int) -> None:
     """Make design `target` carry exactly the stats of design `source`."""
     cols = [r[1] for r in con.execute("PRAGMA table_info(Parts_Designs_StatValues)") if r[1] != "DesignID"]

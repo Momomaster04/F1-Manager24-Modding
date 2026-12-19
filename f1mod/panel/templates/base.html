@@ -11,7 +11,7 @@
     <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark"></span>FIA Control</a>
     {% if slot %}
     <nav class="tabs">
-      <a href="{{ url_for('engines', slot=slot) }}" class="{{ 'active' if request.endpoint == 'engines' }}">Engines</a>
+      <a href="{{ url_for('engines', slot=slot) }}" class="{{ 'active' if request.endpoint == 'engines' or (request.endpoint == 'saved' and result.back == 'engines') }}">Engines</a>
       <a href="{{ url_for('suppliers', slot=slot) }}" class="{{ 'active' if request.endpoint == 'suppliers' or (request.endpoint == 'saved' and result.back == 'suppliers') }}">Suppliers</a>
       <a href="{{ url_for('regulations', slot=slot) }}" class="{{ 'active' if request.endpoint == 'regulations' or (request.endpoint == 'saved' and result.back == 'regulations') }}">Regulations</a>
       <a href="{{ url_for('money', slot=slot) }}" class="{{ 'active' if request.endpoint == 'money' or (request.endpoint == 'saved' and result.back == 'money') }}">Money</a>
@@ -23,7 +23,6 @@
     {% endif %}
   </header>
   <main>
-    {% if slot and request.endpoint == 'engines' %}<p class="readonly">Read-only view. Nothing here changes your save.</p>{% endif %}
     {% block content %}{% endblock %}
   </main>
 </body>
