@@ -78,6 +78,13 @@ def make_career_db() -> bytes:
         rows += [(100, s, 0, v) for s, v in ferrari_engine] + [(101, s, 0, v) for s, v in ferrari_engine]
         rows += [(2, 15, 0, 50), (3, 15, 0, 57), (11, 15, 0, 75), (12, 15, 0, 100)]
         rows += [(102, 15, 0, 50), (103, 15, 0, 57)]
+        # Scores as the game has them: power 80 = 0 ... 100 = 1000, fuel 50..100, range 60..80,
+        # durability 50..70, except Renault's original ERS and gearbox which use 50..100.
+        rule = {10: (80, 100), 6: (50, 100), 14: (60, 80), 15: (50, 70)}
+        renault_rule = {11: (50, 100), 12: (50, 100)}
+        rows = [(d, s, round((u - lo) / (hi - lo) * 1000, 6), u)
+                for d, s, _, u in rows for lo, hi in [renault_rule.get(d) if s == 15 and d in renault_rule
+                                                      else rule[s]]]
         con.executemany("INSERT INTO Parts_Designs_StatValues VALUES (?, ?, ?, ?)", rows)
         con.executemany("INSERT INTO Parts_TeamHistory VALUES (2025, ?, ?)", [(1, 1), (5, 2), (6, 2), (32, 1)])
         con.executemany("INSERT INTO Regulations_Enum_Changes VALUES (?, ?, ?, ?, ?, ?)", [
@@ -407,12 +414,16 @@ class MoneyAndRuleEditTests(unittest.TestCase):
         unit_value = "SELECT UnitValue, Value FROM Parts_Designs_StatValues WHERE DesignID = ? AND PartStat = ?"
         self.assertEqual(self.con.execute(unit_value, (10, 10)).fetchone(), (90, 500))   # Renault master
         self.assertEqual(self.con.execute(unit_value, (100, 10)).fetchone(), (90, 500))  # Williams' engine
-        self.assertEqual(self.con.execute(unit_value, (11, 15)).fetchone(), (80, 1500))  # Renault ERS
-        self.assertEqual(self.con.execute(unit_value, (102, 15)).fetchone(), (80, 1500))  # Williams' ERS
+        # Renault's ERS is on its own 50..100 baseline (75 = 500), so 80 is 750
+        self.assertEqual(self.con.execute(unit_value, (11, 15)).fetchone(), (80, 750))
+        self.assertEqual(self.con.execute(unit_value, (102, 15)).fetchone(), (80, 750))  # Williams' ERS
         self.assertEqual(self.con.execute(unit_value, (1, 10)).fetchone()[0], 95)        # Ferrari untouched
         self.assertEqual(self.con.execute(unit_value, (101, 10)).fetchone()[0], 95)      # Ferrari customer too
         with self.assertRaises(ValueError):
             edits.set_engine_stats(self.con, 2, {(0, 10): 120})
+        with self.assertRaises(ValueError):  # operational range tops out at 80 (score 1000)
+            edits.set_engine_stats(self.con, 2, {(0, 14): 85})
+        self.assertEqual(edits.shown_limits(0, 14, 73, 650), (60, 80))
 
     def test_score_rule_matches_the_game(self):
         from f1mod.edits import stat_score
@@ -534,6 +545,18 @@ class EditPageTests(unittest.TestCase):
             self.assertEqual(development.races_since_last_run(con)[0], 0)
         self.assertIn("Run 1", self.client.get("/s/save12/development").get_data(as_text=True))
 
+    def test_era_edit_and_reset_from_the_page(self):
+        out = self.submit("development", **{"era-2025": "newregs"})
+        self.assertIn("2025: carry on → New regulations", out)
+        page = self.client.get("/s/save12/development").get_data(as_text=True)
+        self.assertIn("all-new engines", page)
+        self.assertNotIn("development/run", page)  # the reset comes first
+        values = form_values(page)
+        out = self.client.post("/s/save12/development/reset", data={"token": values["token"], "seed": values["seed"]},
+                               follow_redirects=True).get_data(as_text=True)
+        self.assertIn("All-new engine for the new regulations", out)
+        self.assertIn("development/run", self.client.get("/s/save12/development").get_data(as_text=True))
+
     def test_trait_edit_saves(self):
         out = self.submit("development", **{"trait-2-RnD": "10"})
         self.assertIn("R&amp;D strength: 5 → 10", out)
@@ -560,16 +583,30 @@ class DevelopmentModelTests(unittest.TestCase):
     def test_same_seed_same_result(self):
         self.assertEqual(self.dev.plan_run(self.con, 7), self.dev.plan_run(self.con, 7))
 
-    def test_stats_stay_in_range_and_gains_shrink_near_100(self):
-        gains_low, gains_high = [], []
+    def test_stats_stay_in_range_and_gains_shrink_near_the_maximum(self):
+        same = {"RnD": 8, "Budget": 8, "Consistency": 5, "Risk": 10}
+        self.dev.set_traits(self.con, 1, same)
+        self.dev.set_traits(self.con, 2, same)
+        # Ferrari power 99 (score 950, near the maximum), Renault's 80 (score 0)
+        self.con.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 99, Value = 950 WHERE DesignID = 1 "
+                         "AND PartStat = 10")
+        gains = {"Ferrari": [], "Renault": []}
         for seed in range(300):
             for m in self.dev.plan_run(self.con, seed):
                 for c in m["changes"]:
-                    self.assertTrue(0 <= c["after"] <= 100)
-                    if not c["note"] and c["stat"] == 10:
-                        (gains_high if c["before"] >= 95 else gains_low).append(c["after"] - c["before"])
-        # Ferrari power starts at 95, Renault's at 80: the one near the top gains much less
-        self.assertLess(sum(gains_high) / len(gains_high), sum(gains_low) / len(gains_low) / 2)
+                    low, high = shown_range = self.dev_limits(m["maker_id"], c)
+                    self.assertTrue(low - 1e-6 <= c["after"] <= high + 1e-6, (m["name"], c, shown_range))
+                    if c["stat"] == 10:
+                        gains[m["name"]].append(c["after"] - c["before"])
+        average = {k: sum(v) / 300 for k, v in gains.items()}
+        self.assertLess(average["Ferrari"], average["Renault"] / 3)
+
+    def dev_limits(self, maker_id, change):
+        from f1mod.edits import shown_limits
+        masters = dict((m, d) for m, _, d in self.dev.makers(self.con))[maker_id]
+        shown, score = self.con.execute("SELECT UnitValue, Value FROM Parts_Designs_StatValues WHERE DesignID = ? "
+                                        "AND PartStat = ?", (masters[change["part_type"]], change["stat"])).fetchone()
+        return shown_limits(change["part_type"], change["stat"], shown, score)
 
     def test_works_first_customers_next_run(self):
         self.dev.set_traits(self.con, 2, {"RnD": 10, "Budget": 10})
@@ -612,6 +649,79 @@ class DevelopmentModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.dev.set_traits(self.con, 99, {"Risk": 5})
         self.assertEqual(self.dev.set_traits(self.con, 1, {"Risk": 5}), [])  # Ferrari's default already
+
+
+class EraTests(unittest.TestCase):
+    def setUp(self):
+        from f1mod import development
+        self.dev = development
+        self.con = open_db()
+
+    def all_changes(self, plan):
+        return [c for m in plan for c in m["changes"]]
+
+    def test_default_is_development_and_eras_last_until_the_next(self):
+        self.assertEqual(self.dev.current_era(self.con), "development")
+        self.assertEqual(self.dev.set_era(self.con, 2027, "freeze"), ["2027: carry on → Engine freeze"])
+        self.dev.set_era(self.con, 2030, "newregs")
+        eras = {r["season"]: r["era"] for r in self.dev.timeline(self.con)}
+        self.assertEqual((eras[2026], eras[2027], eras[2029], eras[2030], eras[2035]),
+                         ("development", "freeze", "freeze", "newregs", "newregs"))
+        self.assertEqual(self.dev.set_era(self.con, 2027, "freeze"), [])
+        self.dev.set_era(self.con, 2027, None)
+        self.assertEqual(self.dev.era_for(self.con, 2028), "development")
+        with self.assertRaises(ValueError):
+            self.dev.set_era(self.con, 2024, "freeze")  # the past
+        with self.assertRaises(ValueError):
+            self.dev.set_era(self.con, 2026, "chaos")
+
+    def test_freeze_stops_performance_gains_only(self):
+        self.dev.set_era(self.con, 2025, "freeze")
+        changes = [c for s in range(200) for c in self.all_changes(self.dev.plan_run(self.con, s))]
+        self.assertFalse([c for c in changes if c["part_type"] == 0 and c["after"] != c["before"]])
+        self.assertTrue([c for c in changes if c["stat"] == 15 and c["after"] > c["before"]])  # reliability fixes
+
+    def test_catch_up_helps_whoever_is_behind(self):
+        self.assertEqual(self.dev.catch_up_multiplier(50), 1)     # score behind the best
+        self.assertEqual(self.dev.catch_up_multiplier(500), 2.5)
+        self.assertEqual(self.dev.catch_up_multiplier(2000), 2.5)
+
+        def renault_power_gain():
+            gains = [c["after"] - c["before"] for s in range(300) for m in self.dev.plan_run(self.con, s)
+                     if m["name"] == "Renault" for c in m["changes"] if c["stat"] == 10 and not c["note"].startswith("big")]
+            return sum(gains)
+        normal = renault_power_gain()
+        self.dev.set_era(self.con, 2025, "catchup")  # Renault power 80, best is Ferrari 95: 15 behind
+        self.assertGreater(renault_power_gain(), normal * 2)
+
+    def test_new_regs_reset_once_and_customers_get_it(self):
+        self.assertFalse(self.dev.reset_due(self.con))
+        self.dev.set_era(self.con, 2025, "newregs")
+        self.assertTrue(self.dev.reset_due(self.con))
+        plan = self.dev.plan_reset(self.con, 3)
+        self.assertEqual(plan, self.dev.plan_reset(self.con, 3))
+        self.dev.apply_reset(self.con, 3)
+        self.assertFalse(self.dev.reset_due(self.con))
+        with self.assertRaises(ValueError):
+            self.dev.apply_reset(self.con, 4)
+        unit = "SELECT UnitValue FROM Parts_Designs_StatValues WHERE DesignID = ? AND PartStat = 10"
+        renault = next(m for m in plan if m["name"] == "Renault")
+        new_power = next(c["after"] for c in renault["changes"] if c["stat"] == 10)
+        self.assertEqual(self.con.execute(unit, (10,)).fetchone()[0], new_power)
+        self.assertEqual(self.con.execute(unit, (100,)).fetchone()[0], new_power)  # Williams, straight away
+        scores = [s for (s,) in self.con.execute("SELECT Value FROM Parts_Designs_StatValues")]
+        self.assertTrue(all(-1e-6 <= s <= 1000 + 1e-6 for s in scores), scores)
+
+    def test_random_mode_plans_secret_eras_and_keeps_yours(self):
+        self.dev.set_era(self.con, 2027, "freeze")
+        self.dev.set_random_mode(self.con, True, seed=5)
+        rows = self.dev.timeline(self.con)
+        self.assertTrue(any(r["secret"] for r in rows))
+        self.assertEqual(next(r for r in rows if r["season"] == 2027)["set"], "freeze")
+        self.assertIn("newregs", {e for (e,) in self.con.execute("SELECT Era FROM F1Mod_Eras WHERE Hidden = 1")})
+        self.assertEqual(self.dev.set_random_mode(self.con, True, seed=6), [])
+        self.dev.set_random_mode(self.con, False, seed=0)
+        self.assertEqual(self.con.execute("SELECT Season, Era FROM F1Mod_Eras").fetchall(), [(2027, "freeze")])
 
 
 class EmptySlotTests(unittest.TestCase):

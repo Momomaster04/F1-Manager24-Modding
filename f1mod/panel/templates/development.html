@@ -1,5 +1,21 @@
 {% extends "base.html" %}
 {% block title %}Development · FIA Control{% endblock %}
+{% macro change_list(plan) %}
+  <div class="dev-preview">
+    {% for m in plan %}
+    <div>
+      <h4>{{ m.name }}</h4>
+      {% if m.changes %}
+      <ul>
+        {% for c in m.changes %}
+        <li class="{{ 'loss' if c.after < c.before else '' }}">{{ c.label }}: {{ '%g' % c.before }} → {{ '%g' % c.after }}{% if c.note and c.note != 'new regulations' %} <span class="tag">{{ c.note }}</span>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="empty">No gains this run</p>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+{% endmacro %}
 {% block content %}
 <h1>Engine development</h1>
 <p class="muted">
@@ -7,6 +23,29 @@
   The works team races with each upgrade straight away; customer teams get it at the next run.
 </p>
 
+<section class="card era-banner era-{{ data.era }}">
+  <span class="muted">{{ data.timeline[0].season }} regulations</span>
+  <h2>{{ eras[data.era][0] }}</h2>
+  <p>{{ eras[data.era][1] }}.</p>
+</section>
+
+{% if data.reset %}
+<section class="card">
+  <h2>New regulations: all-new engines</h2>
+  <p>{{ data.timeline[0].season }} starts new engine rules, so every manufacturer gets an all-new engine. Expect the order to change:
+    stronger R&amp;D tends to land higher, risk-takers swing further either way, and new engines start less reliable.
+    Customer teams get their supplier's new engine straight away.</p>
+  <h3>Preview of the new engines</h3>
+  {{ change_list(data.reset) }}
+  <form method="post" action="{{ url_for('development_reset', slot=slot) }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="seed" value="{{ seed }}">
+    <p class="muted">Close the game before saving. A copy of {{ slot }} is kept first, so nothing is lost.</p>
+    <button type="submit" class="btn primary">Save the new engines to {{ slot }}</button>
+    <a class="btn" href="{{ url_for('development_page', slot=slot) }}">Roll again</a>
+  </form>
+</section>
+{% else %}
 <section class="card">
   <h2>Run development</h2>
   <p>
@@ -19,34 +58,58 @@
     {{ data.behind | map(attribute='team') | join(', ') }}.</p>
   {% endif %}
   <h3>Preview of this run</h3>
-  <div class="dev-preview">
-    {% for m in data.preview %}
-    <div>
-      <h4>{{ m.name }}</h4>
-      {% if m.changes %}
-      <ul>
-        {% for c in m.changes %}
-        <li class="{{ 'loss' if c.after < c.before else '' }}">{{ c.label }}: {{ '%g' % c.before }} → {{ '%g' % c.after }}{% if c.note %} <span class="tag">{{ c.note }}</span>{% endif %}</li>
-        {% endfor %}
-      </ul>
-      {% else %}<p class="empty">No gains this run</p>{% endif %}
-    </div>
-    {% endfor %}
-  </div>
+  {{ change_list(data.preview) }}
   <form method="post" action="{{ url_for('development_run', slot=slot) }}">
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="seed" value="{{ seed }}">
     <p class="muted">Close the game before saving. A copy of {{ slot }} is kept first, so nothing is lost.
-      Don't like this result? Reload the page for a different roll.</p>
+      Don't like this result? Roll again for a different one.</p>
     <button type="submit" class="btn primary">Save this run to {{ slot }}</button>
     <a class="btn" href="{{ url_for('development_page', slot=slot) }}">Roll again</a>
   </form>
 </section>
+{% endif %}
+
+<form method="post" id="edit-form">
+<input type="hidden" name="token" value="{{ token }}">
+
+<h2>Regulation eras</h2>
+<p class="muted">You're the FIA: choose the engine rules for each season. An era lasts until the next one you set.
+  {% for key, (name, help) in eras.items() %}<strong>{{ name }}</strong>: {{ help | lower }}{{ '. ' if not loop.last else '.' }}{% endfor %}</p>
+<div class="two-col">
+  <table class="data">
+    <thead><tr><th>Season</th><th>Change rules to</th><th>Rules in force</th></tr></thead>
+    <tbody>
+      {% for row in data.timeline %}
+      <tr>
+        <td>{{ row.season }}</td>
+        <td>
+          <select name="era-{{ row.season }}" data-label="{{ row.season }} rules">
+            {% if row.secret %}<option value="secret" selected>Secret (random)</option>{% endif %}
+            <option value="" {{ 'selected' if not row.set and not row.secret }}>Carry on</option>
+            {% for key, (name, _) in eras.items() %}
+            <option value="{{ key }}" {{ 'selected' if row.set == key }}>{{ name }}</option>
+            {% endfor %}
+          </select>
+        </td>
+        <td>{{ '?' if row.era_secret else eras[row.era][0] }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="card">
+    <h3>Random eras</h3>
+    <p class="muted">Let the panel plan the seasons you haven't set: new regulations every 4–6 years, often with a
+      catch-up allowance after and a freeze before. You only find out when each season starts.</p>
+    <select name="random" data-label="Random eras">
+      <option value="0" {{ 'selected' if not data.random }}>Off</option>
+      <option value="1" {{ 'selected' if data.random }}>On</option>
+    </select>
+  </div>
+</div>
 
 <h2>Manufacturer traits</h2>
 <p class="muted">1–10. {% for t in trait_names %}<strong>{{ trait_labels[t] }}</strong>: {{ trait_help[t] | lower }}{{ '. ' if not loop.last else '.' }}{% endfor %}</p>
-<form method="post" id="edit-form">
-<input type="hidden" name="token" value="{{ token }}">
 <table class="data">
   <thead><tr><th>Manufacturer</th>{% for t in trait_names %}<th>{{ trait_labels[t] }}</th>{% endfor %}</tr></thead>
   <tbody>

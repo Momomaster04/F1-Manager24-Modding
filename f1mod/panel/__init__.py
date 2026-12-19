@@ -151,15 +151,31 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
 
             def view(con):
                 races, last_day = development.races_since_last_run(con)
+                reset_due = development.reset_due(con)
                 return {"traits": development.get_traits(con), "makers": development.makers(con),
-                        "preview": development.plan_run(con, seed), "behind": development.customers_behind(con),
-                        "races": races, "has_run": last_day is not None, "history": development.history(con)}
+                        "preview": None if reset_due else development.plan_run(con, seed),
+                        "reset": development.plan_reset(con, seed) if reset_due else None,
+                        "behind": development.customers_behind(con), "races": races,
+                        "has_run": last_day is not None, "history": development.history(con),
+                        "era": development.current_era(con), "timeline": development.timeline(con),
+                        "random": development.random_mode(con)}
             return page("development.html", slot, view, seed=seed, trait_names=development.TRAITS,
-                        trait_labels=development.TRAIT_LABELS, trait_help=development.TRAIT_HELP)
+                        trait_labels=development.TRAIT_LABELS, trait_help=development.TRAIT_HELP,
+                        eras=development.ERAS)
         form = request.form
 
         def change(con):
             groups = []
+            era_changes = []
+            for row in development.timeline(con):
+                raw = form.get(f"era-{row['season']}")
+                if raw is None or raw == "secret":
+                    continue
+                era_changes += development.set_era(con, row["season"], raw or None)
+            if "random" in form:
+                era_changes += development.set_random_mode(con, form["random"] == "1", secrets.randbelow(2**31))
+            if era_changes:
+                groups.append({"heading": "Regulation eras", "changes": era_changes})
             for maker_id, name, _ in development.makers(con):
                 values = {}
                 for trait in development.TRAITS:
@@ -180,6 +196,14 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         except ValueError:
             abort(400)
         return save_and_report(slot, lambda con: development.apply_run(con, seed), "development_page")
+
+    @app.route("/s/<slot>/development/reset", methods=["POST"])
+    def development_reset(slot):
+        try:
+            seed = int(request.form.get("seed", ""))
+        except ValueError:
+            abort(400)
+        return save_and_report(slot, lambda con: development.apply_reset(con, seed), "development_page")
 
     @app.route("/s/<slot>/suppliers", methods=["GET", "POST"])
     def suppliers(slot):

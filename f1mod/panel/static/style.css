@@ -148,6 +148,12 @@ tfoot td { font-weight: 600; }
 .dev-preview ul { margin: 0; padding-left: 18px; }
 .dev-preview li.loss { color: #ff8080; }
 table.data input[type=number] { width: 56px; }
+.era-banner { border-left: 4px solid var(--accent); }
+.era-banner h2 { margin: 2px 0 4px; }
+.era-banner p { margin: 0; }
+.era-freeze { border-left-color: #64c4ff; }
+.era-catchup { border-left-color: #ffb347; }
+.era-newregs { border-left-color: #b388ff; }
 .editable-stat input { width: 64px; text-align: right; padding: 3px 6px; }
 .save-box .btn + .btn { margin-left: 8px; }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }

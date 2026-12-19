@@ -168,13 +168,37 @@ STAT_SCALE = {
 }
 STAT_NAMES = {(0, 10): "Power", (0, 6): "Fuel efficiency", (0, 14): "Operational range",
               (1, 15): "ERS durability", (2, 15): "Gearbox durability"}
-SHOWN_LIMIT = (0, 100)
+SCORE_LIMIT = (0, 1000)  # every engine, ERS and gearbox stat in the game's own careers stays in this range
 
 
 def stat_score(part_type: int, stat: int, shown: float) -> float:
     """The internal score for a shown stat value."""
     at_zero, at_thousand = STAT_SCALE[(part_type, stat)]
     return (shown - at_zero) / (at_thousand - at_zero) * 1000
+
+
+def score_per_point(part_type: int, stat: int) -> float:
+    """How much the internal score moves for one point of the shown value."""
+    at_zero, at_thousand = STAT_SCALE[(part_type, stat)]
+    return 1000 / (at_thousand - at_zero)
+
+
+def shown_limits(part_type: int, stat: int, shown: float, score: float) -> tuple[float, float]:
+    """The lowest and highest shown values this part can have while its score stays within 0-1000.
+
+    Worked out from the part's own shown value and score, so parts on a different baseline
+    (Renault's original ERS and gearbox) get limits that fit them.
+    """
+    per_point = score_per_point(part_type, stat)
+    return shown - (score - SCORE_LIMIT[0]) / per_point, shown + (SCORE_LIMIT[1] - score) / per_point
+
+
+def move_stat(con: sqlite3.Connection, design: int, part_type: int, stat: int, new: float) -> None:
+    """Set a stat's shown value, moving its score by the matching amount (keeping the part's baseline)."""
+    old_unit, old_score = con.execute("SELECT UnitValue, Value FROM Parts_Designs_StatValues "
+                                      "WHERE DesignID = ? AND PartStat = ?", (design, stat)).fetchone()
+    con.execute("UPDATE Parts_Designs_StatValues SET UnitValue = ?, Value = ? WHERE DesignID = ? AND PartStat = ?",
+                (new, old_score + score_per_point(part_type, stat) * (new - old_unit), design, stat))
 
 
 def set_engine_stats(con: sqlite3.Connection, maker_id: int, stats: dict[tuple[int, int], float]) -> list[str]:
@@ -198,25 +222,28 @@ def set_engine_stats(con: sqlite3.Connection, maker_id: int, stats: dict[tuple[i
         if (part_type, stat) not in STAT_SCALE:
             raise ValueError(f"stat {stat} of part type {part_type} can't be edited")
         label = STAT_NAMES[(part_type, stat)]
-        _check(f"{name} {label}", shown, *SHOWN_LIMIT)
-        old = con.execute("SELECT UnitValue FROM Parts_Designs_StatValues WHERE DesignID = ? AND PartStat = ?",
-                          (master_for[part_type], stat)).fetchone()
+        master = master_for[part_type]
+        old = con.execute("SELECT UnitValue, Value FROM Parts_Designs_StatValues WHERE DesignID = ? AND PartStat = ?",
+                          (master, stat)).fetchone()
         if old is None:
             raise ValueError(f"{name} has no {label} stat")
         if abs(old[0] - shown) < 1e-9:
             continue
-        designs = [master_for[part_type]]
+        low, high = shown_limits(part_type, stat, *old)
+        if not low - 1e-6 <= shown <= high + 1e-6:
+            raise ValueError(f"{name} {label} must be between {low:g} and {high:g} (the game's own range)")
+        move_stat(con, master, part_type, stat, shown)
+        new_value = con.execute("SELECT UnitValue, Value FROM Parts_Designs_StatValues WHERE DesignID = ? "
+                                "AND PartStat = ?", (master, stat)).fetchone()
+        copies = 0
         for team_id in customers:
             row = con.execute("SELECT MAX(DesignID) FROM Parts_Designs WHERE TeamID = ? AND PartType = ?",
                               (team_id, part_type)).fetchone()
-            if row[0] is not None:
-                designs.append(row[0])
-        for design in designs:
-            con.execute("UPDATE Parts_Designs_StatValues SET UnitValue = ?, Value = ? "
-                        "WHERE DesignID = ? AND PartStat = ?",
-                        (shown, stat_score(part_type, stat, shown), design, stat))
-        summary.append(f"{label}: {old[0]:g} → {shown:g} ({len(designs) - 1} customer team"
-                       f"{'s' if len(designs) != 2 else ''} too)")
+            if row[0] is not None:  # customers get an exact copy, like the game's own customer parts
+                con.execute("UPDATE Parts_Designs_StatValues SET UnitValue = ?, Value = ? WHERE DesignID = ? "
+                            "AND PartStat = ?", (*new_value, row[0], stat))
+                copies += 1
+        summary.append(f"{label}: {old[0]:g} → {shown:g} ({copies} customer team{'s' if copies != 1 else ''} too)")
     return summary
 
 
