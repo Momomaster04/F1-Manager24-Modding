@@ -11,6 +11,7 @@ The game can't run new logic, so the tool works on the save file between session
 - Repacking them into a save the game loads. A round trip with no edits gives a byte-identical file.
 - Editing engine stats. Raising Renault's power rating from 80 to 90 showed up as 90 in game.
 - A map of the save's engine and supplier tables: [docs/db-map.md](docs/db-map.md)
+- A safe pipeline: automatic backups, a refusal to write while the game runs, and a table-by-table change report for every edit
 
 **Planned:**
 - A development model: hidden traits for each manufacturer (R&D strength, budget, risk-taking), random gains each development window, and diminishing returns so the field converges
@@ -45,9 +46,25 @@ python tools/set_stat.py work/save_db1.sqlite 10 10 90 500
 
 # Build a new save from the databases (never overwrites an existing file)
 python tools/repack.py work/save.sav work/save_db1.sqlite work/save_db2.sqlite work/save_db3.sqlite work/save_edited.sav
+
+# See exactly what changed between two saves
+python tools/diff.py work/save.sav work/save_edited.sav
+
+# Put a save into a game slot: refuses while the game runs, and backs up the save folder first
+python tools/install.py work/save_edited.sav save12 work/backups
+```
+
+The tools are thin wrappers around the `f1mod` package, which handles the save format, edits, change reports and safety checks.
+
+Run the tests (they use a small fake save, so no game files are needed):
+
+```bash
+python -m unittest discover tests
 ```
 
 Turn off Steam Cloud for the game while testing edited saves.
+
+Everything in a save that affects money or performance, and how safe it is to change: [docs/control-map.md](docs/control-map.md).
 
 ## Disclaimer
 
