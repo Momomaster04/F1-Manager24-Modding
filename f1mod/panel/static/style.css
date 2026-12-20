@@ -154,6 +154,10 @@ table.data input[type=number] { width: 56px; }
 .era-freeze { border-left-color: #64c4ff; }
 .era-catchup { border-left-color: #ffb347; }
 .era-newregs { border-left-color: #b388ff; }
+.regs-options { border-left: 4px solid #b388ff; margin-top: 12px; }
+.regs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.regs-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9em; }
+label.check { margin-right: 14px; white-space: nowrap; }
 .editable-stat input { width: 64px; text-align: right; padding: 3px 6px; }
 .save-box .btn + .btn { margin-left: 8px; }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }

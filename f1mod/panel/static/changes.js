@@ -8,12 +8,14 @@
   const button = document.getElementById("save-btn");
   const extra = document.getElementById("pending-extra");
 
-  const shown = el => el.tagName === "SELECT" ? el.options[el.selectedIndex].text : el.value;
-  const original = el => el.tagName === "SELECT"
-    ? [...el.options].find(o => o.defaultSelected)?.text ?? ""
+  const isBox = el => el.type === "checkbox";
+  const shown = el => isBox(el) ? (el.checked ? "yes" : "no")
+    : el.tagName === "SELECT" ? el.options[el.selectedIndex].text : el.value;
+  const original = el => isBox(el) ? (el.defaultChecked ? "yes" : "no")
+    : el.tagName === "SELECT" ? [...el.options].find(o => o.defaultSelected)?.text ?? ""
     : el.defaultValue;
-  const changed = el => el.tagName === "SELECT"
-    ? !el.options[el.selectedIndex].defaultSelected
+  const changed = el => isBox(el) ? el.checked !== el.defaultChecked
+    : el.tagName === "SELECT" ? !el.options[el.selectedIndex].defaultSelected
     : el.value.trim() !== el.defaultValue && !(el.type === "number" && Number(el.value) === Number(el.defaultValue));
 
   function refresh() {

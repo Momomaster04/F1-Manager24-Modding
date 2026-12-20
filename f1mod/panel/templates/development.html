@@ -32,9 +32,15 @@
 {% if data.reset %}
 <section class="card">
   <h2>New regulations: all-new engines</h2>
-  <p>{{ data.timeline[0].season }} starts new engine rules, so every manufacturer gets an all-new engine. Expect the order to change:
-    stronger R&amp;D tends to land higher, risk-takers swing further either way, and new engines start less reliable.
+  {% set o = data.regs[data.timeline[0].season] %}
+  <p>{{ data.timeline[0].season }} starts new engine rules, so every manufacturer gets an all-new engine.
+    Stronger R&amp;D tends to land higher and risk-takers swing further either way.
     Customer teams get their supplier's new engine straight away.</p>
+  <p class="muted">The rules you chose: focus <strong>{{ focus_choices[o.focus][0] }}</strong>,
+    shake-up <strong>{{ shake_choices[o.shake_up][0] }}</strong>, reliability hit <strong>{{ reliability_choices[o.reliability][0] }}</strong>,
+    favoured <strong>{% if o.favoured == 'none' %}nobody{% elif o.favoured == 'behind' %}whoever is behind{% else %}{% for m, n, _ in data.makers if m | string == o.favoured %}{{ n }}{% endfor %}{% endif %}</strong>{% if o.prepared %},
+    prepared early <strong>{% for m, n, _ in data.makers if m in o.prepared %}{{ n }}{{ ', ' if not loop.last }}{% endfor %}</strong>{% endif %}.
+    Change them under Regulation eras below, save, then come back.</p>
   <h3>Preview of the new engines</h3>
   {{ change_list(data.reset) }}
   <form method="post" action="{{ url_for('development_reset', slot=slot) }}">
@@ -107,6 +113,58 @@
     </select>
   </div>
 </div>
+
+{% for row in data.timeline %}
+{% set o = data.regs[row.season] %}
+{% set s = row.season %}
+<section class="card regs-options" data-season="{{ s }}" {{ 'hidden' if row.set != 'newregs' }}>
+  <h3>{{ s }} new regulations: what changes</h3>
+  <div class="regs-grid">
+    <label>Focus of the rules
+      <select name="regs-{{ s }}-focus" data-label="{{ s }} rules focus">
+        {% for key, (name, help, _) in focus_choices.items() %}
+        <option value="{{ key }}" {{ 'selected' if o.focus == key }} title="{{ help }}">{{ name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Size of the shake-up
+      <select name="regs-{{ s }}-shake" data-label="{{ s }} shake-up">
+        {% for key, (name, help, _, _) in shake_choices.items() %}
+        <option value="{{ key }}" {{ 'selected' if o.shake_up == key }}>{{ name }}: {{ help | lower }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Reliability hit
+      <select name="regs-{{ s }}-reliability" data-label="{{ s }} reliability hit">
+        {% for key, (name, help, _) in reliability_choices.items() %}
+        <option value="{{ key }}" {{ 'selected' if o.reliability == key }}>{{ name }}: {{ help | lower }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Who's favoured
+      <select name="regs-{{ s }}-favoured" data-label="{{ s }} favoured">
+        <option value="none" {{ 'selected' if o.favoured == 'none' }}>Nobody</option>
+        <option value="behind" {{ 'selected' if o.favoured == 'behind' }}>Whoever is behind</option>
+        {% for maker_id, name, _ in data.makers %}
+        <option value="{{ maker_id }}" {{ 'selected' if o.favoured == maker_id | string }}>{{ name }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  <p class="muted">{% for key, (name, help, _) in focus_choices.items() %}<strong>{{ name }}</strong>: {{ help | lower }}{{ '. ' if not loop.last else '.' }}{% endfor %}</p>
+  <p>Started work on the new rules early:
+    {% for maker_id, name, _ in data.makers %}
+    <label class="check"><input type="checkbox" name="regs-{{ s }}-prepared" value="{{ maker_id }}"
+      {{ 'checked' if maker_id in o.prepared }} data-label="{{ s }} {{ name }} prepared early"> {{ name }}</label>
+    {% endfor %}
+  </p>
+</section>
+{% endfor %}
+<script>
+// Show each season's new-regulations options only while that season is set to New regulations.
+document.querySelectorAll("select[name^='era-']").forEach(select => {
+  const box = document.querySelector(`.regs-options[data-season="${select.name.slice(4)}"]`);
+  const update = () => { box.hidden = select.value !== "newregs"; };
+  select.addEventListener("change", update);
+  select.form.addEventListener("reset", () => setTimeout(update));
+});
+</script>
 
 <h2>Manufacturer traits</h2>
 <p class="muted">1–10. {% for t in trait_names %}<strong>{{ trait_labels[t] }}</strong>: {{ trait_help[t] | lower }}{{ '. ' if not loop.last else '.' }}{% endfor %}</p>

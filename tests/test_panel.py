@@ -444,7 +444,16 @@ class MoneyAndRuleEditTests(unittest.TestCase):
 def form_values(page: str) -> dict:
     """Every input and select on a page, as the browser would submit it untouched."""
     import re
-    values = dict(re.findall(r'<input[^>]*name="([^"]+)"[^>]*value="([^"]*)"', page))
+    values = {}
+    for tag in re.findall(r"<input[^>]*>", page, re.S):
+        name, value = re.search(r'name="([^"]+)"', tag), re.search(r'value="([^"]*)"', tag)
+        if not name or not value:
+            continue
+        if 'type="checkbox"' in tag:
+            if re.search(r"\schecked", tag):  # ticked boxes only, all of them
+                values.setdefault(name.group(1), []).append(value.group(1))
+            continue
+        values[name.group(1)] = value.group(1)
     for name, body in re.findall(r'<select name="([^"]+)"[^>]*>(.*?)</select>', page, re.S):
         chosen = re.search(r'<option value="([^"]*)" selected', body)
         values[name] = chosen.group(1) if chosen else ""
@@ -556,6 +565,21 @@ class EditPageTests(unittest.TestCase):
                                follow_redirects=True).get_data(as_text=True)
         self.assertIn("All-new engine for the new regulations", out)
         self.assertIn("development/run", self.client.get("/s/save12/development").get_data(as_text=True))
+
+    def test_new_regs_options_from_the_page(self):
+        out = self.submit("development", **{"era-2027": "newregs", "regs-2027-focus": "efficiency",
+                                            "regs-2027-favoured": "2", "regs-2027-prepared": ["1"]})
+        self.assertIn("2027 new regulations focus: Balanced → Efficiency", out)
+        self.assertIn("2027 new regulations favoured: nobody → Renault", out)
+        self.assertIn("2027 new regulations prepared early: nobody → Ferrari", out)
+        page = self.client.get("/s/save12/development").get_data(as_text=True)
+        values = form_values(page)
+        self.assertEqual((values["regs-2027-focus"], values["regs-2027-prepared"]), ("efficiency", ["1"]))
+        out = self.client.post("/s/save12/development", data=values, follow_redirects=True).get_data(as_text=True)
+        self.assertIn("Nothing to save", out)
+        # options for a season that isn't new regulations are ignored
+        out = self.submit("development", **{"regs-2029-focus": "power"})
+        self.assertIn("Nothing to save", out)
 
     def test_trait_edit_saves(self):
         out = self.submit("development", **{"trait-2-RnD": "10"})
@@ -711,6 +735,45 @@ class EraTests(unittest.TestCase):
         self.assertEqual(self.con.execute(unit, (100,)).fetchone()[0], new_power)  # Williams, straight away
         scores = [s for (s,) in self.con.execute("SELECT Value FROM Parts_Designs_StatValues")]
         self.assertTrue(all(-1e-6 <= s <= 1000 + 1e-6 for s in scores), scores)
+
+    def reset_spread(self, seeds=200, **options):
+        """Average absolute change per stat over many resets with these options."""
+        self.dev.set_era(self.con, 2025, "newregs")
+        settings = dict(focus="balanced", shake_up="medium", reliability="some", favoured="none", prepared=[])
+        settings.update(options)
+        self.dev.set_regs_options(self.con, 2025, **settings)
+        totals = {}
+        for seed in range(seeds):
+            for m in self.dev.plan_reset(self.con, seed):
+                for c in m["changes"]:
+                    key = (m["name"], c["label"])
+                    totals[key] = totals.get(key, 0) + (c["after"] - c["before"]) / seeds
+        return totals
+
+    def test_regs_options_shape_the_reset(self):
+        def change(totals, label):
+            return sum(abs(v) for (_, l), v in totals.items() if l == label)
+
+        small, big = self.reset_spread(shake_up="small"), self.reset_spread(shake_up="big")
+        # Renault power starts at 80 and Ferrari's at 95: a small shake-up keeps more of that gap
+        gap = lambda t: abs((95 + t[("Ferrari", "Power")]) - (80 + t[("Renault", "Power")]))
+        self.assertGreater(gap(small), gap(big))
+        none, harsh = self.reset_spread(reliability="none"), self.reset_spread(reliability="big")
+        self.assertGreater(change(harsh, "ERS durability"), change(none, "ERS durability") + 5)
+        neutral = self.reset_spread()
+        favoured = self.reset_spread(favoured="2")
+        self.assertGreater(favoured[("Renault", "Power")], neutral[("Renault", "Power")] + 1)
+        prepared = self.reset_spread(prepared=[1])
+        self.assertGreater(prepared[("Ferrari", "Fuel efficiency")], neutral[("Ferrari", "Fuel efficiency")])
+
+    def test_regs_options_checked(self):
+        ok = dict(focus="power", shake_up="big", reliability="none", favoured="behind", prepared=[1, 2])
+        self.assertEqual(len(self.dev.set_regs_options(self.con, 2026, **ok)), 5)
+        self.assertEqual(self.dev.set_regs_options(self.con, 2026, **ok), [])
+        self.assertEqual(self.dev.regs_options(self.con, 2026)["prepared"], [1, 2])
+        for bad in ({"focus": "speed"}, {"favoured": "99"}, {"prepared": [99]}):
+            with self.assertRaises(ValueError):
+                self.dev.set_regs_options(self.con, 2026, **{**ok, **bad})
 
     def test_random_mode_plans_secret_eras_and_keeps_yours(self):
         self.dev.set_era(self.con, 2027, "freeze")

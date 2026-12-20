@@ -60,7 +60,33 @@ CATCH_UP_FULL_AT = 500              # score behind for the full allowance
 CATCH_UP_MAX = 2.5                  # the most extra development: 2.5x
 RESET_SWING = (100, 300)            # spread of the new-regs reset, from steady to risky manufacturers
 RESET_RND_EFFECT = 40               # score per point of R&D above or below average
-RESET_DURABILITY_LOSS = (100, 350)  # brand-new engines start less reliable
+
+# What new regulations change, chosen per season. (label, help, settings...)
+# Focus: how strongly each stat is mixed up (1 = normal; stats left out keep more of the old order).
+REGS_FOCUS = {
+    "balanced": ("Balanced", "Every stat is mixed up", {}),
+    "power": ("Power", "Power is mixed up most", {(0, 10): 1.5, (0, 6): 0.6, (0, 14): 0.6}),
+    "efficiency": ("Efficiency", "Fuel efficiency and operational range are mixed up most, like 2026",
+                   {(0, 10): 0.6, (0, 6): 1.5, (0, 14): 1.5}),
+    "reliability": ("Reliability", "ERS and gearbox durability are mixed up most",
+                    {(0, 10): 0.6, (0, 6): 0.6, (0, 14): 0.6, (1, 15): 1.5, (2, 15): 1.5}),
+}
+# Shake-up size: (label, help, share of the old order kept, size of the random swings)
+REGS_SHAKE_UP = {
+    "small": ("Small", "The order mostly survives", 0.6, 0.5),
+    "medium": ("Medium", "A real shuffle", 0.3, 1.0),
+    "big": ("Big", "Anything can happen", 0.0, 1.6),
+}
+# Reliability hit: (label, help, durability score lost)
+REGS_RELIABILITY = {
+    "none": ("None", "New engines are as reliable as the old ones", (0, 0)),
+    "some": ("Some", "New engines start a bit fragile", (100, 350)),
+    "big": ("Big", "New engines start very fragile", (300, 600)),
+}
+DEFAULT_REGS_OPTIONS = {"focus": "balanced", "shake_up": "medium", "reliability": "some", "favoured": "none"}
+FAVOURED_BONUS = 150                # score head start for a favoured manufacturer
+BEHIND_CATCH_UP = 0.6               # share of the gap to the average given back to those behind
+PREPARED_BONUS = 100                # score head start for starting work on the new rules early
 
 
 def ensure_tables(con: sqlite3.Connection) -> None:
@@ -220,33 +246,111 @@ def reset_due(con: sqlite3.Connection) -> bool:
     return not done
 
 
+def _options_table(con: sqlite3.Connection) -> None:
+    con.execute("CREATE TABLE IF NOT EXISTS F1Mod_RegsOptions (Season INTEGER PRIMARY KEY, Focus TEXT, "
+                "ShakeUp TEXT, Reliability TEXT, Favoured TEXT, Prepared TEXT)")
+
+
+def regs_options(con: sqlite3.Connection, season: int) -> dict:
+    """What the new regulations starting in a season change. Defaults if none were chosen."""
+    row = None
+    if _has_table(con, "F1Mod_RegsOptions"):
+        row = con.execute("SELECT Focus, ShakeUp, Reliability, Favoured, Prepared FROM F1Mod_RegsOptions "
+                          "WHERE Season = ?", (season,)).fetchone()
+    if row is None:
+        return dict(DEFAULT_REGS_OPTIONS, prepared=[])
+    focus, shake, reliability, favoured, prepared = row
+    return {"focus": focus, "shake_up": shake, "reliability": reliability, "favoured": favoured,
+            "prepared": [int(p) for p in prepared.split(",") if p]}
+
+
+def set_regs_options(con: sqlite3.Connection, season: int, focus: str, shake_up: str, reliability: str,
+                     favoured: str, prepared: list[int]) -> list[str]:
+    """Choose what the new regulations starting in a season change."""
+    names = {m: n for m, n, _ in makers(con)}
+    for value, choices, what in ((focus, REGS_FOCUS, "focus"), (shake_up, REGS_SHAKE_UP, "shake-up size"),
+                                 (reliability, REGS_RELIABILITY, "reliability hit")):
+        if value not in choices:
+            raise ValueError(f"no {what} called {value}")
+    if favoured not in ("none", "behind") and not (favoured.isdigit() and int(favoured) in names):
+        raise ValueError(f"can't favour {favoured}")
+    if any(p not in names for p in prepared):
+        raise ValueError("unknown manufacturer in 'prepared early'")
+    old = regs_options(con, season)
+    new = {"focus": focus, "shake_up": shake_up, "reliability": reliability, "favoured": favoured,
+           "prepared": sorted(set(prepared))}
+    if new == {**old, "prepared": sorted(old["prepared"])}:
+        return []
+
+    def favour_label(f):
+        return {"none": "nobody", "behind": "whoever is behind"}.get(f) or names.get(int(f), f)
+
+    def prepared_label(p):
+        return ", ".join(names[m] for m in p) or "nobody"
+
+    lines = []
+    for key, label, show in (("focus", "focus", lambda v: REGS_FOCUS[v][0]),
+                             ("shake_up", "shake-up", lambda v: REGS_SHAKE_UP[v][0]),
+                             ("reliability", "reliability hit", lambda v: REGS_RELIABILITY[v][0]),
+                             ("favoured", "favoured", favour_label),
+                             ("prepared", "prepared early", prepared_label)):
+        if new[key] != (sorted(old[key]) if key == "prepared" else old[key]):
+            lines.append(f"{season} new regulations {label}: {show(old[key])} → {show(new[key])}")
+    _options_table(con)
+    con.execute("INSERT OR REPLACE INTO F1Mod_RegsOptions VALUES (?, ?, ?, ?, ?, ?)",
+                (season, focus, shake_up, reliability, favoured, ",".join(map(str, new["prepared"]))))
+    return lines
+
+
 def plan_reset(con: sqlite3.Connection, seed: int) -> list[dict]:
     """New regulations: every manufacturer gets an all-new engine. Reads only.
 
-    Performance stats land around the field's current average: stronger R&D lands higher,
-    risk-takers swing further either way, and everyone loses some durability.
+    Stats land around the field's current average, shaped by the options chosen for the
+    season: the focus decides which stats are mixed up most, the shake-up size how much of the
+    old order survives. Stronger R&D lands higher, risk-takers swing further either way,
+    favoured and well-prepared manufacturers get a head start, and new engines lose reliability.
     """
     rng = random.Random(seed)
     traits = get_traits(con)
     all_makers = makers(con)
+    options = regs_options(con, _current_season(con))
+    keep_base, swing_scale = REGS_SHAKE_UP[options["shake_up"]][2:]
+    loss = REGS_RELIABILITY[options["reliability"]][2]
+    weights = REGS_FOCUS[options["focus"]][2]
     average = {}
-    for key in PERFORMANCE_STATS:
+    for key in DEV_STATS:
         scores = [s[1] for _, _, m in all_makers if (s := _stat(con, m[key[0]], key[1])) is not None]
         average[key] = sum(scores) / len(scores)
+    performance_average = sum(average[k] for k in PERFORMANCE_STATS) / len(PERFORMANCE_STATS)
     plan = []
     for maker_id, name, masters in all_makers:
         t = traits[maker_id]
         swing = RESET_SWING[0] + (RESET_SWING[1] - RESET_SWING[0]) * (t["Risk"] - 1) / 9
+        mine = [s[1] for k in PERFORMANCE_STATS if (s := _stat(con, masters[k[0]], k[1])) is not None]
+        behind_by = performance_average - sum(mine) / len(mine) if mine else 0
+        head_start = 0.0
+        if options["favoured"] == str(maker_id):
+            head_start += FAVOURED_BONUS
+        if options["favoured"] == "behind" and behind_by > 0:
+            head_start += behind_by * BEHIND_CATCH_UP
+        prepared = maker_id in options["prepared"]
+        if prepared:
+            head_start += PREPARED_BONUS
         rows = []
         for part_type, stat in DEV_STATS:
             current = _stat(con, masters[part_type], stat)
             if current is None:
                 continue
             shown, score = current
+            weight = weights.get((part_type, stat), 1.0)
+            keep = max(0.0, min(1.0, keep_base + (1 - weight) * 0.5))  # stats outside the focus change less
+            base = average[(part_type, stat)] + keep * (score - average[(part_type, stat)])
             if (part_type, stat) in PERFORMANCE_STATS:
-                new_score = average[(part_type, stat)] + (t["RnD"] - 5.5) * RESET_RND_EFFECT + rng.gauss(0, swing)
-            else:
-                new_score = score - rng.uniform(*RESET_DURABILITY_LOSS) + (t["Consistency"] - 5.5) * 20
+                new_score = (base + (t["RnD"] - 5.5) * RESET_RND_EFFECT * weight + head_start * weight
+                             + rng.gauss(0, swing * swing_scale * weight))
+            else:  # durability: reshuffled only when the rules focus on it; new engines start less reliable
+                new_score = (score if weight <= 1 else base) - rng.uniform(*loss) * (0.5 if prepared else 1) \
+                    + (t["Consistency"] - 5.5) * 20 + (rng.gauss(0, swing * swing_scale * 0.5) if weight > 1 else 0)
             rows.append({"part_type": part_type, "stat": stat, "label": STAT_NAMES[(part_type, stat)],
                          "before": shown, "after": _to_shown(part_type, stat, shown, score, new_score),
                          "note": "new regulations"})

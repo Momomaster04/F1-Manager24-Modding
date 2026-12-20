@@ -158,10 +158,13 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
                         "behind": development.customers_behind(con), "races": races,
                         "has_run": last_day is not None, "history": development.history(con),
                         "era": development.current_era(con), "timeline": development.timeline(con),
-                        "random": development.random_mode(con)}
+                        "random": development.random_mode(con),
+                        "regs": {r["season"]: development.regs_options(con, r["season"])
+                                 for r in development.timeline(con)}}
             return page("development.html", slot, view, seed=seed, trait_names=development.TRAITS,
                         trait_labels=development.TRAIT_LABELS, trait_help=development.TRAIT_HELP,
-                        eras=development.ERAS)
+                        eras=development.ERAS, focus_choices=development.REGS_FOCUS,
+                        shake_choices=development.REGS_SHAKE_UP, reliability_choices=development.REGS_RELIABILITY)
         form = request.form
 
         def change(con):
@@ -172,6 +175,14 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
                 if raw is None or raw == "secret":
                     continue
                 era_changes += development.set_era(con, row["season"], raw or None)
+            for row in development.timeline(con):
+                season = row["season"]
+                if row["set"] != "newregs" or f"regs-{season}-focus" not in form:
+                    continue
+                prepared = [int(p) for p in form.getlist(f"regs-{season}-prepared") if p.isdigit()]
+                era_changes += development.set_regs_options(
+                    con, season, form[f"regs-{season}-focus"], form.get(f"regs-{season}-shake", ""),
+                    form.get(f"regs-{season}-reliability", ""), form.get(f"regs-{season}-favoured", ""), prepared)
             if "random" in form:
                 era_changes += development.set_random_mode(con, form["random"] == "1", secrets.randbelow(2**31))
             if era_changes:
