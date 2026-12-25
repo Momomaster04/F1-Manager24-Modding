@@ -25,7 +25,7 @@
 
 <section class="card">
   <h2>{{ car.part_name }} development, {{ car.season }}</h2>
-  <p class="muted">Score out of 100. A line steps up on the day a new design is finished. The thicker lines are you{% if car.compare %} and {{ car.compare.team }}{% endif %}.</p>
+  <p class="muted">Score out of 100. A line steps up on the day a new design is finished. The thicker lines are you{% if car.compare %} and {{ car.compare.team }}{% endif %}. The scale is zoomed in to show the gaps, so it doesn't start at 0.</p>
   <div class="chart" data-source="car-data" data-label="{{ car.part_name }} score of every team through {{ car.season }}. The table below has the same numbers."></div>
   <script type="application/json" id="car-data">{{ data.chart | tojson }}</script>
   <div class="scroll"><table>

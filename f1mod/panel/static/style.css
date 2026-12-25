@@ -202,17 +202,18 @@ p .fastest { margin-left: 0; }
 
 /* R&D charts. Lines take their team's colour, so every line is also named. */
 .chart-filters { gap: 20px; }
-.chart { position: relative; min-height: 340px; margin-bottom: 14px; }
+main:has(.chart) { max-width: 1800px; }
+.chart { position: relative; min-height: 420px; margin-bottom: 14px; }
 .chart svg { display: block; }
 .chart svg:focus { outline: none; }
 .chart svg:focus-visible { outline: 1px solid var(--muted); }
 .chart .grid { stroke: var(--line); }
-.chart .tick { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.chart .end-label { fill: var(--text); font-size: 12px; }
+.chart .tick { fill: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.chart .end-label { fill: var(--text); font-size: 14px; }
 .chart .cross { stroke: var(--muted); pointer-events: none; }
 .chart .end-label.main { font-weight: 700; }
-.chart .line { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
-.chart .line.main { stroke-width: 3; }
+.chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.chart .line.main { stroke-width: 4; }
 .chart .leader { fill: none; stroke-width: 1.5; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
 .key { display: inline-block; width: 16px; height: 3px; flex: none; vertical-align: middle; margin-right: 7px; }

@@ -2,7 +2,7 @@
 // Every line is in its team's colour with its name at the right end. "Main" lines are thicker.
 (function () {
   const NS = "http://www.w3.org/2000/svg";
-  const HEIGHT = 340, TOP = 14, BOTTOM = 30, LEFT = 44;
+  const TOP = 14, BOTTOM = 34, LEFT = 48;
 
   function svg(tag, attrs, parent) {
     const el = document.createElementNS(NS, tag);
@@ -32,7 +32,7 @@
   }
 
   function niceStep(span) {
-    const raw = span / 5, power = Math.pow(10, Math.floor(Math.log10(raw)));
+    const raw = span / 8, power = Math.pow(10, Math.floor(Math.log10(raw)));
     return [1, 2, 5, 10].map(m => m * power).find(s => s >= raw);
   }
 
@@ -58,18 +58,22 @@
     const width = box.clientWidth;
     if (!width) return;
     const narrow = width < 560;
-    const right = narrow ? 16 : 200;
+    const right = narrow ? 16 : 235;
+    // Most of the window, so small gaps between teams are easy to see
+    const HEIGHT = narrow ? 420 : Math.round(Math.min(800, Math.max(480, window.innerHeight * 0.78)));
     const values = data.series.flatMap(s => s.points.map(p => p[1]));
     let lo = Math.min(...values), hi = Math.max(...values);
     if (hi - lo < 1) { lo -= 1; hi += 1; }
     const step = niceStep(hi - lo);
-    lo = Math.floor(lo / step) * step;
-    hi = Math.ceil(hi / step) * step;
+    // Fit the scale to the lines instead of rounding it out to the next step, which wastes height
+    const pad = (hi - lo) * 0.03;
+    lo -= pad;
+    hi += pad;
     const X = x => LEFT + (x - data.from) / ((data.to - data.from) || 1) * (width - LEFT - right);
     const Y = y => TOP + (hi - y) / (hi - lo) * (HEIGHT - TOP - BOTTOM);
 
     const root = svg("svg", { width, height: HEIGHT, role: "img", tabindex: 0, "aria-label": box.dataset.label }, box);
-    for (let v = lo; v <= hi + step / 2; v += step) {
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
       svg("line", { x1: LEFT, x2: width - right, y1: Y(v), y2: Y(v), class: "grid" }, root);
       svg("text", { x: LEFT - 8, y: Y(v) + 4, "text-anchor": "end", class: "tick" }, root).textContent = +v.toFixed(2);
     }
@@ -101,7 +105,7 @@
     } else {
       // Spread the names out so they don't overlap, then join each one to the end of its line
       ends.sort((a, b) => a.y - b.y);
-      const gap = Math.min(18, (HEIGHT - BOTTOM - TOP) / Math.max(1, ends.length - 1));
+      const gap = Math.min(22, (HEIGHT - BOTTOM - TOP) / Math.max(1, ends.length - 1));
       ends.forEach((e, i) => { if (i) e.y = Math.max(e.y, ends[i - 1].y + gap); });
       for (let i = ends.length - 1, floor = HEIGHT - BOTTOM; i >= 0; i--, floor -= gap) ends[i].y = Math.min(ends[i].y, floor);
       for (const e of ends) {
