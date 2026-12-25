@@ -6,7 +6,7 @@
 {% macro rating_table(rows, rating_label) %}
 <div class="scroll"><table class="sortable">
   <thead><tr><th>Name</th><th>Team</th><th class="num">Age</th><th class="num" aria-sort="descending">{{ rating_label }}</th>
-    {% for label in data.skills.values() %}<th class="num" title="{{ label }}">{% if label in data.short %}<span class="long">{{ label }}</span><span class="short">{{ data.short[label] }}</span>{% else %}{{ label }}{% endif %}</th>{% endfor %}<th class="num">Contract ends</th></tr></thead>
+    {% for label in data.skills.values() %}<th class="num" title="{{ label }}">{% if label in data.short %}<span class="long">{{ label }}</span><span class="short">{{ data.short[label] }}</span>{% else %}{{ label }}{% endif %}</th>{% endfor %}<th class="num">Contract ends</th><th></th></tr></thead>
   <tbody>
     {% for p in rows %}
     <tr class="{{ 'highlight' if p.contract and p.contract.team_id == data.player_team }}">
@@ -15,6 +15,7 @@
       <td class="num">{{ p.age }}</td><td class="num" data-v="{{ p.exact }}"><strong>{{ p.rating }}</strong></td>
       {% for s in data.skills %}<td class="num">{{ p.skills[s] | round | int }}</td>{% endfor %}
       <td class="num">{{ ends(p.contract) }}</td>
+      <td class="num"><a class="link" href="{{ url_for('person_page', slot=slot, staff_id=p.id) }}" aria-label="Edit {{ p.name }}">Edit</a></td>
     </tr>
     {% endfor %}
   </tbody>
@@ -23,7 +24,7 @@
 {% block content %}
 <div class="race-head">
   <h1>People</h1>
-  <p class="readonly">View only for now. Nothing here changes your save.</p>
+  <p class="readonly">You can edit ratings. Contracts are view only for now.</p>
 </div>
 <nav class="sessions" aria-label="People">
   {% for key, label in [('drivers', 'Drivers'), ('staff', 'Staff'), ('contracts', 'Contracts')] %}

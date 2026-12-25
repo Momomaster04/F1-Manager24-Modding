@@ -3,6 +3,7 @@
 document.querySelectorAll("table.sortable").forEach(table => {
   const heads = [...table.tHead.rows[0].cells];
   heads.forEach((th, column) => {
+    if (!th.textContent.trim()) return;
     const button = document.createElement("button");
     button.type = "button";
     button.append(...th.childNodes);

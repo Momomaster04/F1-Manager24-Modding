@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{{ data.name }} · FIA Control{% endblock %}
+{% block content %}
+{% set driver = data.job == 0 %}{% set skills = all_skills[data.job] %}
+<p><a class="link" href="{% if driver %}{{ url_for('people_page', slot=slot, group=data.group) }}{% else %}{{ url_for('people_page', slot=slot, view='staff', job=data.job) }}{% endif %}">Back to {{ 'drivers' if driver else 'staff' }}</a></p>
+<h1>{{ data.name }}</h1>
+<p class="muted">{{ data.job_name }} · {{ data.contract.team if data.contract else 'No team' }} · {{ data.age }} · {{ data.country }}</p>
+<form method="post" id="edit-form">
+<input type="hidden" name="token" value="{{ token }}">
+<div class="two-col person">
+  <section class="card">
+    <div class="race-head">
+      <h2>Skills</h2>
+      <p>{{ 'Overall' if driver else 'Average' }} <strong class="big-number" id="rating">{{ data.rating }}</strong> <span id="rating-change" class="gain"></span></p>
+    </div>
+    <p class="muted">Whole numbers from {{ limits.skill[0] }} to {{ limits.skill[1] }}.</p>
+    {% for s, label in skills.items() %}
+    <label class="stat editable-stat">
+      <span>{{ label }}</span>
+      <span class="bar"><span style="width: {{ data.skills[s] }}%"></span></span>
+      <input type="number" step="1" min="{{ limits.skill[0] }}" max="{{ limits.skill[1] }}" required name="skill-{{ s }}" value="{{ data.skills[s] }}" data-label="{{ label }}" data-weight="{{ weights[s] if driver else 1 }}">
+    </label>
+    {% endfor %}
+  </section>
+  {% if driver and data.growth is defined %}
+  <section class="card">
+    <h2>Other</h2>
+    <p class="muted">Whole numbers from {{ limits.extra[0] }} to {{ limits.extra[1] }}. These don't count towards the overall.</p>
+    {% for key, label in extras.items() %}
+    <label class="stat editable-stat">
+      <span>{{ label }}</span>
+      <span class="bar"><span style="width: {{ data[key] }}%"></span></span>
+      <input type="number" step="1" min="{{ limits.extra[0] }}" max="{{ limits.extra[1] }}" required name="extra-{{ key }}" value="{{ data[key] }}" data-label="{{ label }}">
+    </label>
+    {% endfor %}
+  </section>
+  {% endif %}
+</div>
+{% include "_savebox.html" %}
+</form>
+<script>
+// Move the bars and work out the new rating as you type.
+(function () {
+  const form = document.getElementById("edit-form"), out = document.getElementById("rating"), change = document.getElementById("rating-change");
+  const skills = [...form.querySelectorAll("[data-weight]")], before = Number(out.textContent);
+  function refresh() {
+    form.querySelectorAll(".editable-stat input").forEach(i => {
+      i.closest(".stat").querySelector(".bar span").style.width = Math.max(0, Math.min(100, Number(i.value) || 0)) + "%";
+    });
+    const ok = skills.every(i => i.value !== "" && i.checkValidity());
+    const total = skills.reduce((sum, i) => sum + i.value * i.dataset.weight, 0);
+    const rating = Math.floor(total / skills.reduce((sum, i) => sum + Number(i.dataset.weight), 0) + 0.5);
+    out.textContent = ok ? rating : "–";
+    change.textContent = ok && rating !== before ? (rating > before ? "+" : "") + (rating - before) : "";
+    change.className = rating > before ? "gain" : "neg-text";
+  }
+  form.addEventListener("input", refresh);
+  form.addEventListener("reset", () => setTimeout(refresh));
+  refresh();
+})();
+</script>
+{% endblock %}

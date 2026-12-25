@@ -1290,8 +1290,10 @@ class PeopleTests(unittest.TestCase):
             CREATE TABLE Staff_Contracts (StaffID INTEGER, ContractType INTEGER, TeamID INTEGER, PosInTeam INTEGER,
                 StartDay INTEGER, EndSeason INTEGER, Salary INTEGER, StartingBonus INTEGER, RaceBonus INTEGER,
                 RaceBonusTargetPos INTEGER, BreakoutClause REAL);
-            CREATE TABLE Staff_DriverData (StaffID INTEGER, Improvability INTEGER, Aggression INTEGER, Marketability INTEGER);
-            CREATE TABLE Staff_PerformanceStats (StaffID INTEGER, StatID INTEGER, Val REAL, Max REAL);
+            CREATE TABLE Staff_DriverData (StaffID INTEGER, Improvability INTEGER, Aggression INTEGER, Marketability INTEGER,
+                TargetMarketability INTEGER DEFAULT 90, MarketabilityProgress INTEGER DEFAULT 7);
+            CREATE TABLE Scouting_Staff_PerformanceStats (StaffID INTEGER, StatID INTEGER, Val INTEGER, TeamID INTEGER);
+            CREATE TABLE Staff_PerformanceStats (StaffID INTEGER, StatID INTEGER, Val INTEGER, Max INTEGER);
             CREATE TABLE Countries (CountryID INTEGER, EnumName TEXT);
             INSERT INTO Countries VALUES (1, 'NewZealand');
             INSERT INTO Teams VALUES (20, 'Junior Team', '', 2);""")
@@ -1305,7 +1307,7 @@ class PeopleTests(unittest.TestCase):
             con.execute("INSERT INTO Staff_GameData VALUES (?, ?, ?)", (staff, job, retired))
             con.executemany("INSERT INTO Staff_PerformanceStats VALUES (?, ?, ?, 100)", [(staff, k, v) for k, v in skills.items()])
             if job == 0:
-                con.execute("INSERT INTO Staff_DriverData VALUES (?, 40, 50, 60)", (staff,))
+                con.execute("INSERT INTO Staff_DriverData (StaffID, Improvability, Aggression, Marketability) VALUES (?, 40, 50, 60)", (staff,))
         con.executemany("INSERT INTO Staff_Contracts VALUES (?, ?, ?, ?, 45658, ?, ?, 1000, ?, ?, 1.5)", [
             (1, 0, 1, 1, 2025, 50_000_000, 200_000, 3), (1, 3, 5, 1, 2028, 60_000_000, 0, 1),
             (2, 0, 5, 1, 2027, 5_000_000, 0, 1), (3, 0, 20, 2, 2025, 90_000, 0, 1), (3, 0, 5, 3, 2025, 100_000, 0, 1),
@@ -1348,6 +1350,33 @@ class PeopleTests(unittest.TestCase):
         self.assertEqual(names(a=1, b=1), ("Test Quick", "Test Mine"))  # never against themselves
         self.assertEqual(names(a=999, b=5), ("Test Mine", "Test Quick"))
 
+    def ratings(self):
+        return set(self.con.execute("SELECT StaffID, StatID, Val FROM Staff_PerformanceStats"))
+
+    def test_editing_a_driver(self):
+        self.con.executemany("INSERT INTO Scouting_Staff_PerformanceStats VALUES (?, 2, 70, 5)", [(2,), (3,)])
+        before = self.ratings()
+        lines = self.people.set_ratings(self.con, 2, {2: 100, 3: 80}, {"marketability": 75, "growth": 40})
+        self.assertEqual(lines, ["Cornering: 80 → 100", "Overall: 80 → 84", "Marketability: 60 → 75",
+                                 "The scout report on them was updated to match"])
+        self.assertEqual(before ^ self.ratings(), {(2, 2, 80), (2, 2, 100)})  # nothing else moved
+        self.assertEqual(self.con.execute("SELECT StaffID, Val FROM Scouting_Staff_PerformanceStats").fetchall(), [(2, 100), (3, 70)])
+        self.assertEqual(self.con.execute("SELECT Marketability, TargetMarketability, MarketabilityProgress, Improvability "
+                                          "FROM Staff_DriverData WHERE StaffID = 2").fetchone(), (75, 75, 0, 40))
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM Staff_DriverData WHERE TargetMarketability = 90").fetchone()[0], 5)
+
+    def test_editing_staff(self):
+        self.assertEqual(self.people.set_ratings(self.con, 6, {43: 91}), ["Composure: 61 → 91", "Average: 70 → 80"])
+        self.assertEqual(self.people.set_ratings(self.con, 6, {43: 91}), [])
+
+    def test_bad_ratings_change_nothing(self):
+        before = self.ratings()
+        for who, skills, extras in [(2, {2: 90, 3: 101}, {}), (2, {2: 0}, {}), (2, {2: 80.5}, {}), (2, {13: 80}, {}), (5, {2: 80}, {}),
+                                    (99, {2: 80}, {}), (6, {}, {"growth": 50}), (2, {2: 90}, {"growth": -1}), (2, {2: 90}, {"x": 1})]:
+            with self.assertRaises(ValueError, msg=(who, skills, extras)):
+                self.people.set_ratings(self.con, who, skills, extras)
+        self.assertEqual(self.ratings(), before)
+
     def test_page(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = self.con.serialize()
@@ -1362,6 +1391,24 @@ class PeopleTests(unittest.TestCase):
             self.assertIn("for P3 or better", text("view=contracts"))
             self.assertIn("Compare two drivers", text("view=x&group=y&job=z&a=q"))
             self.assertEqual(path.read_bytes(), before)
+
+            backups = Path(tmp) / "backups"
+            client = create_app(tmp, backup_dir=backups, check_game=False).test_client()
+            url = "/s/save12/people/2"
+            values = form_values(client.get(url).get_data(as_text=True))
+            post = lambda **v: client.post(url, data={**values, **v}, follow_redirects=True).get_data(as_text=True)
+            self.assertIn("Nothing to save", post())
+            self.assertIn("between 1 and 100", post(**{"skill-2": "95", "skill-3": "900"}))
+            self.assertIn("whole number", post(**{"skill-2": "95.5"}))
+            self.assertIn("a number", post(**{"extra-growth": "lots"}))
+            self.assertEqual(client.post(url, data={"skill-2": "95"}).status_code, 403)  # no token
+            self.assertEqual(client.get("/s/save12/people/5").status_code, 404)  # retired
+            self.assertEqual(path.read_bytes(), before)
+            result = post(**{"skill-2": "95"})
+            self.assertIn("Cornering: 80 → 95", result)
+            self.assertIn('href="/s/save12/people/2"', result)
+            self.assertEqual([b.read_bytes() for b in backups.rglob("*.sav")], [before])
+            self.assertEqual(form_values(client.get(url).get_data(as_text=True))["skill-2"], "95")
 
 
 class RndTests(unittest.TestCase):

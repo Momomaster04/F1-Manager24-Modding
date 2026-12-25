@@ -113,7 +113,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         return render_template(template, slot=slot, info=info, label=labels.get(slot), data=data,
                                token=form_token, **extra)
 
-    def save_and_report(slot: str, change: Callable, back: str):
+    def save_and_report(slot: str, change: Callable, back: str, **back_to):
         if request.form.get("token") != form_token:
             abort(403)
         open_save(slot)
@@ -123,7 +123,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         except (GameRunningError, ValueError, RuntimeError) as e:
             result = {"error": str(e)}
         key = secrets.token_urlsafe(8)
-        results[key] = {**result, "back": back}
+        results[key] = {**result, "back": back, "back_to": back_to}
         return redirect(url_for("saved", slot=slot, key=key))
 
     @app.route("/")
@@ -258,6 +258,25 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         chosen = {k: request.args.get(k, type=int) for k in ("job", "team", "a", "b")}
         return page("people.html", slot, lambda con: people.overview(
             con, request.args.get("view"), request.args.get("group"), **chosen))
+
+    @app.route("/s/<slot>/people/<int:staff_id>", methods=["GET", "POST"])
+    def person_page(slot, staff_id):
+        if request.method == "GET":
+            return page("person.html", slot, lambda con: people.person(con, staff_id) or abort(404),
+                        all_skills=people.SKILLS, weights=people.OVERALL_WEIGHTS, extras=people.EXTRAS,
+                        limits=people.LIMITS)
+        form = request.form
+
+        def change(con):
+            who = people.person(con, staff_id) or abort(404)
+            skills = {s: parse_number(form[f"skill-{s}"], label) for s, label in people.SKILLS[who["job"]].items()
+                      if form.get(f"skill-{s}", "").strip()}
+            extras = {k: parse_number(form[f"extra-{k}"], label) for k, label in people.EXTRAS.items()
+                      if form.get(f"extra-{k}", "").strip()}
+            changes = people.set_ratings(con, staff_id, skills, extras)
+            return [{"heading": who["name"], "changes": changes}] if changes else []
+
+        return save_and_report(slot, change, "person_page", staff_id=staff_id)
 
     @app.route("/s/<slot>/suppliers", methods=["GET", "POST"])
     def suppliers(slot):

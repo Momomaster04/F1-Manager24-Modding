@@ -36,5 +36,5 @@
     </details>
   </section>
 {% endif %}
-<p><a class="btn" href="{{ url_for(r.back, slot=slot) }}">Back</a></p>
+<p><a class="btn" href="{{ url_for(r.back, slot=slot, **r.back_to) }}">Back</a></p>
 {% endblock %}

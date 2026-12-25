@@ -1,4 +1,4 @@
-"""Read-only drivers, staff and contracts.
+"""Drivers, staff and contracts, and editing their ratings.
 
 A driver's overall rating isn't stored in the save. The game works it out as a weighted average of the nine
 skills; the weights below give the exact overall of all 20 drivers in the official F1 Manager 2024 database.
@@ -31,6 +31,9 @@ SHORT = {"Cornering": "CNR", "Braking": "BRK", "Reactions": "RCT", "Control": "C
          "Low-speed downforce": "LOW", "Medium-speed downforce": "MED", "High-speed downforce": "HIGH", "Drag": "DRAG",
          "DRS": "DRS", "Cooling": "COOL", "Airflow": "AIR", "Sensitivity": "SENS"}
 OVERALL_WEIGHTS = {2: 1.0, 3: 0.75, 4: 0.75, 10: 0.75, 9: 0.5, 5: 0.5, 6: 0.25, 7: 0.25, 8: 0.25}
+EXTRAS = {"growth": "Growth", "aggression": "Aggression", "marketability": "Marketability"}
+EXTRA_COLUMNS = {"growth": "Improvability", "aggression": "Aggression", "marketability": "Marketability"}
+LIMITS = {"skill": (1, 100), "extra": (0, 100)}
 GROUPS = {"race": "Race drivers", "reserve": "Reserves and affiliates", "junior": "F2 and F3", "free": "No team"}
 
 
@@ -91,6 +94,64 @@ def everyone(con: sqlite3.Connection) -> list[dict]:
                      "race" if job != DRIVER or deal["pos"] <= 2 else "reserve", **extra.get(staff, {})})
     people.sort(key=lambda p: (-p["exact"], p["name"]))
     return people
+
+
+def person(con: sqlite3.Connection, staff_id: int) -> dict | None:
+    return next((p for p in everyone(con) if p["id"] == staff_id), None)
+
+
+def set_ratings(con: sqlite3.Connection, staff_id: int, skills: dict[int, int] | None = None,
+                extras: dict[str, int] | None = None) -> list[str]:
+    """Change someone's skills and, for a driver, growth, aggression and marketability.
+
+    Everything is checked before anything is written. Values they already have are left alone.
+    """
+    before = person(con, staff_id)
+    if before is None:
+        raise ValueError("this person isn't in the save, or has retired")
+    names = SKILLS[before["job"]]
+    skill_changes, extra_changes = {}, {}
+    for stat, value in (skills or {}).items():
+        if stat not in names:
+            raise ValueError(f"a {before['job_name'].lower()} has no skill {stat}")
+        _check_rating(names[stat], value, "skill")
+        if value != before["skills"][stat]:
+            skill_changes[stat] = value
+    for key, value in (extras or {}).items():
+        if key not in EXTRAS or key not in before:
+            raise ValueError(f"{before['name']} has no {key}")
+        _check_rating(EXTRAS[key], value, "extra")
+        if value != before[key]:
+            extra_changes[key] = value
+
+    scouted = 0
+    for stat, value in skill_changes.items():
+        con.execute("UPDATE Staff_PerformanceStats SET Val = ? WHERE StaffID = ? AND StatID = ?", (value, staff_id, stat))
+        # Scout reports keep their own copy of the ratings, so the old number could still be shown
+        scouted += con.execute("UPDATE Scouting_Staff_PerformanceStats SET Val = ? WHERE StaffID = ? AND StatID = ?",
+                               (value, staff_id, stat)).rowcount
+    for key, value in extra_changes.items():
+        con.execute(f"UPDATE Staff_DriverData SET {EXTRA_COLUMNS[key]} = ? WHERE StaffID = ?", (value, staff_id))
+        if key == "marketability":  # it moves towards a target, so without this it would drift back
+            con.execute("UPDATE Staff_DriverData SET TargetMarketability = ?, MarketabilityProgress = 0 "
+                        "WHERE StaffID = ?", (value, staff_id))
+
+    lines = [f"{names[s]}: {before['skills'][s]} → {v}" for s, v in skill_changes.items()]
+    after = person(con, staff_id)
+    if after["rating"] != before["rating"]:
+        lines.append(f"{'Overall' if before['job'] == DRIVER else 'Average'}: {before['rating']} → {after['rating']}")
+    lines += [f"{EXTRAS[k]}: {before[k]} → {v}" for k, v in extra_changes.items()]
+    if scouted:
+        lines.append("The scout report on them was updated to match")
+    return lines
+
+
+def _check_rating(label: str, value: int, kind: str) -> None:
+    low, high = LIMITS[kind]
+    if isinstance(value, bool) or value != int(value):
+        raise ValueError(f"{label} must be a whole number")
+    if not low <= value <= high:
+        raise ValueError(f"{label} must be between {low} and {high} (got {value:,})")
 
 
 def _role(person: dict) -> str:
