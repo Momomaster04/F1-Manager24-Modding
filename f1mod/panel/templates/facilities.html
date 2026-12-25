@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}{{ data.team.name }} facilities · FIA Control{% endblock %}
+{% block content %}
+<p><a class="link" href="{{ url_for('teams_page', slot=slot) }}">Back to teams</a></p>
+<h1>{{ data.team.name }} facilities</h1>
+<form method="post" id="edit-form">
+<input type="hidden" name="token" value="{{ token }}">
+<section class="card">
+  <div class="race-head">
+    <p class="muted">Total levels <strong class="big-number" id="total"></strong> · running cost <strong id="upkeep"></strong> a month, which counts towards the cost cap</p>
+    <div class="toolbar"><button type="button" class="btn" data-all="up">Everything up a level</button><button type="button" class="btn" data-all="down">Everything down a level</button><button type="button" class="btn" data-all="repair">Repair everything</button></div>
+  </div>
+  <div class="scroll"><table class="buildings">
+    <thead><tr><th>Building</th><th>What it does</th><th class="num">Level</th><th class="num">Condition %</th></tr></thead>
+    {% for key, group in data.groups.items() %}
+    <tbody><tr class="group-row"><th colspan="4">{{ group }}</th></tr>
+      {% for id, k in data.kinds.items() if k[2] == key and id in data.team.buildings %}{% set b = data.team.buildings[id] %}
+      <tr><td>{{ k[0] }}{% if b.work %} <span class="tag-soft">{{ b.work }}; changing it stops the work</span>{% endif %}</td><td class="muted">{{ k[3] }}</td>
+        <td class="num"><select name="level-{{ id }}" data-label="{{ k[0] }} level" aria-label="{{ k[0] }} level">
+          {% for l in data.levels %}<option value="{{ l }}" data-upkeep="{{ data.upkeep[(id, l)] }}" {{ 'selected' if l == b.level }}>{{ l }}</option>{% endfor %}</select></td>
+        <td class="num"><input type="number" step="1" min="1" max="100" required name="condition-{{ id }}" value="{{ b.condition }}" data-label="{{ k[0] }} condition" data-unit="%" aria-label="{{ k[0] }} condition"></td></tr>
+      {% endfor %}
+    </tbody>
+    {% endfor %}
+  </table></div>
+</section>
+{% include "_savebox.html" %}
+</form>
+<script>
+// Keep the totals up to date, and the three buttons that change every building at once.
+(function () {
+  const form = document.getElementById("edit-form"), levels = [...form.querySelectorAll("select")];
+  const refresh = () => {
+    document.getElementById("total").textContent = levels.reduce((sum, s) => sum + Number(s.value), 0);
+    document.getElementById("upkeep").textContent = "$" + levels.reduce((sum, s) => sum + Number(s.selectedOptions[0].dataset.upkeep), 0).toLocaleString("en-US");
+  };
+  form.querySelectorAll("[data-all]").forEach(button => button.addEventListener("click", () => {
+    const what = button.dataset.all;
+    if (what === "repair") form.querySelectorAll("input[type=number]").forEach(i => { i.value = 100; });
+    else levels.forEach(s => { s.value = Math.max(0, Math.min(5, Number(s.value) + (what === "up" ? 1 : -1))); });
+    form.dispatchEvent(new Event("change", { bubbles: true }));
+  }));
+  form.addEventListener("change", refresh);
+  form.addEventListener("reset", () => setTimeout(refresh));
+  refresh();
+})();
+</script>
+{% endblock %}

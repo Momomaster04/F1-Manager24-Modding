@@ -9,7 +9,7 @@ from typing import Callable
 
 from flask import Flask, abort, redirect, render_template, request, url_for
 
-from .. import development, edits, people, queries, rnd, transfers
+from .. import development, edits, facilities, people, queries, rnd, transfers
 from .. import history as career
 from .. import results as race_results
 from ..archive import Archive
@@ -337,6 +337,29 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     def cancel_signing(slot):
         driver = request.form.get("driver", type=int)
         return save_and_report(slot, lambda con: transfers.cancel_signing(con, driver), "sign_page")
+
+    @app.route("/s/<slot>/teams")
+    def teams_page(slot):
+        return page("teams.html", slot, facilities.overview)
+
+    @app.route("/s/<slot>/teams/<int:team_id>/facilities", methods=["GET", "POST"])
+    def facilities_page(slot, team_id):
+        if request.method == "GET":
+            return page("facilities.html", slot, lambda con: facilities.team(con, team_id) or abort(404))
+        form = request.form
+
+        def change(con):
+            data = facilities.team(con, team_id) or abort(404)
+            changes = {}
+            for kind, now in data["team"]["buildings"].items():
+                name = facilities.BUILDINGS[kind][0]
+                level, condition = form.get(f"level-{kind}", "").strip(), form.get(f"condition-{kind}", "").strip()
+                changes[kind] = (parse_number(level, f"{name} level") if level else now["level"],
+                                 parse_number(condition, f"{name} condition") if condition else now["condition"])
+            lines = facilities.set_buildings(con, team_id, changes)
+            return [{"heading": f"{data['team']['name']} facilities", "changes": lines}] if lines else []
+
+        return save_and_report(slot, change, "facilities_page", team_id=team_id)
 
     @app.route("/s/<slot>/suppliers", methods=["GET", "POST"])
     def suppliers(slot):

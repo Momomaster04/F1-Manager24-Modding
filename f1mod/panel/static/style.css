@@ -250,11 +250,27 @@ main:has(.sortable) { max-width: 1500px; }
 .contract .field { min-height: 34px; }
 .contract small { margin-left: 8px; }
 
+/* Facilities */
+.facilities td[class*="level-"] { font-variant-numeric: tabular-nums; }
+.facilities .level-0 { color: var(--muted); }
+.facilities .level-1 { background: rgba(46, 204, 113, 0.05); }
+.facilities .level-2 { background: rgba(46, 204, 113, 0.11); }
+.facilities .level-3 { background: rgba(46, 204, 113, 0.18); }
+.facilities .level-4 { background: rgba(46, 204, 113, 0.27); }
+.facilities .level-5 { background: rgba(46, 204, 113, 0.38); font-weight: 700; }
+.facilities .group-start { border-left: 2px solid var(--line); }
+.facilities a.team:hover { text-decoration: underline; }
+.facilities sup { color: var(--warn); margin-left: 1px; }
+.buildings .group-row th { padding-top: 18px; color: var(--text); }
+.buildings input[type=number] { width: 76px; text-align: right; }
+
 /* Narrow screens */
 @media (max-width: 1350px) {
   .sortable .long { display: none; }
   .sortable .short { display: inline; }
   .sortable th, .sortable td { padding-left: 7px; padding-right: 7px; }
+  .facilities th.building { writing-mode: vertical-rl; transform: rotate(180deg); padding: 7px 4px; text-align: left; vertical-align: top; }
+  .facilities th.building.group-start { border-left: none; }
   .topbar { gap: 14px; }
   .topbar .tabs a { padding: 0 11px; }
   .topbar:has(.tabs) .brand-name { display: none; }

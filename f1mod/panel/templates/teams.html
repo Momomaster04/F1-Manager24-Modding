@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Teams · FIA Control{% endblock %}
+{% block content %}
+<div class="race-head"><h1>Teams</h1><p class="readonly">Press Edit on any row to change that team's buildings.</p></div>
+<section class="card">
+  <h2>Facilities</h2>
+  <p class="muted">Each number is a building's level, from 0 (not built) to 5. A small mark means work is going on. Click a heading to sort. Better buildings help a team develop, but they also cost more to run, and that counts towards the cost cap.</p>
+  <div class="scroll"><table class="sortable facilities">
+    <thead>
+      <tr><th>Team</th><th class="num" aria-sort="descending">Total</th>
+      {% for key in data.groups %}{% for id, k in data.kinds.items() if k[2] == key %}<th class="num building {{ 'group-start' if loop.first }}" title="{{ k[0] }}: {{ k[3][0] | lower }}{{ k[3][1:] }}">{{ k[1] }}</th>{% endfor %}{% endfor %}
+      <th class="num group-start">Condition</th><th class="num">Cost a month</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for t in data.teams %}
+      <tr class="{{ 'highlight' if t.id == data.player_team }}">
+        <td><a class="team" href="{{ url_for('facilities_page', slot=slot, team_id=t.id) }}"><i style="background: {{ t.colour }}"></i>{{ t.name }}</a></td><td class="num"><strong>{{ t.levels }}</strong></td>
+        {% for key in data.groups %}{% for id, k in data.kinds.items() if k[2] == key %}{% set b = t.buildings.get(id) %}
+        <td class="num {{ 'group-start' if loop.first }} {{ 'level-' ~ b.level if b }}" data-v="{{ b.level if b }}"{% if b %} title="{{ k[0] }}: level {{ b.level }}, condition {{ b.condition }}%{% if b.work %}, {{ b.work }}{% endif %}"{% endif %}>{% if b %}{{ b.level }}{% if b.work %}<sup>•</sup>{% endif %}{% else %}–{% endif %}</td>
+        {% endfor %}{% endfor %}
+        <td class="num group-start" data-v="{{ t.condition }}">{{ t.condition }}%</td><td class="num" data-v="{{ t.upkeep }}">{{ t.upkeep | money }}</td>
+        <td class="num"><a class="link" href="{{ url_for('facilities_page', slot=slot, team_id=t.id) }}" aria-label="Edit {{ t.name }}'s buildings">Edit</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+<script src="{{ url_for('static', filename='sort.js') }}"></script>
+{% endblock %}

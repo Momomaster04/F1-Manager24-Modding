@@ -1650,6 +1650,87 @@ class SwapTests(unittest.TestCase):
             self.assertIn("No longer joining", send(url + "/cancel", driver="4"))
 
 
+class FacilitiesTests(unittest.TestCase):
+    """Alpine (5): wind tunnel 3, CFD 2 (being refurbished), no race simulator. Ferrari (1): wind tunnel 5."""
+
+    def setUp(self):
+        from f1mod import facilities
+        self.facilities = facilities
+        self.con = open_db()
+        self.con.executescript("""
+            CREATE TABLE Buildings (BuildingID INTEGER PRIMARY KEY, Type INTEGER, UpgradeLevel INTEGER, UpkeepCost INTEGER);
+            CREATE TABLE Buildings_HQ (BuildingID INTEGER NOT NULL, BuildingType INTEGER, TeamID INTEGER, DegradationValue REAL,
+                BuildingState INTEGER, WorkDone INTEGER, PRIMARY KEY (BuildingType, TeamID));
+            CREATE TABLE Buildings_HQ_History (BuildingID INTEGER, Type INTEGER, TeamID INTEGER, DayConstructed INTEGER,
+                PRIMARY KEY (BuildingID, Type, TeamID));
+            INSERT INTO Buildings_HQ VALUES (53, 5, 5, 0.834, 2, NULL), (62, 6, 5, 0.7, 3, 4), (40, 4, 5, 1, 2, NULL), (55, 5, 1, 0.9, 2, NULL);
+            INSERT INTO Buildings_HQ_History VALUES (52, 5, 5, 100), (53, 5, 5, 200), (55, 5, 1, 300);""")
+        self.con.executemany("INSERT INTO Buildings VALUES (?, ?, ?, ?)", [
+            (kind * 10 + level, kind, level, kind * level * 1000) for kind in self.facilities.BUILDINGS for level in range(6)])
+
+    def tearDown(self):
+        self.con.close()
+
+    def rows(self, table="Buildings_HQ"):
+        return set(self.con.execute(f"SELECT * FROM {table}"))
+
+    def test_overview(self):
+        alpine = next(t for t in self.facilities.overview(self.con)["teams"] if t["id"] == 5)
+        self.assertEqual((alpine["levels"], alpine["condition"], alpine["upkeep"]), (5, 76, 27_000))  # an unbuilt one has no condition
+        self.assertEqual(alpine["buildings"][5], {"level": 3, "condition": 83, "work": None, "upkeep": 15_000})
+        self.assertEqual(alpine["buildings"][6]["work"], "being refurbished")
+
+    def test_upgrading(self):
+        before = self.rows()
+        lines = self.facilities.set_buildings(self.con, 5, {5: (5, 83), 6: (2, 70), 4: (1, 100)})
+        self.assertEqual(lines, ["Wind tunnel: level 3 → 5", "Race simulator: level 0 → 1", "Running cost a month: $27,000 → $41,000"])
+        self.assertEqual(self.rows() - before, {(55, 5, 5, 0.834, 2, None), (41, 4, 5, 1, 2, None)})  # exact condition kept
+        self.assertIn((55, 5, 5, 45873), self.rows("Buildings_HQ_History"))
+
+    def test_lowering_forgets_finished_levels(self):
+        self.facilities.set_buildings(self.con, 5, {5: (1, 83)})
+        self.assertEqual(self.rows("Buildings_HQ_History"), {(51, 5, 5, 45873), (55, 5, 1, 300)})
+        self.con.execute("INSERT INTO Buildings_HQ_History VALUES (52, 5, 5, 45900)")  # the game can finish level 2 again
+        self.facilities.set_buildings(self.con, 5, {5: (0, 40)})
+        self.assertEqual(self.rows("Buildings_HQ_History"), {(55, 5, 1, 300)})
+        self.assertIn((50, 5, 5, 1, 2, None), self.rows())
+
+    def test_changing_a_building_stops_its_work(self):
+        lines = self.facilities.set_buildings(self.con, 5, {6: (2, 100)})
+        self.assertEqual(lines, ["CFD simulator: condition 70% → 100%, it was being refurbished, and that work was stopped"])
+        self.assertIn((62, 6, 5, 1, 2, None), self.rows())
+
+    def test_bad_values_change_nothing(self):
+        before, history = self.rows(), self.rows("Buildings_HQ_History")
+        for team, changes in [(5, {5: (5, 90), 6: (6, 90)}), (5, {5: (-1, 90)}), (5, {5: (3, 0)}), (5, {5: (3, 101)}), (5, {5: (3, 50.5)}),
+                              (1, {4: (1, 100)}), (5, {99: (1, 100)}), (99, {5: (1, 100)})]:
+            with self.assertRaises(ValueError, msg=(team, changes)):
+                self.facilities.set_buildings(self.con, team, changes)
+        self.assertEqual((self.rows(), self.rows("Buildings_HQ_History")), (before, history))
+
+    def test_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.con.commit()
+            db = self.con.serialize()
+            compressed = zlib.compress(db * 3, 6)
+            path = Path(tmp) / "save12.sav"
+            path.write_bytes(b"GVAS" + bytes(60) + struct.pack("<4I", len(compressed), *[len(db)] * 3) + compressed)
+            before, url = path.read_bytes(), "/s/save12/teams/5/facilities"
+            client = create_app(tmp, backup_dir=Path(tmp) / "b", check_game=False).test_client()
+            self.assertIn(url, client.get("/s/save12/teams").get_data(as_text=True))
+            page = client.get(url).get_data(as_text=True)
+            self.assertEqual(page.count(" selected>"), 3)
+            token = form_values(page)["token"]
+            post = lambda **v: client.post(url, data={"token": token, **v}, follow_redirects=True).get_data(as_text=True)
+            self.assertIn("Nothing to save", post(**{"level-5": "3", "condition-5": "83"}))
+            self.assertIn("between 0 and 5", post(**{"level-5": "9"}))
+            self.assertIn("a number", post(**{"condition-5": "good"}))
+            self.assertEqual(client.post(url, data={"level-5": "4"}).status_code, 403)
+            self.assertEqual(client.get("/s/save12/teams/99/facilities").status_code, 404)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertIn("Wind tunnel: level 3 → 4", post(**{"level-5": "4", "condition-5": "83"}))
+
+
 class RndTests(unittest.TestCase):
     START, TODAY = 45658, 45873
 
