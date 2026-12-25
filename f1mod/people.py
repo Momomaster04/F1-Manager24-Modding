@@ -1,4 +1,4 @@
-"""Drivers, staff and contracts, and editing their ratings.
+"""Drivers, staff and contracts, and editing their ratings and contracts.
 
 A driver's overall rating isn't stored in the save. The game works it out as a weighted average of the nine
 skills; the weights below give the exact overall of all 20 drivers in the official F1 Manager 2024 database.
@@ -34,6 +34,8 @@ OVERALL_WEIGHTS = {2: 1.0, 3: 0.75, 4: 0.75, 10: 0.75, 9: 0.5, 5: 0.5, 6: 0.25, 
 EXTRAS = {"growth": "Growth", "aggression": "Aggression", "marketability": "Marketability"}
 EXTRA_COLUMNS = {"growth": "Improvability", "aggression": "Aggression", "marketability": "Marketability"}
 LIMITS = {"skill": (1, 100), "extra": (0, 100)}
+CONTRACT_LIMITS = {"salary": (0, 100_000_000), "race_bonus": (0, 10_000_000), "bonus_place": (1, 22)}
+LONGEST_CONTRACT = 5  # seasons after this one
 GROUPS = {"race": "Race drivers", "reserve": "Reserves and affiliates", "junior": "F2 and F3", "free": "No team"}
 
 
@@ -141,6 +143,69 @@ def set_ratings(con: sqlite3.Connection, staff_id: int, skills: dict[int, int] |
     if after["rating"] != before["rating"]:
         lines.append(f"{'Overall' if before['job'] == DRIVER else 'Average'}: {before['rating']} → {after['rating']}")
     lines += [f"{EXTRAS[k]}: {before[k]} → {v}" for k, v in extra_changes.items()]
+    if scouted:
+        lines.append("The scout report on them was updated to match")
+    return lines
+
+
+def contract_person(con: sqlite3.Connection, staff_id: int) -> dict | None:
+    """Someone with a current F1 contract."""
+    found = person(con, staff_id)
+    return {**found, "role": _role(found)} if found and found["at_f1"] else None
+
+
+def contract_years(con: sqlite3.Connection) -> range:
+    season = con.execute("SELECT CurrentSeason FROM Player_State").fetchone()[0]
+    return range(season, season + LONGEST_CONTRACT + 1)
+
+
+def set_contract(con: sqlite3.Connection, staff_id: int, **terms: int) -> list[str]:
+    """Change someone's current F1 contract: end, salary, and for race drivers race_bonus and bonus_place.
+
+    Everything is checked before anything is written. Terms that already have that value are left alone.
+    """
+    who = contract_person(con, staff_id)
+    if who is None:
+        raise ValueError("this person doesn't have an F1 contract")
+    deal = who["contract"]
+    labels = {"end": "Ends after season", "salary": "Salary a year"}
+    if who["job"] == DRIVER and who["group"] == "race":  # nobody else is ever paid one
+        labels |= {"race_bonus": "Race bonus", "bonus_place": "Race bonus place"}
+    changes = {}
+    for term, value in terms.items():
+        if term not in labels:
+            raise ValueError(f"{who['name']}'s contract has no {term.replace('_', ' ')} to change")
+        if value != int(value):
+            raise ValueError(f"{labels[term]} must be a whole number")
+        if value == deal[term]:
+            continue
+        if term == "end":
+            years = contract_years(con)
+            if who["next"]:
+                raise ValueError(f"{who['name']} has already signed for {who['next']['team']}, "
+                                 "so the end year can't be changed")
+            if value not in years:
+                raise ValueError(f"The contract must end between {years[0]} and {years[-1]} (got {value})")
+        else:
+            low, high = CONTRACT_LIMITS[term]
+            if not low <= value <= high:
+                show = (lambda v: f"P{v}") if term == "bonus_place" else (lambda v: f"${v:,}")
+                raise ValueError(f"{labels[term]} must be between {show(low)} and {show(high)} (got {show(value)})")
+        changes[term] = value
+
+    columns = {"end": "EndSeason", "salary": "Salary", "race_bonus": "RaceBonus", "bonus_place": "RaceBonusTargetPos"}
+    # Scout reports keep their own copy of these
+    reports = {"salary": ("Scouting_Staff_CommonData", "AnnualSalary"), "race_bonus": ("Scouting_Staff_Bonuses", "RaceBonus"),
+               "bonus_place": ("Scouting_Staff_Bonuses", "RaceBonusTargetPos")}
+    scouted, lines = 0, []
+    for term, value in changes.items():
+        con.execute(f"UPDATE Staff_Contracts SET {columns[term]} = ? WHERE StaffID = ? AND ContractType = 0 AND TeamID = ?",
+                    (value, staff_id, deal["team_id"]))
+        if term in reports:
+            table, column = reports[term]
+            scouted += con.execute(f"UPDATE {table} SET {column} = ? WHERE StaffID = ?", (value, staff_id)).rowcount
+        show = {"end": str, "bonus_place": lambda v: f"P{v}"}.get(term, lambda v: f"${v:,}")
+        lines.append(f"{labels[term]}: {show(deal[term])} → {show(value)}")
     if scouted:
         lines.append("The scout report on them was updated to match")
     return lines

@@ -24,7 +24,7 @@
 {% block content %}
 <div class="race-head">
   <h1>People</h1>
-  <p class="readonly">You can edit ratings. Contracts are view only for now.</p>
+  <p class="readonly">Press Edit on any row to change it.</p>
 </div>
 <nav class="sessions" aria-label="People">
   {% for key, label in [('drivers', 'Drivers'), ('staff', 'Staff'), ('contracts', 'Contracts')] %}
@@ -108,14 +108,15 @@
 {% else %}
 {% macro contract_table(rows) %}
 <div class="scroll"><table class="sortable">
-  <thead><tr><th>Name</th><th>Role</th><th>Team</th><th class="num">Rating</th><th class="num" aria-sort="ascending">Ends</th><th class="num">Salary a year</th><th class="num">Signing bonus</th><th>Race bonus</th><th class="num" title="Stored as a multiplier. How the game uses it isn't confirmed yet.">Break clause</th></tr></thead>
+  <thead><tr><th>Name</th><th>Role</th><th>Team</th><th class="num">Rating</th><th class="num" aria-sort="ascending">Ends</th><th class="num">Salary a year</th><th class="num">Signing bonus</th><th>Race bonus</th><th class="num" title="Stored as a multiplier. How the game uses it isn't confirmed yet.">Break clause</th><th></th></tr></thead>
   <tbody>
     {% for p in rows %}{% set k = p.contract %}
     <tr class="{{ 'highlight' if k.team_id == data.player_team }}">
       <td>{{ p.name }}{{ next_deal(p) }}</td><td>{{ p.role }}</td><td>{{ team_cell(k) }}</td><td class="num" data-v="{{ p.exact }}">{{ p.rating }}</td><td class="num">{{ ends(k) }}</td>
       <td class="num" data-v="{{ k.salary }}">{{ k.salary | money }}</td><td class="num" data-v="{{ k.signing_bonus }}">{{ k.signing_bonus | money }}</td>
-      <td data-v="{{ k.race_bonus }}">{% if k.race_bonus %}{{ k.race_bonus | money }} <span class="muted">for P{{ k.bonus_place }}{{ ' or better' if k.bonus_place > 1 }}</span>{% else %}<span class="muted">–</span>{% endif %}</td>
+      <td data-v="{{ k.race_bonus }}">{% if k.race_bonus %}{{ k.race_bonus | money }} <span class="muted">for P{{ k.bonus_place }}{% if k.bonus_place > 1 %}<span class="long"> or better</span>{% endif %}</span>{% else %}<span class="muted">–</span>{% endif %}</td>
       <td class="num">{{ '×%.1f' | format(k.clause) if k.clause else '–' }}</td>
+      <td class="num"><a class="link" href="{{ url_for('contract_page', slot=slot, staff_id=p.id) }}" aria-label="Edit {{ p.name }}'s contract">Edit</a></td>
     </tr>
     {% endfor %}
   </tbody>

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}{{ data.name }}'s contract · FIA Control{% endblock %}
+{% block content %}
+{% set k = data.contract %}
+<p><a class="link" href="{{ url_for('people_page', slot=slot, view='contracts', team=k.team_id) }}">Back to contracts</a></p>
+<h1>{{ data.name }}'s contract</h1>
+<p class="muted">{{ data.role }} · {{ k.team }} · {{ data.age }} · rated {{ data.rating }} · <a class="link" href="{{ url_for('person_page', slot=slot, staff_id=data.id) }}">Edit ratings</a></p>
+{% if data.next %}<section class="warning"><p>Already signed for {{ data.next.team }} from {{ data.next.start.year }}, so the end year can't be changed.</p></section>{% endif %}
+<form method="post" id="edit-form">
+<input type="hidden" name="token" value="{{ token }}">
+<section class="card contract">
+  <label class="field"><span>Ends after season</span>
+    <select name="end" data-label="Ends after season" {{ 'disabled' if data.next }}>
+      {% for year in data.years %}<option value="{{ year }}" {{ 'selected' if year == k.end }}>{{ year }}</option>{% endfor %}
+    </select></label>
+  <label class="field"><span>Salary a year <small class="muted" data-for="salary"></small></span>
+    <span class="money-input">$<input type="number" step="1" min="{{ limits.salary[0] }}" max="{{ limits.salary[1] }}" required name="salary" value="{{ k.salary }}" data-label="Salary a year ($)"></span></label>
+  {% if data.group == 'race' and data.job == 0 %}
+  <label class="field"><span>Race bonus <small class="muted" data-for="race_bonus"></small></span>
+    <span class="money-input">$<input type="number" step="1" min="{{ limits.race_bonus[0] }}" max="{{ limits.race_bonus[1] }}" required name="race_bonus" value="{{ k.race_bonus }}" data-label="Race bonus ($)"></span></label>
+  <label class="field"><span>Paid for finishing this place or better</span>
+    <input type="number" step="1" min="{{ limits.bonus_place[0] }}" max="{{ limits.bonus_place[1] }}" required name="bonus_place" value="{{ k.bonus_place }}" data-label="Race bonus place"></label>
+  {% endif %}
+  <div class="field muted"><span>Signing bonus</span><span>{{ k.signing_bonus | money }}, view only</span></div>
+  <div class="field muted"><span>Break clause</span><span>{{ '×%.1f' | format(k.clause) if k.clause else 'None' }}, view only</span></div>
+</section>
+{% include "_savebox.html" %}
+</form>
+<script>
+// Spell out each amount as you type, so an extra zero is easy to spot.
+(function () {
+  const form = document.getElementById("edit-form");
+  const say = v => v >= 1e6 ? (v / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " million" : v.toLocaleString("en-US");
+  const refresh = () => form.querySelectorAll("[data-for]").forEach(el => { el.textContent = "$" + say(Number(form.elements[el.dataset.for].value)); });
+  form.addEventListener("input", refresh);
+  form.addEventListener("reset", () => setTimeout(refresh));
+  refresh();
+})();
+</script>
+{% endblock %}

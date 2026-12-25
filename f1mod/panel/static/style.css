@@ -246,6 +246,10 @@ main:has(.sortable) { max-width: 1500px; }
 .person .bar { display: block; }
 .person .bar span { display: block; height: 100%; background: linear-gradient(90deg, #b30500, var(--accent)); }
 
+.contract { max-width: 640px; }
+.contract .field { min-height: 34px; }
+.contract small { margin-left: 8px; }
+
 /* Narrow screens */
 @media (max-width: 1350px) {
   .sortable .long { display: none; }

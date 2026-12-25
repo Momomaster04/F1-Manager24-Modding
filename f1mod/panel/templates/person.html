@@ -4,7 +4,7 @@
 {% set driver = data.job == 0 %}{% set skills = all_skills[data.job] %}
 <p><a class="link" href="{% if driver %}{{ url_for('people_page', slot=slot, group=data.group) }}{% else %}{{ url_for('people_page', slot=slot, view='staff', job=data.job) }}{% endif %}">Back to {{ 'drivers' if driver else 'staff' }}</a></p>
 <h1>{{ data.name }}</h1>
-<p class="muted">{{ data.job_name }} · {{ data.contract.team if data.contract else 'No team' }} · {{ data.age }} · {{ data.country }}</p>
+<p class="muted">{{ data.job_name }} · {{ data.contract.team if data.contract else 'No team' }} · {{ data.age }} · {{ data.country }}{% if data.at_f1 %} · <a class="link" href="{{ url_for('contract_page', slot=slot, staff_id=data.id) }}">Edit contract</a>{% endif %}</p>
 <form method="post" id="edit-form">
 <input type="hidden" name="token" value="{{ token }}">
 <div class="two-col person">

@@ -1293,6 +1293,8 @@ class PeopleTests(unittest.TestCase):
             CREATE TABLE Staff_DriverData (StaffID INTEGER, Improvability INTEGER, Aggression INTEGER, Marketability INTEGER,
                 TargetMarketability INTEGER DEFAULT 90, MarketabilityProgress INTEGER DEFAULT 7);
             CREATE TABLE Scouting_Staff_PerformanceStats (StaffID INTEGER, StatID INTEGER, Val INTEGER, TeamID INTEGER);
+            CREATE TABLE Scouting_Staff_CommonData (StaffID INTEGER, AnnualSalary INTEGER, TeamID INTEGER);
+            CREATE TABLE Scouting_Staff_Bonuses (StaffID INTEGER, RaceBonus INTEGER, RaceBonusTargetPos INTEGER);
             CREATE TABLE Staff_PerformanceStats (StaffID INTEGER, StatID INTEGER, Val INTEGER, Max INTEGER);
             CREATE TABLE Countries (CountryID INTEGER, EnumName TEXT);
             INSERT INTO Countries VALUES (1, 'NewZealand');
@@ -1369,6 +1371,37 @@ class PeopleTests(unittest.TestCase):
         self.assertEqual(self.people.set_ratings(self.con, 6, {43: 91}), ["Composure: 61 → 91", "Average: 70 → 80"])
         self.assertEqual(self.people.set_ratings(self.con, 6, {43: 91}), [])
 
+    def contract_rows(self):
+        return self.con.execute("SELECT StaffID, ContractType, TeamID, EndSeason, Salary, RaceBonus, RaceBonusTargetPos "
+                                "FROM Staff_Contracts ORDER BY 1, 2, 3").fetchall()
+
+    def test_editing_a_contract(self):
+        self.con.executemany("INSERT INTO Scouting_Staff_CommonData VALUES (?, 1, ?)", [(2, 1), (2, 5), (1, 5)])
+        self.con.execute("INSERT INTO Scouting_Staff_Bonuses VALUES (2, 1, 1)")
+        before = self.contract_rows()
+        lines = self.people.set_contract(self.con, 2, end=2029, salary=6_000_000, race_bonus=250_000, bonus_place=10)
+        self.assertEqual(lines, ["Ends after season: 2027 → 2029", "Salary a year: $5,000,000 → $6,000,000",
+                                 "Race bonus: $0 → $250,000", "Race bonus place: P1 → P10",
+                                 "The scout report on them was updated to match"])
+        self.assertEqual([r for r in self.contract_rows() if r not in before], [(2, 0, 5, 2029, 6_000_000, 250_000, 10)])
+        self.assertEqual(self.con.execute("SELECT * FROM Scouting_Staff_CommonData").fetchall(), [(2, 6_000_000, 1), (2, 6_000_000, 5), (1, 1, 5)])
+        self.assertEqual(self.con.execute("SELECT * FROM Scouting_Staff_Bonuses").fetchall(), [(2, 250_000, 10)])
+
+    def test_only_the_f1_contract_changes(self):
+        self.people.set_contract(self.con, 3, salary=700_000)  # they also have an F2 seat
+        self.assertEqual([r[4] for r in self.contract_rows() if r[0] == 3], [700_000, 90_000])
+
+    def test_bad_contracts_change_nothing(self):
+        before = self.contract_rows()
+        for who, terms in [(2, {"salary": 6_000_000, "end": 2024}), (2, {"end": 2031}), (2, {"salary": -1}), (2, {"salary": 100_000_001}),
+                           (2, {"salary": 5.5}), (2, {"bonus_place": 23}), (2, {"bonus_place": 0}), (4, {"salary": 1}), (5, {"salary": 1}),
+                           (3, {"race_bonus": 5}), (6, {"race_bonus": 5}), (2, {"TeamID": 1}),
+                           (1, {"salary": 1, "end": 2027})]:  # already signed for next season
+            with self.assertRaises(ValueError, msg=(who, terms)):
+                self.people.set_contract(self.con, who, **terms)
+        self.assertEqual(self.contract_rows(), before)
+        self.assertEqual(self.people.set_contract(self.con, 1, end=2025, salary=50_000_000), [])
+
     def test_bad_ratings_change_nothing(self):
         before = self.ratings()
         for who, skills, extras in [(2, {2: 90, 3: 101}, {}), (2, {2: 0}, {}), (2, {2: 80.5}, {}), (2, {13: 80}, {}), (5, {2: 80}, {}),
@@ -1388,7 +1421,7 @@ class PeopleTests(unittest.TestCase):
             text = lambda q: client.get(f"/s/save12/people?{q}").get_data(as_text=True)
             self.assertIn("Test Quick", text(""))
             self.assertIn("Test Engineer", text("view=staff&job=2"))
-            self.assertIn("for P3 or better", text("view=contracts"))
+            self.assertIn('for P3<span class="long"> or better', text("view=contracts"))
             self.assertIn("Compare two drivers", text("view=x&group=y&job=z&a=q"))
             self.assertEqual(path.read_bytes(), before)
 
@@ -1409,6 +1442,18 @@ class PeopleTests(unittest.TestCase):
             self.assertIn('href="/s/save12/people/2"', result)
             self.assertEqual([b.read_bytes() for b in backups.rglob("*.sav")], [before])
             self.assertEqual(form_values(client.get(url).get_data(as_text=True))["skill-2"], "95")
+
+            before, url = path.read_bytes(), "/s/save12/people/2/contract"
+            self.assertIn(url, client.get("/s/save12/people?view=contracts").get_data(as_text=True))
+            values = form_values(client.get(url).get_data(as_text=True))
+            self.assertIn("Nothing to save", post())
+            self.assertIn("between $0 and $100,000,000", post(end="2028", salary="999999999"))
+            self.assertIn("between 2025 and 2030", post(end="2040"))
+            self.assertEqual(client.get("/s/save12/people/4/contract").status_code, 404)  # no contract
+            self.assertEqual(client.post(url, data={"end": "2028"}).status_code, 403)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertIn("Ends after season: 2027 → 2028", post(end="2028"))
+            self.assertIn("so the end year can&#39;t be changed", client.get("/s/save12/people/1/contract").get_data(as_text=True).replace("can't", "can&#39;t"))
 
 
 class RndTests(unittest.TestCase):

@@ -278,6 +278,24 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
 
         return save_and_report(slot, change, "person_page", staff_id=staff_id)
 
+    @app.route("/s/<slot>/people/<int:staff_id>/contract", methods=["GET", "POST"])
+    def contract_page(slot, staff_id):
+        if request.method == "GET":
+            def view(con):
+                who = people.contract_person(con, staff_id) or abort(404)
+                return {**who, "years": sorted({who["contract"]["end"], *people.contract_years(con)})}
+            return page("contract.html", slot, view, limits=people.CONTRACT_LIMITS)
+        labels = {"end": "End year", "salary": "Salary a year", "race_bonus": "Race bonus", "bonus_place": "Race bonus place"}
+        form = request.form
+
+        def change(con):
+            who = people.contract_person(con, staff_id) or abort(404)
+            terms = {t: parse_number(form[t], label) for t, label in labels.items() if form.get(t, "").strip()}
+            changes = people.set_contract(con, staff_id, **terms)
+            return [{"heading": f"{who['name']}'s contract", "changes": changes}] if changes else []
+
+        return save_and_report(slot, change, "contract_page", staff_id=staff_id)
+
     @app.route("/s/<slot>/suppliers", methods=["GET", "POST"])
     def suppliers(slot):
         if request.method == "GET":
