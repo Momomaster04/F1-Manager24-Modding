@@ -891,6 +891,13 @@ class ResultsTests(unittest.TestCase):
         self.assertEqual(rows[0]["laps"], 12)
         self.assertEqual(len(self.results.qualifying_result(self.con, 1, sprint=True)), 1)
 
+    def test_fastest_times(self):
+        view = lambda session: self.results.season_results(self.con, 1, session=session)["fastest"]
+        self.assertEqual(view("practice1"), ["1:21.500"])
+        self.assertEqual(view("qualifying"), ["1:20.500", "1:20.100", ""])  # Q1 went to the driver who came second
+        self.assertEqual(self.results.fastest_times([{"time": "10:00.000"}, {"time": "9:59.999"}, {"time": ""}]), ["9:59.999"])
+        self.assertEqual(self.results.fastest_times([]), [])
+
     def test_pole_bonus_points_are_explained(self):
         self.assertFalse(self.data["pole_points"])
         self.con.execute("UPDATE Races_DriverStandings SET Points = Points + 3 WHERE DriverID = 17")  # three races
@@ -1142,7 +1149,10 @@ class ArchiveTests(unittest.TestCase):
             page = client.get("/s/save12/results?race=1&session=practice1").get_data(as_text=True)
             self.assertIn("1:21.500", page)
             self.assertIn("from 2025 on is kept for good", page)
-            self.assertIn("Q3", client.get("/s/save12/results?race=1&session=qualifying").get_data(as_text=True))
+            self.assertEqual(page.count('title="Fastest lap of the session"'), 1)
+            page_q = client.get("/s/save12/results?race=1&session=qualifying").get_data(as_text=True)
+            self.assertIn('title="Fastest in Q1">1:20.500<', page_q)
+            self.assertNotIn("Fastest in Q3", page_q)  # nobody set a time there
             self.assertIn("kept for good", client.get("/s/save12/history").get_data(as_text=True) + page)
             self.assertEqual(save.read_bytes(), before)
 

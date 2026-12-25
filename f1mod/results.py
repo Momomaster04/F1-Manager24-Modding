@@ -154,6 +154,16 @@ def qualifying_result(con: sqlite3.Connection, race_id: int, sprint: bool = Fals
     return sorted(drivers.values(), key=lambda r: r["position"])
 
 
+def fastest_times(rows: list[dict]) -> list[str]:
+    """The quickest time in practice, or in each of Q1, Q2 and Q3. Blank where nobody set one.
+
+    Works from the times as shown, so it also covers sessions kept in our own results file.
+    """
+    columns = zip(*(r["times"] if "times" in r else [r.get("time", "")] for r in rows))
+    # Shorter first, so 9:59.999 beats 10:00.000
+    return [min((t for t in times if t and t != "No time"), key=lambda t: (len(t), t), default="") for times in columns]
+
+
 def weekend_sessions(con: sqlite3.Connection, race_id: int) -> dict[str, list[dict]]:
     """Every session of a weekend that the save has results for."""
     found = {f"practice{n}": practice_result(con, race_id, n) for n in (1, 2, 3)}
@@ -250,4 +260,5 @@ def season_results(con: sqlite3.Connection, race_id: int | None = None, season: 
             "total_races": table["total_races"], "drivers": drivers, "teams": constructors, "race": chosen,
             "sessions": [(key, label) for key, label in SESSIONS.items() if key in held],
             "pole_points": bool(rounds) and pole_points == len(rounds), "session": session, "rows": held.get(session, []),
+            "fastest": fastest_times(held.get(session, [])),
             "saved_from": kept.start() if kept else None}

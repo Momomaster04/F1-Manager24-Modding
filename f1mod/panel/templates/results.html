@@ -111,13 +111,13 @@
       {% for r in data.rows %}
       <tr class="{{ 'highlight' if r.team_id == data.player_team }}">
         <td>{{ r.position }}</td><td>{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
-        {% for t in r.times %}<td class="lap">{% if t and (loop.last or not r.times[loop.index]) %}<strong>{{ t }}</strong>{% else %}{{ t }}{% endif %}</td>{% endfor %}
+        {% for t in r.times %}<td class="lap">{% if t and t == data.fastest[loop.index0] %}<strong class="fastest" title="Fastest in Q{{ loop.index }}">{{ t }}</strong>{% elif t and (loop.last or not r.times[loop.index]) %}<strong>{{ t }}</strong>{% else %}{{ t }}{% endif %}</td>{% endfor %}
         <td class="num">{{ r.laps }}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table></div>
-  <p class="muted">The order is before any grid penalties, so the race grid can be different.</p>
+  <p class="muted"><strong class="fastest">Purple</strong> is the fastest time in Q1, Q2 and Q3. The order is before any grid penalties, so the race grid can be different.</p>
   {% else %}
   <div class="scroll"><table>
     <thead><tr><th></th><th>Driver</th><th>Team</th><th>Best lap</th><th>Gap</th><th>Tyre</th><th class="num">Laps</th></tr></thead>
@@ -125,7 +125,7 @@
       {% for r in data.rows %}
       <tr class="{{ 'highlight' if r.team_id == data.player_team }}">
         <td>{{ r.position }}</td><td>{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
-        <td class="lap">{{ r.time or 'No time' }}</td><td class="lap">{{ r.gap }}</td>
+        <td class="lap">{% if r.time and r.time == data.fastest[0] %}<strong class="fastest" title="Fastest lap of the session">{{ r.time }}</strong>{% else %}{{ r.time or 'No time' }}{% endif %}</td><td class="lap">{{ r.gap }}</td>
         <td>{% if r.tyre %}<i class="tyre {{ r.tyre | lower }}"></i>{{ r.tyre }}{% endif %}</td><td class="num">{{ r.laps }}</td>
       </tr>
       {% endfor %}
