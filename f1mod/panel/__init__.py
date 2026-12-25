@@ -9,7 +9,7 @@ from typing import Callable
 
 from flask import Flask, abort, redirect, render_template, request, url_for
 
-from .. import development, edits, queries, rnd
+from .. import development, edits, people, queries, rnd
 from .. import history as career
 from .. import results as race_results
 from ..archive import Archive
@@ -252,6 +252,12 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         return page("rnd.html", slot, lambda con: rnd.overview(
             con, **chosen, gap=request.args.get("view") == "gap", engine_stat=request.args.get("engine_stat"),
             kept=archive.shelf(slot) if archive else None))
+
+    @app.route("/s/<slot>/people")
+    def people_page(slot):
+        chosen = {k: request.args.get(k, type=int) for k in ("job", "team", "a", "b")}
+        return page("people.html", slot, lambda con: people.overview(
+            con, request.args.get("view"), request.args.get("group"), **chosen))
 
     @app.route("/s/<slot>/suppliers", methods=["GET", "POST"])
     def suppliers(slot):

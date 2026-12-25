@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+{% block title %}People · FIA Control{% endblock %}
+{% macro team_cell(k) %}{% if k %}<span class="team"><i style="background: {{ k.colour }}"></i>{{ k.team }}</span>{% else %}<span class="muted">No team</span>{% endif %}{% endmacro %}
+{% macro next_deal(p) %}{% if p.next %} <span class="tag-soft" title="Signed for {{ p.next.start.year }}">→ {{ p.next.team }}</span>{% endif %}{% endmacro %}
+{% macro ends(k) %}{% if k %}<span class="{{ 'neg-text' if k.end <= data.season }}">{{ k.end }}</span>{% endif %}{% endmacro %}
+{% macro rating_table(rows, rating_label) %}
+<div class="scroll"><table class="sortable">
+  <thead><tr><th>Name</th><th>Team</th><th class="num">Age</th><th class="num" aria-sort="descending">{{ rating_label }}</th>
+    {% for label in data.skills.values() %}<th class="num" title="{{ label }}">{% if label in data.short %}<span class="long">{{ label }}</span><span class="short">{{ data.short[label] }}</span>{% else %}{{ label }}{% endif %}</th>{% endfor %}<th class="num">Contract ends</th></tr></thead>
+  <tbody>
+    {% for p in rows %}
+    <tr class="{{ 'highlight' if p.contract and p.contract.team_id == data.player_team }}">
+      <td>{{ p.name }}{{ next_deal(p) }}</td>
+      <td>{{ team_cell(p.contract) }}{% if p.also %} <span class="muted">+ {{ p.also }}</span>{% endif %}</td>
+      <td class="num">{{ p.age }}</td><td class="num" data-v="{{ p.exact }}"><strong>{{ p.rating }}</strong></td>
+      {% for s in data.skills %}<td class="num">{{ p.skills[s] | round | int }}</td>{% endfor %}
+      <td class="num">{{ ends(p.contract) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table></div>
+{% endmacro %}
+{% block content %}
+<div class="race-head">
+  <h1>People</h1>
+  <p class="readonly">View only for now. Nothing here changes your save.</p>
+</div>
+<nav class="sessions" aria-label="People">
+  {% for key, label in [('drivers', 'Drivers'), ('staff', 'Staff'), ('contracts', 'Contracts')] %}
+  <a href="?view={{ key }}" class="{{ 'active' if key == data.view }}" {% if key == data.view %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+
+{% if data.view == 'drivers' %}
+<section class="card">
+  <div class="race-head">
+    <h2>{{ data.groups[data.group] }} <span class="muted">· {{ data.drivers | length }}</span></h2>
+    <form method="get" action="{{ request.path }}">
+      <label>Show
+        <select name="group" onchange="this.form.submit()">
+          {% for key, label in data.groups.items() %}<option value="{{ key }}" {{ 'selected' if key == data.group }}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <noscript><button class="btn">Show</button></noscript>
+    </form>
+  </div>
+  <p class="muted">Click a heading to sort. Overall is worked out the way the game does it: cornering counts most, then braking, control and accuracy.</p>
+  {{ rating_table(data.drivers, 'Overall') }}
+</section>
+{% if data.a and data.b %}
+<section class="card" id="compare">
+  <h2>Compare two drivers</h2>
+  <form method="get" action="#compare" class="toolbar chart-filters">
+    <input type="hidden" name="group" value="{{ data.group }}">
+    {% for name, chosen in [('a', data.a), ('b', data.b)] %}
+    <label>{{ 'First' if name == 'a' else 'Second' }}
+      <select name="{{ name }}" onchange="this.form.submit()">
+        {% for p in data.choices %}<option value="{{ p.id }}" {{ 'selected' if p.id == chosen.id }}>{{ p.name }}</option>{% endfor %}
+      </select>
+    </label>
+    {% endfor %}
+    <noscript><button class="btn">Compare</button></noscript>
+  </form>
+  {% macro versus(label, x, y, strong=False) %}
+  <tr><td>{{ label }}</td>
+    {% for v, other in [(x, y), (y, x)] %}<td class="versus"><span class="bar"><i class="{{ 'ahead' if v > other }}" style="width: {{ [v, 100] | min }}%"></i></span><span class="num-text">{% if strong or v > other %}<strong>{{ v | round | int }}</strong>{% else %}{{ v | round | int }}{% endif %}</span></td>{% endfor %}
+    <td class="num">{% set d = (x | round | int) - (y | round | int) %}{% if d %}<span class="{{ 'gain' if d > 0 else 'neg-text' }}">{{ '%+d' % d }}</span>{% else %}<span class="muted">0</span>{% endif %}</td></tr>
+  {% endmacro %}
+  <div class="scroll"><table class="compare">
+    <thead><tr><th></th><th>{{ data.a.name }}</th><th>{{ data.b.name }}</th><th class="num">Difference</th></tr></thead>
+    <tbody>
+      <tr><td>Team</td><td>{{ team_cell(data.a.contract) }}</td><td>{{ team_cell(data.b.contract) }}</td><td></td></tr>
+      <tr><td>Age</td><td>{{ data.a.age }}</td><td>{{ data.b.age }}</td><td></td></tr>
+      <tr><td>Salary a year</td><td>{{ data.a.contract.salary | money if data.a.contract else '–' }}</td><td>{{ data.b.contract.salary | money if data.b.contract else '–' }}</td><td></td></tr>
+      {{ versus('Overall', data.a.rating, data.b.rating, True) }}
+      {% for s, label in data.skills.items() %}{{ versus(label, data.a.skills[s], data.b.skills[s]) }}{% endfor %}
+      {% for key, label in [('growth', 'Growth'), ('aggression', 'Aggression'), ('marketability', 'Marketability')] if data.a[key] is defined and data.b[key] is defined %}
+      <tr><td>{{ label }}</td><td>{{ data.a[key] | round | int }}</td><td>{{ data.b[key] | round | int }}</td><td></td></tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
+
+{% elif data.view == 'staff' %}
+<section class="card">
+  <div class="race-head">
+    <h2>{{ 'Heads of aerodynamics' if data.job == 3 else data.jobs[data.job] ~ 's' }}</h2>
+    <form method="get" action="{{ request.path }}">
+      <input type="hidden" name="view" value="staff">
+      <label>Job
+        <select name="job" onchange="this.form.submit()">
+          {% for key, label in data.jobs.items() %}<option value="{{ key }}" {{ 'selected' if key == data.job }}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <noscript><button class="btn">Show</button></noscript>
+    </form>
+  </div>
+  <p class="muted">Click a heading to sort. Average is a plain average of the skills shown, so the game's own rating for a staff member may be a little different.</p>
+  {{ rating_table(data.staff, 'Average') }}
+</section>
+<section class="card">
+  <h2>Not at an F1 team <span class="muted">· {{ data.free_staff | length }}</span></h2>
+  {% if data.free_staff %}{{ rating_table(data.free_staff, 'Average') }}{% else %}<p class="empty">Nobody.</p>{% endif %}
+</section>
+
+{% else %}
+{% macro contract_table(rows) %}
+<div class="scroll"><table class="sortable">
+  <thead><tr><th>Name</th><th>Role</th><th>Team</th><th class="num">Rating</th><th class="num" aria-sort="ascending">Ends</th><th class="num">Salary a year</th><th class="num">Signing bonus</th><th>Race bonus</th><th class="num" title="Stored as a multiplier. How the game uses it isn't confirmed yet.">Break clause</th></tr></thead>
+  <tbody>
+    {% for p in rows %}{% set k = p.contract %}
+    <tr class="{{ 'highlight' if k.team_id == data.player_team }}">
+      <td>{{ p.name }}{{ next_deal(p) }}</td><td>{{ p.role }}</td><td>{{ team_cell(k) }}</td><td class="num" data-v="{{ p.exact }}">{{ p.rating }}</td><td class="num">{{ ends(k) }}</td>
+      <td class="num" data-v="{{ k.salary }}">{{ k.salary | money }}</td><td class="num" data-v="{{ k.signing_bonus }}">{{ k.signing_bonus | money }}</td>
+      <td data-v="{{ k.race_bonus }}">{% if k.race_bonus %}{{ k.race_bonus | money }} <span class="muted">for P{{ k.bonus_place }}{{ ' or better' if k.bonus_place > 1 }}</span>{% else %}<span class="muted">–</span>{% endif %}</td>
+      <td class="num">{{ '×%.1f' | format(k.clause) if k.clause else '–' }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table></div>
+{% endmacro %}
+<section class="card">
+  <h2>Ending in {{ data.season }} <span class="muted">· {{ data.ending | length }} race drivers and key staff</span></h2>
+  <p class="muted">These people are free to leave after this season unless they sign again. An arrow means they've already signed for a team next season.</p>
+  {% if data.ending %}{{ contract_table(data.ending) }}{% else %}<p class="empty">Nobody's contract ends this season.</p>{% endif %}
+</section>
+<section class="card">
+  <div class="race-head">
+    <h2>{{ data.teams[data.team] if data.team else 'Every F1 contract' }} <span class="muted">· {{ data.contracts | length }}, {{ data.payroll | money }} a year</span></h2>
+    <form method="get" action="{{ request.path }}">
+      <input type="hidden" name="view" value="contracts">
+      <label>Team
+        <select name="team" onchange="this.form.submit()">
+          <option value="">All teams</option>
+          {% for id, name in data.teams.items() %}<option value="{{ id }}" {{ 'selected' if id == data.team }}>{{ name }}</option>{% endfor %}
+        </select>
+      </label>
+      <noscript><button class="btn">Show</button></noscript>
+    </form>
+  </div>
+  {{ contract_table(data.contracts) }}
+</section>
+{% endif %}
+<script src="{{ url_for('static', filename='sort.js') }}"></script>
+{% endblock %}

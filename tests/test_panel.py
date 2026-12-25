@@ -1230,18 +1230,17 @@ class ArchiveTests(unittest.TestCase):
         a = self.archive
         a.backup_dir = Path(self.tmp.name) / "backups"
         a.capture("save12", self.con)
-        for day in range(1, 8):
-            a.backup(date(2026, 12, day))
-            os.utime(a.path)
+        def backup(day):  # times set by hand: real ones can be equal when changes are this quick
+            os.utime(a.path, (1_700_000_000 + day * 100,) * 2)
+            return a.backup(date(2026, 12, day))
+        self.assertTrue(all([backup(day) for day in range(1, 8)]))
         a.path.unlink()
         a.capture("save1", self.new_career())  # deleted while the panel is open: it's back before anything is added
         self.assertEqual(len(a.shelf("save12").weekends(2025)), 3)
         with a._open() as db:
             db.execute("DELETE FROM Weekends")
         self.assertFalse(a.backup(date(2026, 12, 7)))
-        for day in range(8, 20):
-            os.utime(a.path)
-            a.backup(date(2026, 12, day))
+        self.assertTrue(all([backup(day) for day in range(8, 20)]))
         self.assertEqual(len(a.backups()), 19)  # nothing thrown away
 
     def test_pages_and_watching_the_folder(self):
@@ -1268,6 +1267,101 @@ class ArchiveTests(unittest.TestCase):
             self.assertNotIn("Fastest in Q3", page_q)  # nobody set a time there
             self.assertIn("kept for good", client.get("/s/save12/history").get_data(as_text=True) + page)
             self.assertEqual(save.read_bytes(), before)
+
+
+class PeopleTests(unittest.TestCase):
+    """Players' team is 5 (Alpine), the day is 4 August 2025."""
+
+    def setUp(self):
+        from f1mod import people
+        self.people = people
+        self.con = open_db()
+        self.add_people(self.con)
+
+    def tearDown(self):
+        self.con.close()
+
+    @staticmethod
+    def add_people(con):
+        con.executescript("""
+            DROP TABLE Staff_BasicData; DROP TABLE Staff_GameData; DROP TABLE Staff_Contracts;
+            CREATE TABLE Staff_BasicData (StaffID INTEGER, FirstName TEXT, LastName TEXT, DOB INTEGER, CountryID INTEGER);
+            CREATE TABLE Staff_GameData (StaffID INTEGER, StaffType INTEGER, Retired INTEGER);
+            CREATE TABLE Staff_Contracts (StaffID INTEGER, ContractType INTEGER, TeamID INTEGER, PosInTeam INTEGER,
+                StartDay INTEGER, EndSeason INTEGER, Salary INTEGER, StartingBonus INTEGER, RaceBonus INTEGER,
+                RaceBonusTargetPos INTEGER, BreakoutClause REAL);
+            CREATE TABLE Staff_DriverData (StaffID INTEGER, Improvability INTEGER, Aggression INTEGER, Marketability INTEGER);
+            CREATE TABLE Staff_PerformanceStats (StaffID INTEGER, StatID INTEGER, Val REAL, Max REAL);
+            CREATE TABLE Countries (CountryID INTEGER, EnumName TEXT);
+            INSERT INTO Countries VALUES (1, 'NewZealand');
+            INSERT INTO Teams VALUES (20, 'Junior Team', '', 2);""")
+        # Verstappen's official skills: his official overall is 92, although 91.75 is the exact number
+        best = {2: 96, 3: 96, 9: 89, 4: 90, 5: 89, 6: 89, 7: 92, 8: 98, 10: 86}
+        people = [(1, 0, "Quick", 0, best), (2, 0, "Mine", 0, dict.fromkeys(best, 80)), (3, 0, "Junior", 0, dict.fromkeys(best, 60)),
+                  (4, 0, "Free", 0, dict.fromkeys(best, 70)), (5, 0, "Retired", 1, dict.fromkeys(best, 99)),
+                  (6, 2, "Engineer", 0, {13: 80, 25: 70, 43: 61}), (7, 0, "Unrated", 0, {2: 50})]
+        for staff, job, name, retired, skills in people:
+            con.execute("INSERT INTO Staff_BasicData VALUES (?, 'Test', ?, 36375, 1)", (staff, name))  # born 3 August 1999
+            con.execute("INSERT INTO Staff_GameData VALUES (?, ?, ?)", (staff, job, retired))
+            con.executemany("INSERT INTO Staff_PerformanceStats VALUES (?, ?, ?, 100)", [(staff, k, v) for k, v in skills.items()])
+            if job == 0:
+                con.execute("INSERT INTO Staff_DriverData VALUES (?, 40, 50, 60)", (staff,))
+        con.executemany("INSERT INTO Staff_Contracts VALUES (?, ?, ?, ?, 45658, ?, ?, 1000, ?, ?, 1.5)", [
+            (1, 0, 1, 1, 2025, 50_000_000, 200_000, 3), (1, 3, 5, 1, 2028, 60_000_000, 0, 1),
+            (2, 0, 5, 1, 2027, 5_000_000, 0, 1), (3, 0, 20, 2, 2025, 90_000, 0, 1), (3, 0, 5, 3, 2025, 100_000, 0, 1),
+            (6, 0, 5, 2, 2025, 900_000, 0, 1)])
+
+    def test_overall_rating_matches_the_game(self):
+        verstappen = next(p for p in self.people.everyone(self.con) if p["id"] == 1)
+        self.assertEqual((verstappen["exact"], verstappen["rating"]), (91.75, 92))
+        self.assertEqual(self.people._shown(88.5), 89)
+        self.assertEqual(sum(self.people.OVERALL_WEIGHTS.values()), 5)
+
+    def test_who_is_listed(self):
+        data = self.people.overview(self.con)
+        self.assertEqual([p["name"] for p in data["drivers"]], ["Test Quick", "Test Mine"])
+        group = lambda g: [p["name"] for p in self.people.overview(self.con, group=g)["drivers"]]
+        self.assertEqual((group("reserve"), group("free"), group("junior")), (["Test Junior"], ["Test Free"], []))
+        self.assertEqual([p["name"] for p in self.people.overview(self.con, "staff", job=2)["staff"]], ["Test Engineer"])
+        self.assertNotIn("Test Retired", [p["name"] for p in data["choices"]])
+
+    def test_age_country_and_second_seat(self):
+        junior = next(p for p in self.people.everyone(self.con) if p["id"] == 3)
+        self.assertEqual((junior["age"], junior["country"], junior["contract"]["team_id"], junior["also"]),
+                         (26, "New Zealand", 5, "Junior Team"))  # the F1 deal comes first
+        self.con.execute("UPDATE Player_State SET Day = 45871")  # the day before their birthday
+        self.assertEqual(self.people.everyone(self.con)[0]["age"], 25)
+
+    def test_contracts(self):
+        data = self.people.overview(self.con, "contracts")
+        self.assertEqual([p["name"] for p in data["ending"]], ["Test Quick", "Test Engineer"])  # affiliates aren't listed here
+        self.assertEqual(data["ending"][0]["next"]["team_id"], 5)
+        self.assertEqual(data["payroll"], 56_000_000)
+        mine = self.people.overview(self.con, "contracts", team=5)
+        self.assertEqual([(p["name"], p["role"]) for p in mine["contracts"]],
+                         [("Test Engineer", "Race engineer 2"), ("Test Junior", "Reserve or affiliate"), ("Test Mine", "Driver 1")])
+
+    def test_compare(self):
+        names = lambda **k: tuple(self.people.overview(self.con, **k)[x]["name"] for x in "ab")
+        self.assertEqual(names(), ("Test Mine", "Test Quick"))
+        self.assertEqual(names(a=3, b=4), ("Test Junior", "Test Free"))
+        self.assertEqual(names(a=1, b=1), ("Test Quick", "Test Mine"))  # never against themselves
+        self.assertEqual(names(a=999, b=5), ("Test Mine", "Test Quick"))
+
+    def test_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = self.con.serialize()
+            compressed = zlib.compress(db * 3, 6)
+            path = Path(tmp) / "save12.sav"
+            path.write_bytes(b"GVAS" + bytes(60) + struct.pack("<4I", len(compressed), *[len(db)] * 3) + compressed)
+            before = path.read_bytes()
+            client = create_app(tmp, check_game=False).test_client()
+            text = lambda q: client.get(f"/s/save12/people?{q}").get_data(as_text=True)
+            self.assertIn("Test Quick", text(""))
+            self.assertIn("Test Engineer", text("view=staff&job=2"))
+            self.assertIn("for P3 or better", text("view=contracts"))
+            self.assertIn("Compare two drivers", text("view=x&group=y&job=z&a=q"))
+            self.assertEqual(path.read_bytes(), before)
 
 
 class RndTests(unittest.TestCase):

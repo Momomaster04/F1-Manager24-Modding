@@ -175,7 +175,7 @@ p .fastest { margin-left: 0; }
 .race-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .race-head h2 { margin: 0; }
 .link { text-decoration: underline; text-underline-offset: 3px; }
-#race, #season, #engines, #between { scroll-margin-top: 74px; } /* clear of the sticky top bar */
+#race, #season, #engines, #between, #compare { scroll-margin-top: 74px; } /* clear of the sticky top bar */
 .season-grid { font-size: 13px; }
 .season-grid th, .season-grid td { text-align: center; padding: 6px 5px; white-space: nowrap; }
 .season-grid th:first-child, .season-grid td:first-child { text-align: left; }
@@ -223,8 +223,28 @@ main:has(.chart) { max-width: 1800px; }
 .tip-row strong { color: var(--text); width: 36px; font-variant-numeric: tabular-nums; }
 .tip-row.named span { color: var(--text); }
 
+/* People */
+main:has(.sortable) { max-width: 1500px; }
+.sortable th button { all: unset; cursor: pointer; }
+.sortable th button:hover, .sortable th[aria-sort] button { color: var(--text); }
+.sortable th button:focus-visible { outline: 1px solid var(--muted); outline-offset: 3px; }
+.sortable th[aria-sort="ascending"] button::after { content: "\00a0▲"; font-size: 9px; }
+.sortable th[aria-sort="descending"] button::after { content: "\00a0▼"; font-size: 9px; }
+.sortable th { vertical-align: bottom; }
+.sortable td { white-space: nowrap; }
+.sortable .short { display: none; }
+.scroll { color-scheme: dark; }
+.tag-soft { font-size: 12px; color: var(--warn); white-space: nowrap; }
+.compare .bar { display: inline-block; width: calc(100% - 44px); max-width: 260px; height: 8px; background: var(--panel-2); border-radius: 4px; vertical-align: middle; }
+.compare .bar i { display: block; height: 100%; border-radius: 4px; background: var(--muted); }
+.compare .bar i.ahead { background: var(--good); }
+.compare .num-text { display: inline-block; width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+
 /* Narrow screens */
 @media (max-width: 1350px) {
+  .sortable .long { display: none; }
+  .sortable .short { display: inline; }
+  .sortable th, .sortable td { padding-left: 7px; padding-right: 7px; }
   .topbar { gap: 14px; }
   .topbar .tabs a { padding: 0 11px; }
   .topbar:has(.tabs) .brand-name { display: none; }
