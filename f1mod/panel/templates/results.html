@@ -2,11 +2,24 @@
 {% block title %}Results · FIA Control{% endblock %}
 {% macro team_cell(row) %}<span class="team"><i style="background: {{ row.colour }}"></i>{{ row.team }}</span>{% endmacro %}
 {% block content %}
-<h1>Results <span class="muted">· {{ data.season }}</span></h1>
+<div class="race-head">
+  <h1>Results <span class="muted">· {{ data.season }}</span></h1>
+  {% if data.seasons | length > 1 %}
+  <form method="get">
+    <label>Season
+      <select name="season" onchange="this.form.submit()">
+        {% for y in data.seasons %}<option value="{{ y }}" {{ 'selected' if y == data.season }}>{{ y }}</option>{% endfor %}
+      </select>
+    </label>
+    <noscript><button class="btn">Show</button></noscript>
+  </form>
+  {% endif %}
+</div>
 {% if not data.races %}
 <p class="empty">No races finished yet this season. Results appear here after the first one.</p>
 {% else %}
-<p class="muted">After {{ data.races | length }} of {{ data.total_races }} races. Your team is highlighted.</p>
+<p class="muted">{% if data.current %}After {{ data.races | length }} of {{ data.total_races }} races.{% else %}Final results.{% endif %} Your team is highlighted.
+  {%- if data.saved_from %} Every session from {{ data.saved_from }} on is kept for good, even after the game deletes it.{% endif %}</p>
 
 <div class="two-col standings">
   <section class="card">
@@ -43,6 +56,8 @@
   <div class="race-head">
     <h2>{{ data.race.name }} <span class="muted">· round {{ data.race.round }}, {{ data.race.date.strftime('%d %b %Y') }}</span></h2>
     <form method="get" action="#race">
+      <input type="hidden" name="season" value="{{ data.season }}">
+      <input type="hidden" name="session" value="{{ data.session }}">
       <label>Race
         <select name="race" onchange="this.form.submit()">
           {% for r in data.races %}
@@ -53,10 +68,19 @@
       <noscript><button class="btn">Show</button></noscript>
     </form>
   </div>
+  <nav class="sessions" aria-label="Sessions">
+    {% for key, label in data.sessions %}
+    <a href="?season={{ data.season }}&amp;race={{ data.race.id }}&amp;session={{ key }}#race" class="{{ 'active' if key == data.session }}" {% if key == data.session %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  {% if data.sessions | length and 'qualifying' not in (data.sessions | map(attribute=0)) %}
+  <p class="muted">The game had already deleted this weekend's practice and qualifying. The Grid column shows where everyone started the race.</p>
+  {% endif %}
+  {% if data.session == 'race' %}
   <div class="scroll"><table>
     <thead><tr><th></th><th>Driver</th><th>Team</th><th class="num">Grid</th><th class="num">Gained</th><th>Finish</th><th>Best lap</th><th class="num">Points</th></tr></thead>
     <tbody>
-      {% for r in data.result %}
+      {% for r in data.rows %}
       <tr class="{{ 'highlight' if r.team_id == data.player_team }}">
         <td>{{ 'Ret' if r.retired else r.position }}</td><td>{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
         <td class="num">{{ r.grid }}</td>
@@ -68,30 +92,54 @@
       {% endfor %}
     </tbody>
   </table></div>
-  {% if data.sprint %}
-  <details>
-    <summary>Sprint result</summary>
-    <div class="scroll"><table>
-      <thead><tr><th></th><th>Driver</th><th>Team</th><th>Finish</th><th class="num">Points</th></tr></thead>
-      <tbody>
-        {% for r in data.sprint %}
-        <tr class="{{ 'highlight' if r.team_id == data.player_team }}">
-          <td>{{ 'Ret' if r.retired else r.position }}</td><td>{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
-          <td>{{ r.finish }}</td><td class="num">{{ (r.points | int) or '' }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table></div>
-  </details>
+  {% elif data.session == 'sprint' %}
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>Driver</th><th>Team</th><th>Finish</th><th class="num">Points</th></tr></thead>
+    <tbody>
+      {% for r in data.rows %}
+      <tr class="{{ 'highlight' if r.team_id == data.player_team }}">
+        <td>{{ 'Ret' if r.retired else r.position }}</td><td>{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
+        <td>{{ r.finish }}</td><td class="num">{{ (r.points | int) or '' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% elif data.session in ('qualifying', 'sprint_qualifying') %}
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>Driver</th><th>Team</th><th>Q1</th><th>Q2</th><th>Q3</th><th class="num">Laps</th></tr></thead>
+    <tbody>
+      {% for r in data.rows %}
+      <tr class="{{ 'highlight' if r.team_id == data.player_team }}">
+        <td>{{ r.position }}</td><td>{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
+        {% for t in r.times %}<td class="lap">{% if t and (loop.last or not r.times[loop.index]) %}<strong>{{ t }}</strong>{% else %}{{ t }}{% endif %}</td>{% endfor %}
+        <td class="num">{{ r.laps }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  <p class="muted">The order is before any grid penalties, so the race grid can be different.</p>
+  {% else %}
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>Driver</th><th>Team</th><th>Best lap</th><th>Gap</th><th>Tyre</th><th class="num">Laps</th></tr></thead>
+    <tbody>
+      {% for r in data.rows %}
+      <tr class="{{ 'highlight' if r.team_id == data.player_team }}">
+        <td>{{ r.position }}</td><td>{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
+        <td class="lap">{{ r.time or 'No time' }}</td><td class="lap">{{ r.gap }}</td>
+        <td>{% if r.tyre %}<i class="tyre {{ r.tyre | lower }}"></i>{{ r.tyre }}{% endif %}</td><td class="num">{{ r.laps }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
   {% endif %}
 </section>
 
 <section class="card">
   <h2>Season grid</h2>
-  <p class="muted">Finishing position in each race. Ret = retired. A small number is a points finish in that weekend's sprint.</p>
+  <p class="muted">Finishing position in each race. Ret = retired. A small number is a points finish in that weekend's sprint.{% if data.pole_points %} Points include one for each pole position.{% endif %}</p>
   <div class="scroll"><table class="season-grid">
     <thead><tr><th>Driver</th>
-      {% for r in data.races %}<th><a href="?race={{ r.id }}#race" title="{{ r.name }}">{{ r.code }}</a></th>{% endfor %}
+      {% for r in data.races %}<th><a href="?season={{ data.season }}&amp;race={{ r.id }}#race" title="{{ r.name }}">{{ r.code }}</a></th>{% endfor %}
       <th>Points</th></tr></thead>
     <tbody>
       {% for d in data.drivers %}

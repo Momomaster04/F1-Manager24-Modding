@@ -62,6 +62,10 @@ CREATE TABLE Races_Results (Season INTEGER, RaceID INTEGER, FinishingPos INTEGER
 CREATE TABLE Races_SprintResults (SeasonID INTEGER, RaceID INTEGER, FinishingPos INTEGER, DriverID INTEGER,
     TeamID INTEGER, DNF INTEGER, LapCount INTEGER, TimeDeltaFromLead REAL, RaceTime REAL, RaceFormula INTEGER,
     ChampionshipPoints INTEGER);
+CREATE TABLE Races_PracticeResults (SeasonID INTEGER, RaceID INTEGER, PracticeSession INTEGER, DriverID INTEGER,
+    TeamID INTEGER, BestLapTime REAL, BestLapTyre INTEGER, LapCount INTEGER, RaceFormula INTEGER);
+CREATE TABLE Races_QualifyingResults (SeasonID INTEGER, RaceID INTEGER, QualifyingStage INTEGER, SprintShootout INTEGER,
+    FinishingPos INTEGER, DriverID INTEGER, TeamID INTEGER, FastestLap REAL, LapCount INTEGER, RaceFormula INTEGER);
 CREATE TABLE Races_DriverStandings (SeasonID INTEGER, DriverID INTEGER, Points INTEGER, Position INTEGER, RaceFormula INTEGER);
 CREATE TABLE Races_TeamStandings (SeasonID INTEGER, TeamID INTEGER, Points INTEGER, Position INTEGER, RaceFormula INTEGER);
 """
@@ -158,6 +162,12 @@ def make_career_db() -> bytes:
             (1, 552, 5, 0, 1639.744, 1, 8), (2, 17, 1, 6.1697, 1645.914, 1, 0),
             (1, 30, 40, 0, 1500.0, 2, 10),  # an F2 sprint on the same weekend
         ])
+        con.executemany("INSERT INTO Races_PracticeResults VALUES (2025, ?, ?, ?, ?, ?, ?, ?, ?)", [
+            (1, 1, 17, 1, 82.0, 1, 20, 1), (1, 1, 552, 5, 81.5, 2, 25, 1), (1, 1, 30, 6, 0, 0, 1, 1),
+            (1, 1, 30, 40, 70.0, 2, 9, 2)])  # an F2 session
+        con.executemany("INSERT INTO Races_QualifyingResults VALUES (2025, 1, ?, ?, ?, ?, ?, ?, 6, ?)", [
+            (1, 0, 1, 17, 1, 80.5, 1), (1, 0, 2, 552, 5, 80.9, 1), (1, 0, 3, 30, 6, 81.0, 1),
+            (2, 0, 1, 552, 5, 80.1, 1), (2, 0, 2, 17, 1, 0, 1), (1, 1, 1, 30, 6, 83.0, 1), (1, 0, 1, 30, 40, 75.0, 2)])
         con.executemany("INSERT INTO Races_DriverStandings VALUES (2025, ?, ?, ?, ?)",
                         [(552, 51, 1, 1), (17, 50, 2, 1), (30, 15, 3, 1), (30, 10, 1, 2)])
         con.executemany("INSERT INTO Races_TeamStandings VALUES (2025, ?, ?, ?, ?)",
@@ -867,6 +877,41 @@ class ResultsTests(unittest.TestCase):
                          [("Test Driver", "0:27:19.744"), ("Sergio Perez", "+6.170")])
         self.assertEqual(self.results.sprint_result(self.con, 1), [])
 
+    def test_practice(self):
+        rows = self.results.practice_result(self.con, 1, 1)
+        self.assertEqual([(r["driver"], r["time"], r["gap"], r["tyre"]) for r in rows], [
+            ("Test Driver", "1:21.500", "", "Soft"), ("Sergio Perez", "1:22.000", "+0.500", "Medium"),
+            ("Nyck de Vries", "", "", "")])  # no time set: last
+
+    def test_qualifying(self):
+        rows = self.results.qualifying_result(self.con, 1)
+        self.assertEqual([(r["position"], r["driver"], r["times"]) for r in rows], [
+            (1, "Test Driver", ["1:20.900", "1:20.100", ""]), (2, "Sergio Perez", ["1:20.500", "No time", ""]),
+            (3, "Nyck de Vries", ["1:21.000", "", ""])])
+        self.assertEqual(rows[0]["laps"], 12)
+        self.assertEqual(len(self.results.qualifying_result(self.con, 1, sprint=True)), 1)
+
+    def test_pole_bonus_points_are_explained(self):
+        self.assertFalse(self.data["pole_points"])
+        self.con.execute("UPDATE Races_DriverStandings SET Points = Points + 3 WHERE DriverID = 17")  # three races
+        self.assertTrue(self.results.season_results(self.con)["pole_points"])
+
+    def test_sessions_offered(self):
+        data = self.results.season_results(self.con, 1, session="practice1")
+        self.assertEqual([k for k, _ in data["sessions"]], ["practice1", "sprint_qualifying", "qualifying", "race"])
+        self.assertEqual((data["session"], data["rows"][0]["laps"]), ("practice1", 25))
+        self.assertEqual(self.results.season_results(self.con, 2, session="practice1")["session"], "race")  # not held
+
+    def test_earlier_season(self):
+        self.con.execute("INSERT INTO Races VALUES (90, 2024, 45400, 2, 1)")
+        self.con.execute("INSERT INTO Races_Results VALUES (2024, 90, 1, 30, 6, 50, 3600.0, 70.0, 25, 0, 1)")
+        for season in (2023, 2024):
+            self.con.execute("INSERT INTO Races_DriverStandings VALUES (?, 30, 25, 1, 1)", (season,))
+        data = self.results.season_results(self.con, season=2024)
+        self.assertEqual((data["season"], data["seasons"], data["current"]), (2024, [2025, 2024], False))  # not 2023
+        self.assertEqual([(d["driver"], d["wins"]) for d in data["drivers"]], [("Nyck de Vries", 1)])
+        self.assertEqual(self.results.season_results(self.con, season=2023)["season"], 2025)
+
     def test_season_grid(self):
         self.assertEqual([r["code"] for r in self.data["races"]], ["AUS", "AUT", "NEW"])  # unknown track: a fallback
         de_vries = self.data["drivers"][2]["cells"]
@@ -890,7 +935,7 @@ class ResultsTests(unittest.TestCase):
             client = create_app(tmp, check_game=False).test_client()
             page = client.get("/s/save12/results?race=2").get_data(as_text=True)
             self.assertIn("Austria", page)
-            self.assertIn("Sprint result", page)
+            self.assertIn("session=sprint#race", page)
             self.assertIn("Retired, lap 40", page)
             self.assertEqual(client.get("/s/save12/results?race=nonsense").status_code, 200)
 
@@ -899,7 +944,7 @@ class ResultsTests(unittest.TestCase):
         for table in ("Races_Results", "Races_SprintResults", "Races_DriverStandings", "Races_TeamStandings"):
             self.con.execute(f"DELETE FROM {table}")
         data = self.results.season_results(self.con)
-        self.assertEqual((data["races"], data["race"], data["drivers"], data["result"]), ([], None, [], []))
+        self.assertEqual((data["races"], data["race"], data["drivers"], data["rows"]), ([], None, [], []))
 
 
 class HistoryTests(unittest.TestCase):
@@ -974,6 +1019,134 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(client.get("/s/save12/history?season=nonsense").status_code, 200)
 
 
+class ArchiveTests(unittest.TestCase):
+    def setUp(self):
+        from f1mod import archive, results
+        self.results = results
+        self.tmp = tempfile.TemporaryDirectory()
+        self.archive = archive.Archive(Path(self.tmp.name) / "results.sqlite")
+        self.con = open_db()
+        # A finished 2024 season, so the career was already in its second year when first recorded
+        self.con.execute("INSERT INTO Races VALUES (90, 2024, 45400, 2, 1)")
+        self.con.execute("INSERT INTO Races_Results VALUES (2024, 90, 1, 30, 6, 50, 3600.0, 70.0, 25, 0, 1)")
+        self.con.execute("INSERT INTO Races_DriverStandings VALUES (2024, 30, 25, 1, 1)")
+
+    def tearDown(self):
+        self.con.close()
+        self.tmp.cleanup()
+
+    def view(self, slot="save12", con=None, **chosen):
+        return self.results.season_results(con or self.con, kept=self.archive.shelf(slot), **chosen)
+
+    def next_season(self, con, year=2026):
+        """What the game does at the end of a season."""
+        con.execute("UPDATE Player_State SET CurrentSeason = ?, Day = ?", (year, 46023 + 365 * (year - 2026)))
+        con.execute("DELETE FROM Races_PracticeResults")
+        con.execute("DELETE FROM Races_QualifyingResults")
+
+    def forget_2025(self, con):
+        """What the game does once a season is five years old."""
+        for table, column in (("Races", "SeasonID"), ("Races_Results", "Season"), ("Races_SprintResults", "SeasonID"),
+                              ("Races_DriverStandings", "SeasonID"), ("Races_TeamStandings", "SeasonID")):
+            con.execute(f"DELETE FROM {table} WHERE {column} <= 2025")
+
+    def test_recording_starts_with_the_season_the_save_is_in(self):
+        self.archive.capture("save12", self.con)
+        shelf = self.archive.shelf("save12")
+        self.assertEqual((shelf.start(), list(shelf.seasons())), (2025, [2025]))
+        self.assertEqual([w["id"] for w in shelf.weekends(2025)], [1, 2, 3])
+        self.assertEqual(shelf.weekends(2024), [])
+
+    def test_sessions_survive_the_end_of_the_season(self):
+        self.archive.capture("save12", self.con)
+        self.next_season(self.con)
+        self.assertNotIn("practice1", dict(self.results.season_results(self.con, 1, 2025)["sessions"]))
+        self.archive.capture("save12", self.con)  # recording again must not lose them
+        data = self.view(race_id=1, season=2025, session="qualifying")
+        self.assertEqual((data["session"], data["rows"][0]["driver"]), ("qualifying", "Test Driver"))
+
+    def test_whole_seasons_survive_being_deleted(self):
+        before = self.view(race_id=2, session="sprint")
+        self.archive.capture("save12", self.con)
+        self.next_season(self.con)
+        self.archive.capture("save12", self.con)
+        self.forget_2025(self.con)
+        self.assertEqual(self.results.season_results(self.con)["seasons"], [2026])
+        after = self.view(race_id=2, season=2025, session="sprint")
+        for key in ("drivers", "teams", "rows", "race", "total_races", "player_team"):
+            if key == "race":
+                self.assertEqual(after[key]["date"], before[key]["date"])
+            else:
+                self.assertEqual(after[key], before[key], key)
+
+    def test_history_page_keeps_deleted_seasons(self):
+        from f1mod import history
+        self.archive.capture("save12", self.con)
+        self.next_season(self.con)
+        self.archive.capture("save12", self.con)
+        self.forget_2025(self.con)
+        kept = {s: d["history"] for s, d in self.archive.shelf("save12").seasons().items()}
+        season = history.career_history(self.con, 2025, kept)["chosen"]
+        self.assertEqual((season["season"], season["drivers"][0]["driver"], season["teams"][0]["engine"]),
+                         (2025, "Test Driver", "Renault"))
+
+    def test_a_race_run_again_replaces_the_old_result(self):
+        self.archive.capture("save12", self.con)
+        self.con.execute("UPDATE Races_Results SET FinishingPos = 3 - FinishingPos WHERE RaceID = 1 AND FinishingPos < 3")
+        self.con.execute("DELETE FROM Races_PracticeResults")
+        self.assertNotIn("practice1", dict(self.view(race_id=1)["sessions"]))  # that session led to a different race
+        self.archive.capture("save12", self.con)
+        race = self.archive.shelf("save12").weekends(2025)[0]["sessions"]["race"]
+        self.assertEqual(race[0]["driver"], "Test Driver")
+
+    def test_loading_an_earlier_save_forgets_what_has_not_happened(self):
+        self.archive.capture("save12", self.con)
+        self.con.execute("UPDATE Player_State SET Day = 45835")
+        self.con.execute("UPDATE Races SET State = 0 WHERE RaceID = 3")
+        self.con.execute("DELETE FROM Races_Results WHERE RaceID = 3")
+        self.archive.capture("save12", self.con)
+        self.assertEqual([w["id"] for w in self.archive.shelf("save12").weekends(2025)], [1, 2])
+
+    def test_a_different_career_in_the_same_slot(self):
+        self.archive.capture("save12", self.con)
+        other = open_db()
+        other.execute("UPDATE Races_Results SET DriverID = 1000 + DriverID")
+        self.archive.capture("save12", other)
+        self.archive.capture("save12", self.con)  # and back again: nothing was lost or mixed up
+        self.assertEqual(self.archive.shelf("save12").weekends(2025)[0]["sessions"]["race"][0]["driver"], "Sergio Perez")
+        other.close()
+
+    def test_saving_a_career_into_a_new_slot_brings_its_records(self):
+        self.archive.capture("save12", self.con)
+        self.next_season(self.con)
+        self.archive.capture("save14", self.con)
+        shelf = self.archive.shelf("save14")
+        self.assertEqual((shelf.start(), sorted(shelf.seasons())), (2025, [2025, 2026]))
+        self.assertIn("practice1", shelf.weekends(2025)[0]["sessions"])
+
+    def test_pages_and_watching_the_folder(self):
+        import threading
+        from f1mod.archive import watch
+        with tempfile.TemporaryDirectory() as tmp:
+            save, broken = Path(tmp) / "save12.sav", Path(tmp) / "save3.sav"
+            save.write_bytes(make_career_save())
+            before = save.read_bytes()
+            self.assertFalse(self.archive.capture_file(save, settle=60))  # may still be being written
+            self.assertTrue(self.archive.capture_file(save))
+            self.assertFalse(self.archive.capture_file(save))             # unchanged since
+            broken.write_bytes(b"half a file")
+            stop = threading.Event()
+            stop.wait = lambda _: stop.set()  # one round only
+            watch(self.archive, Path(tmp), set(), stop)
+            client = create_app(tmp, check_game=False, archive=self.archive).test_client()
+            page = client.get("/s/save12/results?race=1&session=practice1").get_data(as_text=True)
+            self.assertIn("1:21.500", page)
+            self.assertIn("from 2025 on is kept for good", page)
+            self.assertIn("Q3", client.get("/s/save12/results?race=1&session=qualifying").get_data(as_text=True))
+            self.assertIn("kept for good", client.get("/s/save12/history").get_data(as_text=True) + page)
+            self.assertEqual(save.read_bytes(), before)
+
+
 class RndTests(unittest.TestCase):
     START, TODAY = 45658, 45873
 
@@ -1041,6 +1214,15 @@ class RndTests(unittest.TestCase):
         # A team or part that doesn't exist falls back to the defaults
         data = self.rnd.car_development(self.con, team=999, part=42)
         self.assertEqual((data["part_name"], data["compare"]["team"]), ("Whole car", "Ferrari"))
+
+    def test_lines_use_team_colours(self):
+        self.add_cars()
+        self.development.apply_run(self.con, 1)
+        data = self.rnd.overview(self.con)
+        self.assertEqual({s["name"]: (s["colour"], s["main"]) for s in data["chart"]["series"]},
+                         {"Alpine": ("#0093CC", True), "Ferrari": ("#E8002D", True), "Williams": ("#64C4FF", False)})
+        self.assertEqual([s["colour"] for s in data["engine_chart"]["series"]], ["#E8002D", "#0093CC"])
+        self.assertNotEqual(self.rnd.line_colour("#101010"), "#101010")  # would be invisible on the dark card
 
     def test_engine_history(self):
         self.assertIsNone(self.rnd.engine_development(self.con))

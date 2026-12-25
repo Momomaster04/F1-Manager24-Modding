@@ -49,7 +49,8 @@ h3 { font-size: 15px; margin: 18px 0 6px; }
 .tabs a.active { color: var(--text); border-bottom-color: var(--text); }
 .save-chip { margin-left: auto; display: flex; gap: 10px; align-items: center; background: var(--panel-2); padding: 6px 12px; border-radius: 6px; font-size: 13px; }
 .brand, .save-chip { white-space: nowrap; }
-.save-chip span:last-child { color: var(--muted); }
+.save-chip { min-width: 0; }
+.save-chip span:last-child { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .tag { background: var(--accent); color: #fff; font-size: 11px; padding: 1px 7px; border-radius: 10px; font-weight: 600; }
 
 main { max-width: 1200px; margin: 0 auto; padding: 20px 24px 60px; }
@@ -185,34 +186,35 @@ label.check { margin-right: 14px; white-space: nowrap; }
 .season-grid tbody td.scored { background: rgba(46, 204, 113, 0.13); }
 .season-grid tbody td.ret { color: var(--bad); }
 
-/* R&D charts. Line colours are checked for colour blindness against the card background. */
+.race-head h1 { margin: 8px 0; }
+.sessions { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.sessions a { padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; color: var(--muted); }
+.sessions a:hover { color: var(--text); border-color: var(--muted); }
+.sessions a.active { background: var(--panel-2); color: var(--text); border-color: var(--text); }
+.lap { font-variant-numeric: tabular-nums; }
+.tyre { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid; margin-right: 7px; vertical-align: -1px; }
+.tyre.soft { color: #ff4b4b; }
+.tyre.medium { color: #ffd12e; }
+.tyre.hard { color: #f0f0f0; }
+.tyre.intermediate { color: #43b02a; }
+.tyre.wet { color: #3c8dff; }
+
+/* R&D charts. Lines take their team's colour, so every line is also named. */
 .chart-filters { gap: 20px; }
-.chart { position: relative; min-height: 340px; margin-bottom: 14px; --c0: #596075; --c1: #338ced; --c2: #e76624; --c3: #00a888; --c4: #d28e05; }
+.chart { position: relative; min-height: 340px; margin-bottom: 14px; }
 .chart svg { display: block; }
 .chart svg:focus { outline: none; }
 .chart svg:focus-visible { outline: 1px solid var(--muted); }
 .chart .grid { stroke: var(--line); }
 .chart .tick { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.chart .end-label { fill: var(--text); font-size: 13px; }
+.chart .end-label { fill: var(--text); font-size: 12px; }
 .chart .cross { stroke: var(--muted); pointer-events: none; }
-.chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; }
-.chart .line.role-0 { stroke: var(--c0); stroke-width: 1.25; }
-.chart .line.role-1 { stroke: var(--c1); }
-.chart .line.role-2 { stroke: var(--c2); }
-.chart .line.role-3 { stroke: var(--c3); }
-.chart .line.role-4 { stroke: var(--c4); }
-.chart .dot { stroke: var(--panel); stroke-width: 2; }
-.chart .dot.role-1 { fill: var(--c1); }
-.chart .dot.role-2 { fill: var(--c2); }
-.chart .dot.role-3 { fill: var(--c3); }
-.chart .dot.role-4 { fill: var(--c4); }
+.chart .end-label.main { font-weight: 700; }
+.chart .line { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
+.chart .line.main { stroke-width: 3; }
+.chart .leader { fill: none; stroke-width: 1.5; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
-.key { display: inline-block; width: 16px; height: 2px; vertical-align: middle; margin-right: 7px; }
-.key.role-0 { background: #596075; }
-.key.role-1 { background: #338ced; }
-.key.role-2 { background: #e76624; }
-.key.role-3 { background: #00a888; }
-.key.role-4 { background: #d28e05; }
+.key { display: inline-block; width: 16px; height: 3px; flex: none; vertical-align: middle; margin-right: 7px; }
 .chart-tip { position: absolute; top: 8px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; font-size: 12px; pointer-events: none; white-space: nowrap; }
 .tip-title { color: var(--muted); margin-bottom: 4px; }
 .tip-row { display: flex; align-items: center; color: var(--muted); }

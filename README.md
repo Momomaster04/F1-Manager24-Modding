@@ -23,7 +23,8 @@ The game can't run new logic, so the tool works on the save file between session
 - Regulation eras: new regs reshuffle the order, development years bring steady gains, freezes allow reliability fixes only, and a catch-up allowance helps manufacturers far behind
 
 **Read-only views:**
-- Season results: championship standings, every race in full, sprints and a season grid
+- Season results for every career season: standings, a season grid, and every practice, qualifying, sprint and race session
+- A permanent record: the game deletes old results, so the panel keeps its own copy of each career in `work/results.sqlite` without touching the saves
 - Career history: past champions, final standings with each team's engine, and all-time driver and team records
 - R&D charts: every team's car and part development through the season, upgrade lists, and engine development over time
 

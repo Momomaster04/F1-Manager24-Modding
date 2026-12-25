@@ -1,5 +1,5 @@
 // Line charts for the R&D page. Each <div class="chart" data-source="id"> is drawn from the JSON in #id.
-// Series with role 0 are grey background lines; roles 1-4 are coloured and named at their right end.
+// Every line is in its team's colour with its name at the right end. "Main" lines are thicker.
 (function () {
   const NS = "http://www.w3.org/2000/svg";
   const HEIGHT = 340, TOP = 14, BOTTOM = 30, LEFT = 44;
@@ -58,7 +58,7 @@
     const width = box.clientWidth;
     if (!width) return;
     const narrow = width < 560;
-    const right = narrow ? 16 : 150;
+    const right = narrow ? 16 : 200;
     const values = data.series.flatMap(s => s.points.map(p => p[1]));
     let lo = Math.min(...values), hi = Math.max(...values);
     if (hi - lo < 1) { lo -= 1; hi += 1; }
@@ -77,8 +77,8 @@
       svg("text", { x: X(t.at), y: HEIGHT - 8, "text-anchor": "middle", class: "tick" }, root).textContent = t.label;
     }
 
-    // Grey lines first, so the coloured ones sit on top
-    const ordered = [...data.series].sort((a, b) => (a.role ? 1 : 0) - (b.role ? 1 : 0) || b.role - a.role);
+    // Main lines last, so they sit on top
+    const ordered = [...data.series].sort((a, b) => a.main - b.main);
     const ends = [];
     for (const s of ordered) {
       let path = "";
@@ -87,21 +87,29 @@
         path += i === 0 ? `M${X(p[0])},${Y(p[1])}` : data.kind === "days" ? `H${X(p[0])}V${Y(p[1])}` : `L${X(p[0])},${Y(p[1])}`;
       });
       if (data.kind === "days") path += `H${X(data.to)}`;
-      svg("path", { d: path, class: "line role-" + s.role }, root);
-      if (s.role) {
-        const last = s.points[s.points.length - 1];
-        svg("circle", { cx: X(data.to), cy: Y(last[1]), r: 4, class: "dot role-" + s.role }, root);
-        ends.push({ name: s.name, value: last[1], y: Y(last[1]) });
-      }
+      svg("path", { d: path, stroke: s.colour, class: s.main ? "line main" : "line" }, root);
+      const last = s.points[s.points.length - 1][1];
+      ends.push({ s, value: last, at: Y(last), y: Y(last) });
     }
-    if (!narrow) {
+    if (narrow) {
+      const legend = html("div", "legend", undefined, box);
+      for (const e of [...ends].sort((a, b) => b.value - a.value)) {
+        const item = html("span", "", undefined, legend);
+        html("i", "key", undefined, item).style.background = e.s.colour;
+        item.append(e.s.name);
+      }
+    } else {
+      // Spread the names out so they don't overlap, then join each one to the end of its line
       ends.sort((a, b) => a.y - b.y);
-      ends.forEach((e, i) => { if (i && e.y < ends[i - 1].y + 17) e.y = ends[i - 1].y + 17; });
-      const over = ends.length ? ends[ends.length - 1].y - (HEIGHT - BOTTOM) : 0;
-      ends.forEach(e => {
-        svg("text", { x: width - right + 10, y: e.y - Math.max(over, 0) + 4, class: "end-label" }, root).textContent =
-          (e.name.length > 15 ? e.name.slice(0, 14) + "…" : e.name) + " " + e.value.toFixed(1);
-      });
+      const gap = Math.min(18, (HEIGHT - BOTTOM - TOP) / Math.max(1, ends.length - 1));
+      ends.forEach((e, i) => { if (i) e.y = Math.max(e.y, ends[i - 1].y + gap); });
+      for (let i = ends.length - 1, floor = HEIGHT - BOTTOM; i >= 0; i--, floor -= gap) ends[i].y = Math.min(ends[i].y, floor);
+      for (const e of ends) {
+        const x = width - right;
+        svg("path", { d: `M${x + 2},${e.at}L${x + 14},${e.y}H${x + 20}`, stroke: e.s.colour, class: "leader" }, root);
+        svg("text", { x: x + 25, y: e.y + 4, class: e.s.main ? "end-label main" : "end-label" }, root).textContent =
+          (e.s.name.length > 19 ? e.s.name.slice(0, 18).trim() + "…" : e.s.name) + " " + e.value.toFixed(1);
+      }
     }
 
     // Hover or arrow keys: a line at the nearest date, and every series' value there
@@ -122,8 +130,8 @@
       html("div", "tip-title", data.kind === "runs" ? data.labels[x] : dateText(x), tip);
       data.series.map(s => ({ s, v: valueAt(s.points, x) })).filter(r => r.v !== null).sort((a, b) => b.v - a.v)
         .forEach(({ s, v }) => {
-          const row = html("div", s.role ? "tip-row named" : "tip-row", undefined, tip);
-          html("i", "key role-" + s.role, undefined, row);
+          const row = html("div", s.main ? "tip-row named" : "tip-row", undefined, tip);
+          html("i", "key", undefined, row).style.background = s.colour;
           html("strong", "", v.toFixed(1), row);
           html("span", "", s.name, row);
         });

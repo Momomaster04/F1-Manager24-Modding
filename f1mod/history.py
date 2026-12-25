@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from .queries import game_date, team_colours, team_names
+from .queries import career_start, player_team, team_colours, team_names
 from .results import F1, _person_name
 
 
@@ -17,21 +17,6 @@ def past_seasons(con: sqlite3.Connection) -> list[int]:
     return [s for (s,) in con.execute(
         "SELECT DISTINCT d.SeasonID FROM Races_DriverStandings d, Player_State p "
         "WHERE d.RaceFormula = ? AND d.SeasonID < p.CurrentSeason ORDER BY d.SeasonID DESC", (F1,))]
-
-
-def career_start(con: sqlite3.Connection) -> int:
-    """The first season of the player's career."""
-    return game_date(con.execute("SELECT FirstGameDay FROM Player").fetchone()[0]).year
-
-
-def player_team(con: sqlite3.Connection, season: int) -> int | None:
-    """The team the player was running at the end of a season, or None before their career."""
-    if season < career_start(con):
-        return None
-    for team, start, end in con.execute("SELECT TeamID, StartDay, EndDay FROM Player_History ORDER BY StartDay DESC"):
-        if game_date(start).year <= season and (end is None or game_date(end).year > season):
-            return team
-    return None
 
 
 def final_standings(con: sqlite3.Connection, season: int) -> dict:
@@ -129,9 +114,15 @@ def team_records(con: sqlite3.Connection) -> list[dict]:
                         for (t,) in con.execute("SELECT TeamID FROM Teams WHERE Formula = 1")])
 
 
-def career_history(con: sqlite3.Connection, season: int | None = None) -> dict:
-    """Everything on the History page. `season` picks the standings shown (the latest one by default)."""
-    seasons = [final_standings(con, s) for s in past_seasons(con)]
+def career_history(con: sqlite3.Connection, season: int | None = None, kept: dict[int, dict] | None = None) -> dict:
+    """Everything on the History page. `season` picks the standings shown (the latest one by default).
+
+    `kept` holds final standings from our own results file, for seasons the game has deleted.
+    """
+    current = con.execute("SELECT CurrentSeason FROM Player_State").fetchone()[0]
+    found = {s: v for s, v in (kept or {}).items() if s < current}
+    found.update({s: final_standings(con, s) for s in past_seasons(con)})
+    seasons = [found[s] for s in sorted(found, reverse=True)]
     chosen = next((s for s in seasons if s["season"] == season), seasons[0] if seasons else None)
     return {"seasons": seasons, "chosen": chosen, "drivers": driver_records(con), "teams": team_records(con),
             "player_team": con.execute("SELECT TeamID FROM Player").fetchone()[0],

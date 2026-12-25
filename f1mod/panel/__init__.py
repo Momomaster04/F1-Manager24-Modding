@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import secrets
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Callable
 
@@ -11,12 +12,14 @@ from flask import Flask, abort, redirect, render_template, request, url_for
 from .. import development, edits, queries, rnd
 from .. import history as career
 from .. import results as race_results
+from ..archive import Archive
 from ..diff import diff_databases
 from ..safety import GameRunningError, game_running, install_save
 from ..savefile import Save
 
 NOT_CAREERS = {"player", "customisation", "scenario"}  # the game's settings files, not careers
 DEFAULT_BACKUP_DIR = Path(__file__).resolve().parents[2] / "work" / "backups"
+DEFAULT_ARCHIVE = Path(__file__).resolve().parents[2] / "work" / "results.sqlite"
 # (key in queries.engines' manufacturer dict, (part type, stat), label)
 ENGINE_FIELDS = [
     ("power", (0, 10), "Power"),
@@ -77,7 +80,8 @@ def apply_changes(save_dir: Path, slot: str, backup_dir: Path, change: Callable,
 
 
 def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
-               backup_dir: Path | str = DEFAULT_BACKUP_DIR, check_game: bool = True) -> Flask:
+               backup_dir: Path | str = DEFAULT_BACKUP_DIR, check_game: bool = True,
+               archive: Archive | None = None) -> Flask:
     save_dir, backup_dir = Path(save_dir), Path(backup_dir)
     labels = labels or {}
     summaries: dict = {}
@@ -94,6 +98,11 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         saves = {s["slot"]: s for s in list_saves(save_dir, summaries)[0]}
         if slot not in saves:
             abort(404)
+        if archive:
+            try:
+                archive.capture_file(save_dir / f"{slot}.sav")
+            except Exception:  # the page still works without it
+                app.logger.exception("Couldn't record results from %s", slot)
         return Save.load(save_dir / f"{slot}.sav"), saves[slot]
 
     def page(template: str, slot: str, view, **extra):
@@ -108,7 +117,8 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             abort(403)
         open_save(slot)
         try:
-            result = apply_changes(save_dir, slot, backup_dir, change, check_game)
+            with archive.lock if archive else nullcontext():  # don't read a save while it's being replaced
+                result = apply_changes(save_dir, slot, backup_dir, change, check_game)
         except (GameRunningError, ValueError, RuntimeError) as e:
             result = {"error": str(e)}
         key = secrets.token_urlsafe(8)
@@ -220,13 +230,20 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
 
     @app.route("/s/<slot>/results")
     def results_page(slot):
-        race_id = request.args.get("race", type=int)
-        return page("results.html", slot, lambda con: race_results.season_results(con, race_id))
+        race_id, season = request.args.get("race", type=int), request.args.get("season", type=int)
+        session, kept = request.args.get("session"), archive.shelf(slot) if archive else None
+        return page("results.html", slot,
+                    lambda con: race_results.season_results(con, race_id, season, session, kept))
 
     @app.route("/s/<slot>/history")
     def history_page(slot):
         season = request.args.get("season", type=int)
-        return page("history.html", slot, lambda con: career.career_history(con, season))
+
+        def view(con):
+            shelf = archive.shelf(slot) if archive else None
+            kept = {s: d["history"] for s, d in shelf.seasons().items()} if shelf else {}
+            return {**career.career_history(con, season, kept), "saved_from": shelf.start() if shelf else None}
+        return page("history.html", slot, view)
 
     @app.route("/s/<slot>/rnd")
     def rnd_page(slot):

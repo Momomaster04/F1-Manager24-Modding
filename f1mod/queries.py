@@ -96,6 +96,21 @@ def f1_teams(con: sqlite3.Connection) -> list[int]:
     return [r[0] for r in con.execute("SELECT TeamID FROM Teams WHERE Formula = 1 ORDER BY TeamID")]
 
 
+def career_start(con: sqlite3.Connection) -> int:
+    """The first season of the player's career."""
+    return game_date(con.execute("SELECT FirstGameDay FROM Player").fetchone()[0]).year
+
+
+def player_team(con: sqlite3.Connection, season: int) -> int | None:
+    """The team the player was running at the end of a season, or None before their career."""
+    if season < career_start(con):
+        return None
+    for team, start, end in con.execute("SELECT TeamID, StartDay, EndDay FROM Player_History ORDER BY StartDay DESC"):
+        if game_date(start).year <= season and (end is None or game_date(end).year > season):
+            return team
+    return None
+
+
 def summary(con: sqlite3.Connection) -> dict:
     day, season = con.execute("SELECT Day, CurrentSeason FROM Player_State").fetchone()
     team_id = con.execute("SELECT TeamID FROM Player").fetchone()[0]

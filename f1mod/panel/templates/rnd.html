@@ -25,12 +25,7 @@
 
 <section class="card">
   <h2>{{ car.part_name }} development, {{ car.season }}</h2>
-  <p class="muted">Score out of 100. A line steps up on the day a new design is finished.</p>
-  <div class="legend">
-    {% if car.you %}<span><i class="key role-1"></i>{{ car.you.team }} (you)</span>{% endif %}
-    {% if car.compare %}<span><i class="key role-2"></i>{{ car.compare.team }}</span>{% endif %}
-    <span><i class="key role-0"></i>Other teams</span>
-  </div>
+  <p class="muted">Score out of 100. A line steps up on the day a new design is finished. The thicker lines are you{% if car.compare %} and {{ car.compare.team }}{% endif %}.</p>
   <div class="chart" data-source="car-data" data-label="{{ car.part_name }} score of every team through {{ car.season }}. The table below has the same numbers."></div>
   <script type="application/json" id="car-data">{{ data.chart | tojson }}</script>
   <div class="scroll"><table>
@@ -83,10 +78,7 @@
   <h2>Engine development</h2>
   {% if data.engine %}
   {% set e = data.engine %}
-  <p class="muted">Engine power after each development run you've saved. "Start" is before the first run.</p>
-  <div class="legend">
-    {% for s in data.engine_chart.series %}<span><i class="key role-{{ s.role }}"></i>{{ s.name }}</span>{% endfor %}
-  </div>
+  <p class="muted">Engine power after each development run you've saved. "Start" is before the first run. Each line is in the colour of the manufacturer's main team.</p>
   <div class="chart" data-source="engine-data" data-label="Engine power of each manufacturer after every development run. The table below has the start and current numbers."></div>
   <script type="application/json" id="engine-data">{{ data.engine_chart | tojson }}</script>
   <div class="scroll"><table>

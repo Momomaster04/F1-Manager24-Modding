@@ -9,7 +9,7 @@
 {% set s = data.chosen %}
 <section class="card">
   <h2>Champions</h2>
-  <p class="muted">The game keeps the current season and the four before it, then drops the oldest each year.</p>
+  <p class="muted">{% if data.saved_from %}Seasons from {{ data.saved_from }} on are kept for good. Older ones disappear once the game deletes them, about four years later.{% else %}The game keeps the current season and the four before it, then drops the oldest each year.{% endif %}</p>
   <div class="scroll"><table>
     <thead><tr><th>Season</th><th>Drivers' champion</th><th>Team</th><th>Runner-up</th><th>Constructors' champion</th><th>You</th></tr></thead>
     <tbody>

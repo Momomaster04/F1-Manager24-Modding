@@ -15,6 +15,23 @@ from .queries import DURABILITY, ENGINE, POWER, f1_teams, game_date, team_colour
 CAR_PARTS = {3: "Body", 4: "Front wing", 5: "Rear wing", 6: "Sidepods", 7: "Floor", 8: "Suspension"}
 
 
+CARD = (0x18, 0x1B, 0x24)  # the panel's card background (--panel in style.css)
+
+
+def _luminance(rgb: tuple[int, ...]) -> float:
+    parts = [c / 255 for c in rgb]
+    r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in parts)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def line_colour(colour: str) -> str:
+    """A team colour, lightened only if it's too dark to see on the card (contrast below 3:1)."""
+    rgb = tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
+    while (_luminance(rgb) + 0.05) / (_luminance(CARD) + 0.05) < 3:
+        rgb = tuple(min(255, c + max(1, (255 - c) // 12)) for c in rgb)
+    return "#%02X%02X%02X" % rgb
+
+
 def _finished_designs(con: sqlite3.Connection, season: int) -> dict[int, list[dict]]:
     """Each team's finished car part designs for this season's car, oldest first."""
     designs: dict[int, list[dict]] = {}
@@ -106,6 +123,8 @@ def engine_development(con: sqlite3.Connection) -> dict | None:
     log = {(run, m, p, s): (before, after) for run, m, p, s, before, after in con.execute(
         "SELECT RunID, ManufacturerID, PartType, PartStat, Before, After FROM F1Mod_DevelopmentLog "
         "WHERE PartType IS NOT NULL")}
+    colours = team_colours(con)
+    works = dict(con.execute("SELECT Value, TeamID FROM Parts_Enum_EngineManufacturers"))
     rows = []
     for maker, name, masters in makers(con):
         stats = []
@@ -123,7 +142,7 @@ def engine_development(con: sqlite3.Connection) -> dict | None:
             values.append(current[0])  # differs from the last run if it was edited by hand since
             stats.append({"part": part, "stat": stat, "label": label, "values": values,
                           "gain": current[0] - values[0]})
-        rows.append({"id": maker, "name": name, "stats": stats,
+        rows.append({"id": maker, "name": name, "colour": colours.get(works[maker], "#888888"), "stats": stats,
                      "power": next((s["values"] for s in stats if (s["part"], s["stat"]) == (ENGINE, POWER)), None)})
     labels = ["Start"] + [f"{game_date(day):%d %b %Y}" for _, day in runs] + ["Now"]
     if all(abs(s["values"][-1] - s["values"][-2]) < 0.05 for r in rows for s in r["stats"]):
@@ -140,12 +159,13 @@ def overview(con: sqlite3.Connection, team: int | None = None, part: int | None 
     chart = None
     if car["teams"]:
         first = min(r["points"][0][0] for r in car["teams"])
-        roles = {r["team_id"]: role for r, role in ((car["compare"], 2), (car["you"], 1)) if r}
+        main = {r["team_id"] for r in (car["you"], car["compare"]) if r}
         chart = {"kind": "days", "from": first, "to": max(car["today"], first + 1),
-                 "series": [{"name": r["team"], "role": roles.get(r["team_id"], 0),
+                 "series": [{"name": r["team"], "colour": line_colour(r["colour"]), "main": r["team_id"] in main,
                              "points": [[d, round(v, 2)] for d, v in r["points"]]} for r in car["teams"]]}
     engine_chart = engine and {
         "kind": "runs", "labels": engine["labels"], "from": 0, "to": len(engine["labels"]) - 1,
-        "series": [{"name": r["name"], "role": i + 1, "points": [[x, round(v, 2)] for x, v in enumerate(r["power"])]}
-                   for i, r in enumerate(engine["makers"]) if r["power"]]}
+        "series": [{"name": r["name"], "colour": line_colour(r["colour"]), "main": True,
+                    "points": [[x, round(v, 2)] for x, v in enumerate(r["power"])]}
+                   for r in engine["makers"] if r["power"]]}
     return {"car": car, "engine": engine, "chart": chart, "engine_chart": engine_chart}
