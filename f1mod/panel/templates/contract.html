@@ -26,15 +26,5 @@
 </section>
 {% include "_savebox.html" %}
 </form>
-<script>
-// Spell out each amount as you type, so an extra zero is easy to spot.
-(function () {
-  const form = document.getElementById("edit-form");
-  const say = v => v >= 1e6 ? (v / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " million" : v.toLocaleString("en-US");
-  const refresh = () => form.querySelectorAll("[data-for]").forEach(el => { el.textContent = "$" + say(Number(form.elements[el.dataset.for].value)); });
-  form.addEventListener("input", refresh);
-  form.addEventListener("reset", () => setTimeout(refresh));
-  refresh();
-})();
-</script>
+<script src="{{ url_for('static', filename='amounts.js') }}"></script>
 {% endblock %}

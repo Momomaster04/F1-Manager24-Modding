@@ -34,7 +34,7 @@ OVERALL_WEIGHTS = {2: 1.0, 3: 0.75, 4: 0.75, 10: 0.75, 9: 0.5, 5: 0.5, 6: 0.25, 
 EXTRAS = {"growth": "Growth", "aggression": "Aggression", "marketability": "Marketability"}
 EXTRA_COLUMNS = {"growth": "Improvability", "aggression": "Aggression", "marketability": "Marketability"}
 LIMITS = {"skill": (1, 100), "extra": (0, 100)}
-CONTRACT_LIMITS = {"salary": (0, 100_000_000), "race_bonus": (0, 10_000_000), "bonus_place": (1, 22)}
+CONTRACT_LIMITS = {"salary": (0, 100_000_000), "signing_bonus": (0, 100_000_000), "race_bonus": (0, 10_000_000), "bonus_place": (1, 22)}
 LONGEST_CONTRACT = 5  # seasons after this one
 GROUPS = {"race": "Race drivers", "reserve": "Reserves and affiliates", "junior": "F2 and F3", "free": "No team"}
 
@@ -162,6 +162,23 @@ def contract_years(con: sqlite3.Connection) -> range:
     return range(season, season + LONGEST_CONTRACT + 1)
 
 
+def promised(con: sqlite3.Connection, job: int) -> dict[tuple[int, int], str]:
+    """(team, position) of every seat someone has already signed for next season, and who."""
+    return {(team, pos): f"{_person_name(first)} {_person_name(last)}" for team, pos, first, last in con.execute(
+        "SELECT k.TeamID, k.PosInTeam, b.FirstName, b.LastName FROM Staff_Contracts k "
+        "JOIN Staff_GameData g ON g.StaffID = k.StaffID JOIN Staff_BasicData b ON b.StaffID = k.StaffID "
+        "WHERE k.ContractType = 3 AND g.StaffType = ?", (job,))}
+
+
+def check_term(label: str, term: str, value: int) -> None:
+    low, high = CONTRACT_LIMITS[term]
+    if value != int(value):
+        raise ValueError(f"{label} must be a whole number")
+    if not low <= value <= high:
+        show = (lambda v: f"P{v}") if term == "bonus_place" else (lambda v: f"${v:,}")
+        raise ValueError(f"{label} must be between {show(low)} and {show(high)} (got {show(value)})")
+
+
 def set_contract(con: sqlite3.Connection, staff_id: int, **terms: int) -> list[str]:
     """Change someone's current F1 contract: end, salary, and for race drivers race_bonus and bonus_place.
 
@@ -187,13 +204,13 @@ def set_contract(con: sqlite3.Connection, staff_id: int, **terms: int) -> list[s
             if who["next"]:
                 raise ValueError(f"{who['name']} has already signed for {who['next']['team']}, "
                                  "so the end year can't be changed")
+            taker = promised(con, who["job"]).get((deal["team_id"], deal["pos"]))
+            if taker and value > years[0]:
+                raise ValueError(f"{taker} has already signed for this seat from next season")
             if value not in years:
                 raise ValueError(f"The contract must end between {years[0]} and {years[-1]} (got {value})")
         else:
-            low, high = CONTRACT_LIMITS[term]
-            if not low <= value <= high:
-                show = (lambda v: f"P{v}") if term == "bonus_place" else (lambda v: f"${v:,}")
-                raise ValueError(f"{labels[term]} must be between {show(low)} and {show(high)} (got {show(value)})")
+            check_term(labels[term], term, value)
         changes[term] = value
 
     columns = {"end": "EndSeason", "salary": "Salary", "race_bonus": "RaceBonus", "bonus_place": "RaceBonusTargetPos"}

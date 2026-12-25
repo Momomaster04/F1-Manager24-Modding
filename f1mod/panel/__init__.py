@@ -310,6 +310,34 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             return page("swap.html", slot, view, seat=transfers.seat)
         return save_and_report(slot, lambda con: transfers.swap_drivers(con, a, b), "swap_page")
 
+    @app.route("/s/<slot>/people/sign", methods=["GET", "POST"])
+    def sign_page(slot):
+        driver = request.values.get("driver", type=int)
+        team, _, pos = request.values.get("seat", "").partition("-")
+        team, pos = (int(team), int(pos)) if team.isdigit() and pos.isdigit() else (None, None)
+        if request.method == "GET":
+            def view(con):
+                data = {"driver": driver, "team": team, "pos": pos, **transfers.signings(con)}
+                try:
+                    return {**data, "plan": transfers.plan_signing(con, driver, team, pos) if driver and team else None}
+                except ValueError as e:
+                    return {**data, "error": str(e)}
+            return page("signing.html", slot, view, limits=people.CONTRACT_LIMITS)
+        form = request.form
+
+        def change(con):
+            terms = {t: parse_number(form.get(t, ""), label) for t, label in [
+                ("end", "End year"), ("salary", "Salary a year"), ("signing_bonus", "Signing bonus"),
+                ("race_bonus", "Race bonus"), ("bonus_place", "Race bonus place")]}
+            return transfers.sign_driver(con, driver, team, pos, **terms)
+
+        return save_and_report(slot, change, "sign_page")
+
+    @app.route("/s/<slot>/people/sign/cancel", methods=["POST"])
+    def cancel_signing(slot):
+        driver = request.form.get("driver", type=int)
+        return save_and_report(slot, lambda con: transfers.cancel_signing(con, driver), "sign_page")
+
     @app.route("/s/<slot>/suppliers", methods=["GET", "POST"])
     def suppliers(slot):
         if request.method == "GET":

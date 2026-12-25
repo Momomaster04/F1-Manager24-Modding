@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Sign for next season · FIA Control{% endblock %}
+{% block content %}
+<div class="race-head"><h1>People</h1></div>
+{% include "_peopletabs.html" %}
+{% set nxt = data.season + 1 %}
+<section class="card">
+  <h2>Sign a driver for {{ nxt }}</h2>
+  <p class="muted">They finish this season where they are, and the game moves them when {{ nxt }} starts. A seat or a driver is only listed if their contract ends in {{ data.season }}. To free one up, change its end year on the Contracts page.</p>
+  {% if data.seats and data.drivers %}
+  <form method="get" action="{{ request.path }}" class="toolbar chart-filters">
+    <label>Seat
+      <select name="seat" onchange="this.form.submit()">
+        <option value="">Choose a seat</option>
+        {% for s in data.seats %}<option value="{{ s.team_id }}-{{ s.pos }}" {{ 'selected' if s.team_id == data.team and s.pos == data.pos }}>{{ s.team }} driver {{ s.pos }}{% if s.holder %} (now {{ s.holder }}){% endif %}</option>{% endfor %}
+      </select></label>
+    <label>Driver
+      <select name="driver" onchange="this.form.submit()">
+        <option value="">Choose a driver</option>
+        {% for p in data.drivers %}<option value="{{ p.id }}" {{ 'selected' if p.id == data.driver }}>{{ p.name }} ({{ p.rating }}), {{ p.contract.team if p.contract else 'no team' }}</option>{% endfor %}
+      </select></label>
+    <noscript><button class="btn">Show</button></noscript>
+  </form>
+  {% else %}<p class="empty">No seats are free for {{ nxt }}.</p>{% endif %}
+</section>
+{% if data.error %}
+<section class="warning"><h2>This signing isn't possible</h2><p>{{ data.error }}.</p></section>
+{% elif data.plan %}
+{% set d = data.plan.driver %}
+<form method="post">
+<input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="driver" value="{{ d.id }}"><input type="hidden" name="seat" value="{{ data.team }}-{{ data.pos }}">
+<section class="card save-box contract">
+  <h2>{{ d.name }} to {{ data.plan.seat }}</h2>
+  <ul>
+    {% if data.plan.holder %}<li>{{ data.plan.holder }} leaves the seat after {{ data.season }}.</li>{% endif %}
+    {% if data.plan.offers %}<li>{{ data.plan.offers }} open offer{{ 's' if data.plan.offers != 1 }} for this driver or this seat will be cancelled.</li>{% endif %}
+    {% if data.plan.retiring %}<li class="warn-text">{{ d.name }} is close to retirement age, so they might retire before {{ nxt }} starts.</li>{% endif %}
+  </ul>
+  <label class="field"><span>Ends after season</span>
+    <select name="end">{% for y in data.plan.years %}<option value="{{ y }}" {{ 'selected' if y == data.plan.terms.end }}>{{ y }} ({{ loop.index }} season{{ 's' if loop.index != 1 }})</option>{% endfor %}</select></label>
+  {% for key, label in [('salary', 'Salary a year'), ('signing_bonus', 'Signing bonus'), ('race_bonus', 'Race bonus')] %}
+  <label class="field"><span>{{ label }} <small class="muted" data-for="{{ key }}"></small></span>
+    <span class="money-input">$<input type="number" step="1" min="{{ limits[key][0] }}" max="{{ limits[key][1] }}" required name="{{ key }}" value="{{ data.plan.terms[key] }}"></span></label>
+  {% endfor %}
+  <label class="field"><span>Race bonus paid for this place or better</span>
+    <input type="number" step="1" min="{{ limits.bonus_place[0] }}" max="{{ limits.bonus_place[1] }}" required name="bonus_place" value="{{ data.plan.terms.bonus_place }}"></label>
+  <p class="muted">Close the game before saving. A copy of {{ slot }} is kept first, so nothing is lost.</p>
+  <button type="submit" class="btn primary">Sign and save to {{ slot }}</button>
+</section>
+</form>
+<script src="{{ url_for('static', filename='amounts.js') }}"></script>
+{% endif %}
+<section class="card">
+  <h2>Already signed for {{ nxt }} <span class="muted">· {{ data.signed | length }}</span></h2>
+  {% if data.signed %}
+  <div class="scroll"><table>
+    <thead><tr><th>Driver</th><th>Now</th><th>From {{ nxt }}</th><th class="num">Ends</th><th class="num">Salary a year</th><th></th></tr></thead>
+    <tbody>{% for p in data.signed %}
+      <tr><td>{{ p.name }}</td><td>{{ p.contract.team if p.contract else 'No team' }}</td><td>{{ p.next.team }}{% if p.next.pos <= 2 %} driver {{ p.next.pos }}{% else %} reserve{% endif %}</td><td class="num">{{ p.next.end }}</td><td class="num">{{ p.next.salary | money }}</td>
+        <td class="num"><form method="post" action="{{ url_for('cancel_signing', slot=slot) }}" onsubmit="return confirm('Cancel this signing in {{ slot }}?')"><input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="driver" value="{{ p.id }}"><button class="btn" aria-label="Cancel {{ p.name }}'s signing">Cancel</button></form></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">Nobody yet.</p>{% endif %}
+</section>
+{% endblock %}

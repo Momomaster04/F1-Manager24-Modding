@@ -1311,7 +1311,7 @@ class PeopleTests(unittest.TestCase):
             if job == 0:
                 con.execute("INSERT INTO Staff_DriverData (StaffID, Improvability, Aggression, Marketability) VALUES (?, 40, 50, 60)", (staff,))
         con.executemany("INSERT INTO Staff_Contracts VALUES (?, ?, ?, ?, 45658, ?, ?, 1000, ?, ?, 1.5)", [
-            (1, 0, 1, 1, 2025, 50_000_000, 200_000, 3), (1, 3, 5, 1, 2028, 60_000_000, 0, 1),
+            (1, 0, 1, 1, 2025, 50_000_000, 200_000, 3), (1, 3, 5, 2, 2028, 60_000_000, 0, 1),
             (2, 0, 5, 1, 2027, 5_000_000, 0, 1), (3, 0, 20, 2, 2025, 90_000, 0, 1), (3, 0, 5, 3, 2025, 100_000, 0, 1),
             (6, 0, 5, 2, 2025, 900_000, 0, 1)])
 
@@ -1489,7 +1489,11 @@ class SwapTests(unittest.TestCase):
             CREATE TABLE Staff_RaceEngineerDriverAssignments (RaceEngineerID INTEGER, DriverID INTEGER, DaysTogether INTEGER,
                 RelationshipLevel REAL, IsCurrentAssignment INTEGER, PRIMARY KEY (DriverID, RaceEngineerID));
             INSERT INTO Staff_RaceEngineerDriverAssignments VALUES (7, 1, 90, 30, 1), (6, 2, 80, 20, 1), (10, 9, 70, 10, 1), (6, 1, 5, 4, 0);
-            CREATE TABLE Save_Weekend (ID INTEGER);""")
+            CREATE TABLE Save_Weekend (ID INTEGER);
+            ALTER TABLE Staff_Contracts ADD COLUMN AffiliateDualRoleClause INTEGER DEFAULT 0;
+            ALTER TABLE Staff_GameData ADD COLUMN RetirementAge INTEGER DEFAULT 40;
+            CREATE TABLE Staff_ContractOffers (StaffID INTEGER, OfferType INTEGER, ContractState INTEGER, TeamID INTEGER,
+                PosInTeam INTEGER, PRIMARY KEY (StaffID, OfferType, TeamID));""")
         self.today = con.execute("SELECT Day FROM Player_State").fetchone()[0]
 
     def tearDown(self):
@@ -1550,12 +1554,63 @@ class SwapTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, why, msg=(a, b)):
                 self.transfers.swap_drivers(self.con, a, b)
             self.assertEqual(self.dump(), before)
-        self.con.execute("INSERT INTO Staff_Contracts VALUES (1, 3, 5, 1, 46023, 2028, 1, 0, 0, 1, 0.5)")
+        self.con.execute("INSERT INTO Staff_Contracts VALUES (1, 3, 5, 1, 46023, 2028, 1, 0, 0, 1, 0.5, 0)")
         with self.assertRaisesRegex(ValueError, "already signed"):
             self.transfers.plan_swap(self.con, 1, 2)
         self.con.execute("INSERT INTO Save_Weekend VALUES (1)")
         with self.assertRaisesRegex(ValueError, "race weekend"):
             self.transfers.plan_swap(self.con, 2, 9)
+
+    TERMS = {"end": 2027, "salary": 7_000_000, "signing_bonus": 700_000, "race_bonus": 50_000, "bonus_place": 8}
+
+    def test_signing_for_next_season(self):
+        """Quick (Ferrari 1, ends 2025) signs for Alpine 1 once Mine's contract there ends."""
+        self.con.execute("UPDATE Staff_Contracts SET EndSeason = 2025 WHERE StaffID = 2")
+        self.con.executemany("INSERT INTO Staff_ContractOffers VALUES (?, ?, ?, ?, ?)", [
+            (1, 0, 0, 1, 2), (1, 1, 2, 1, 1), (9, 0, 0, 5, 1), (9, 0, 0, 1, 1), (6, 0, 0, 5, 1), (9, 1, 4, 5, 2)])
+        now = self.seats()
+        plan = self.transfers.plan_signing(self.con, 1, 5, 1)
+        self.assertEqual((plan["holder"], plan["offers"], plan["retiring"]), ("Test Mine", 2, False))
+        out = self.transfers.sign_driver(self.con, 1, 5, 1, **self.TERMS)
+        self.assertIn("2 open offers cancelled", out[0]["changes"])
+        self.assertEqual(self.con.execute("SELECT * FROM Staff_Contracts WHERE ContractType = 3").fetchall(),
+                         [(1, 3, 5, 1, 46023, 2027, 7_000_000, 700_000, 50_000, 8, 0.5, 0)])  # 46023 is 1 January 2026
+        self.assertEqual({k: v for k, v in self.seats().items() if k != 1}, {k: v for k, v in now.items() if k != 1})
+        # their own offer and the rival offer for the seat are cancelled; an engineer's and another seat's are not
+        self.assertEqual(sorted(self.con.execute("SELECT * FROM Staff_ContractOffers")),
+                         [(1, 1, 3, 1, 2), (6, 0, 0, 5, 1), (9, 0, 0, 1, 1), (9, 1, 3, 5, 1)])
+        self.assertEqual([p["name"] for p in self.transfers.signings(self.con)["signed"]], ["Test Quick"])
+        for a, b in [(1, 1), (9, 5)]:  # signed twice; seat already promised
+            with self.assertRaises(ValueError):
+                self.transfers.sign_driver(self.con, a, b, 1, **self.TERMS)
+        self.transfers.cancel_signing(self.con, 1)
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM Staff_Contracts WHERE ContractType = 3").fetchone()[0], 0)
+        with self.assertRaises(ValueError):
+            self.transfers.cancel_signing(self.con, 1)
+
+    def test_a_promised_seat_is_protected(self):
+        from f1mod import people
+        self.con.execute("UPDATE Staff_Contracts SET EndSeason = 2025 WHERE StaffID = 9")
+        self.transfers.sign_driver(self.con, 1, 5, 2, **self.TERMS)
+        with self.assertRaisesRegex(ValueError, "Test Quick has already signed"):
+            people.set_contract(self.con, 9, end=2026)
+        with self.assertRaisesRegex(ValueError, "Test Quick has already signed for Alpine driver 2"):
+            self.transfers.swap_drivers(self.con, 9, 2)  # Mine is signed until 2027
+        self.assertEqual(people.set_contract(self.con, 10, end=2027), ["Ends after season: 2026 → 2027"])  # an engineer isn't affected
+
+    def test_refused_signings_change_nothing(self):
+        cases = [(1, 5, 1, {}, "isn't free"), (2, 1, 1, {}, "runs past 2025"), (1, 1, 1, {}, "already has this seat"), (6, 1, 1, {}, "Pick a driver"),
+                 (4, 1, 1, {"end": 2025}, "between 2026 and 2030"), (4, 1, 1, {"end": 2031}, "between 2026"), (4, 1, 1, {"salary": -1}, "Salary"),
+                 (4, 1, 1, {"signing_bonus": 10**9}, "Signing bonus"), (4, 1, 1, {"bonus_place": 0}, "place"), (4, 1, 3, {}, "isn't free"), (4, 20, 1, {}, "isn't free")]
+        for driver, team, pos, terms, why in cases:
+            before = self.dump()
+            with self.assertRaisesRegex(ValueError, why, msg=(driver, team, pos, terms)):
+                self.transfers.sign_driver(self.con, driver, team, pos, **{**self.TERMS, **terms})
+            self.assertEqual(self.dump(), before)
+        self.con.execute("UPDATE Staff_DriverData SET HasSuperLicense = 0 WHERE StaffID = 4")
+        with self.assertRaisesRegex(ValueError, "super licence"):
+            self.transfers.plan_signing(self.con, 4, 1, 1)
+        self.assertNotIn(4, [p["id"] for p in self.transfers.signings(self.con)["drivers"]])
 
     def test_page(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1578,6 +1633,21 @@ class SwapTests(unittest.TestCase):
             out = client.post(url, data={**values, "a": "1", "b": "2"}, follow_redirects=True).get_data(as_text=True)
             self.assertIn("Saved to save12", out)
             self.assertIn("Alpine driver 1", out)
+
+            url = "/s/save12/people/sign"
+            before = path.read_bytes()
+            self.assertIn("Nobody yet", get())
+            self.assertIn("possible", get("?driver=2&seat=5-1"))
+            self.assertNotIn("possible", get("?driver=x&seat=junk"))
+            values = form_values(get("?driver=4&seat=5-1"))
+            self.assertEqual(values["signing_bonus"], "100000")
+            self.assertEqual(client.post(url, data={"driver": 4, "seat": "5-1"}).status_code, 403)
+            send = lambda where=url, **v: client.post(where, data={**values, **v}, follow_redirects=True).get_data(as_text=True)
+            self.assertIn("Nothing was changed", send(end="2027", salary="", driver="4", seat="5-1"))
+            self.assertEqual(path.read_bytes(), before)
+            self.assertIn("Joins Alpine driver 1 in 2026", send(end="2027", driver="4", seat="5-1"))
+            self.assertIn("Test Free", get())
+            self.assertIn("No longer joining", send(url + "/cancel", driver="4"))
 
 
 class RndTests(unittest.TestCase):
