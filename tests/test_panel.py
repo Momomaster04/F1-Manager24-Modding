@@ -1458,6 +1458,128 @@ class PeopleTests(unittest.TestCase):
             self.assertIn("so the end year can&#39;t be changed", client.get("/s/save12/people/1/contract").get_data(as_text=True).replace("can't", "can&#39;t"))
 
 
+class SwapTests(unittest.TestCase):
+    """1 Quick: Ferrari (team 1) driver 1. 2 Mine: Alpine (5) driver 1. 3 Junior: Alpine reserve and F2 seat.
+    8 Spare: Alpine reserve. 9 Mate: Alpine driver 2. Engineers: 6 Alpine, 7 Ferrari, 10 Alpine."""
+
+    def setUp(self):
+        from f1mod import transfers
+        self.transfers = transfers
+        self.con = open_db()
+        PeopleTests.add_people(self.con)
+        con = self.con
+        skills = [2, 3, 9, 4, 5, 6, 7, 8, 10]
+        for staff, job, name in [(8, 0, "Spare"), (9, 0, "Mate"), (10, 2, "Second")]:
+            con.execute("INSERT INTO Staff_BasicData VALUES (?, 'Test', ?, 36375, 1)", (staff, name))
+            con.execute("INSERT INTO Staff_GameData VALUES (?, ?, 0)", (staff, job))
+            con.executemany("INSERT INTO Staff_PerformanceStats VALUES (?, ?, 75, 100)",
+                            [(staff, s) for s in (skills if job == 0 else (13, 25, 43))])
+        con.executemany("INSERT INTO Staff_DriverData (StaffID, Improvability, Aggression, Marketability) VALUES (?, 1, 1, 1)", [(8,), (9,)])
+        con.execute("DELETE FROM Staff_Contracts WHERE ContractType = 3")
+        con.executemany("INSERT INTO Staff_Contracts VALUES (?, 0, 5, ?, 45658, 2026, ?, 0, 0, 1, 0.5)", [(8, 4, 400_000), (9, 2, 900_000), (10, 1, 1)])
+        con.executescript("""
+            ALTER TABLE Staff_DriverData ADD COLUMN AssignedCarNumber INTEGER;
+            ALTER TABLE Staff_DriverData ADD COLUMN HasSuperLicense INTEGER DEFAULT 1;
+            UPDATE Staff_DriverData SET AssignedCarNumber = 1 WHERE StaffID IN (1, 2);
+            UPDATE Staff_DriverData SET AssignedCarNumber = 2 WHERE StaffID = 9;
+            CREATE TABLE Staff_DriverNumbers (Number INTEGER PRIMARY KEY, CurrentHolder INTEGER);
+            INSERT INTO Staff_DriverNumbers VALUES (1, NULL), (10, 1), (20, 2), (30, NULL), (40, NULL), (50, 9);
+            CREATE TABLE Staff_CareerHistory (StaffID INTEGER, TeamID INTEGER, StartDay INTEGER, EndDay INTEGER NOT NULL,
+                PosInTeam INTEGER, PRIMARY KEY (StaffID, TeamID, StartDay));
+            CREATE TABLE Staff_RaceEngineerDriverAssignments (RaceEngineerID INTEGER, DriverID INTEGER, DaysTogether INTEGER,
+                RelationshipLevel REAL, IsCurrentAssignment INTEGER, PRIMARY KEY (DriverID, RaceEngineerID));
+            INSERT INTO Staff_RaceEngineerDriverAssignments VALUES (7, 1, 90, 30, 1), (6, 2, 80, 20, 1), (10, 9, 70, 10, 1), (6, 1, 5, 4, 0);
+            CREATE TABLE Save_Weekend (ID INTEGER);""")
+        self.today = con.execute("SELECT Day FROM Player_State").fetchone()[0]
+
+    def tearDown(self):
+        self.con.close()
+
+    def seats(self):
+        return {r[0]: r[1:] for r in self.con.execute(
+            "SELECT StaffID, TeamID, PosInTeam, StartDay, EndSeason, Salary, AssignedCarNumber FROM Staff_Contracts "
+            "JOIN Staff_DriverData USING (StaffID) WHERE ContractType = 0 AND TeamID != 20")}
+
+    def engineers(self):
+        return dict(self.con.execute("SELECT DriverID, RaceEngineerID FROM Staff_RaceEngineerDriverAssignments WHERE IsCurrentAssignment = 1"))
+
+    def dump(self):
+        return list(self.con.iterdump())
+
+    def test_swapping_two_teams(self):
+        before = self.seats()
+        self.transfers.swap_drivers(self.con, 1, 2)
+        after = self.seats()
+        self.assertEqual(after[1], (5, 1, self.today, 2025, 50_000_000, 1))  # pay and end year stay with the driver
+        self.assertEqual(after[2], (1, 1, self.today, 2027, 5_000_000, 1))
+        self.assertEqual({k: v for k, v in after.items() if k > 2}, {k: v for k, v in before.items() if k > 2})
+        self.assertEqual(self.engineers(), {1: 6, 2: 7, 9: 10})
+        self.assertEqual(self.con.execute("SELECT DaysTogether, RelationshipLevel FROM Staff_RaceEngineerDriverAssignments "
+                                          "WHERE DriverID = 1 AND RaceEngineerID = 6").fetchone(), (5, 4))  # they've worked together before
+        self.assertEqual(sorted(self.con.execute("SELECT * FROM Staff_CareerHistory")),
+                         [(1, 1, 45658, self.today, 1), (2, 5, 45658, self.today, 1)])
+
+    def test_swapping_back_the_same_day(self):
+        before, engineers = self.seats(), self.engineers()
+        for _ in range(4):
+            self.transfers.swap_drivers(self.con, 1, 2)
+        no_start = lambda seats: {k: v[:2] + v[3:] for k, v in seats.items()}
+        self.assertEqual((no_start(self.seats()), self.engineers()), (no_start(before), engineers))
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM Staff_CareerHistory").fetchone()[0], 2)
+
+    def test_promoting_a_reserve(self):
+        out = self.transfers.swap_drivers(self.con, 9, 8)
+        after = self.seats()
+        self.assertEqual((after[8], after[9]), ((5, 2, 45658, 2026, 400_000, 2), (5, 4, 45658, 2026, 900_000, None)))
+        self.assertEqual(self.engineers(), {1: 7, 2: 6, 8: 10})
+        self.assertEqual(self.con.execute("SELECT Number FROM Staff_DriverNumbers WHERE CurrentHolder = 8").fetchall(), [(30,)])  # 1 is the champion's
+        self.assertIn("Gets race number 30", out[1]["changes"])
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM Staff_CareerHistory").fetchone()[0], 0)  # nobody left the team
+
+    def test_teammates_keep_their_engineers(self):
+        engineers = self.engineers()
+        self.transfers.swap_drivers(self.con, 2, 9)
+        self.assertEqual([self.seats()[d][1] for d in (2, 9)], [2, 1])
+        self.assertEqual(self.engineers(), engineers)
+
+    def test_refused_swaps_change_nothing(self):
+        self.con.execute("UPDATE Staff_DriverData SET HasSuperLicense = 0 WHERE StaffID = 8")
+        for a, b, why in [(1, 1, "different"), (1, 3, "F2 or F3"), (1, 8, "super licence"), (3, 8, "race seat"), (1, 4, "F1 team"),
+                          (1, 6, "F1 team"), (1, None, "F1 team"), (1, 999, "F1 team")]:
+            before = self.dump()
+            with self.assertRaisesRegex(ValueError, why, msg=(a, b)):
+                self.transfers.swap_drivers(self.con, a, b)
+            self.assertEqual(self.dump(), before)
+        self.con.execute("INSERT INTO Staff_Contracts VALUES (1, 3, 5, 1, 46023, 2028, 1, 0, 0, 1, 0.5)")
+        with self.assertRaisesRegex(ValueError, "already signed"):
+            self.transfers.plan_swap(self.con, 1, 2)
+        self.con.execute("INSERT INTO Save_Weekend VALUES (1)")
+        with self.assertRaisesRegex(ValueError, "race weekend"):
+            self.transfers.plan_swap(self.con, 2, 9)
+
+    def test_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.con.commit()
+            db = self.con.serialize()
+            compressed = zlib.compress(db * 3, 6)
+            path = Path(tmp) / "save12.sav"
+            path.write_bytes(b"GVAS" + bytes(60) + struct.pack("<4I", len(compressed), *[len(db)] * 3) + compressed)
+            before, url = path.read_bytes(), "/s/save12/people/swap"
+            client = create_app(tmp, backup_dir=Path(tmp) / "b", check_game=False).test_client()
+            get = lambda q="": client.get(url + q).get_data(as_text=True)
+            self.assertNotIn("What will happen", get())
+            self.assertIn("possible", get("?a=1&b=3"))
+            self.assertIn("possible", get("?a=1&b=77"))
+            values = form_values(get("?a=1&b=2"))
+            self.assertEqual(client.post(url, data={"a": 1, "b": 2}).status_code, 403)
+            bad = client.post(url, data={**values, "a": "1", "b": "3"}, follow_redirects=True).get_data(as_text=True)
+            self.assertIn("Nothing was changed", bad)
+            self.assertEqual(path.read_bytes(), before)
+            out = client.post(url, data={**values, "a": "1", "b": "2"}, follow_redirects=True).get_data(as_text=True)
+            self.assertIn("Saved to save12", out)
+            self.assertIn("Alpine driver 1", out)
+
+
 class RndTests(unittest.TestCase):
     START, TODAY = 45658, 45873
 

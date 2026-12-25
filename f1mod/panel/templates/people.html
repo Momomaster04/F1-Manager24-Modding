@@ -26,11 +26,7 @@
   <h1>People</h1>
   <p class="readonly">Press Edit on any row to change it.</p>
 </div>
-<nav class="sessions" aria-label="People">
-  {% for key, label in [('drivers', 'Drivers'), ('staff', 'Staff'), ('contracts', 'Contracts')] %}
-  <a href="?view={{ key }}" class="{{ 'active' if key == data.view }}" {% if key == data.view %}aria-current="page"{% endif %}>{{ label }}</a>
-  {% endfor %}
-</nav>
+{% include "_peopletabs.html" %}
 
 {% if data.view == 'drivers' %}
 <section class="card">

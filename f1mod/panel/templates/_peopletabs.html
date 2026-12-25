@@ -1,0 +1,7 @@
+<nav class="sessions" aria-label="People">
+  {% set here = 'swap' if request.endpoint == 'swap_page' else data.view %}
+  {% for key, label in [('drivers', 'Drivers'), ('staff', 'Staff'), ('contracts', 'Contracts')] %}
+  <a href="{{ url_for('people_page', slot=slot, view=key) }}" class="{{ 'active' if key == here }}" {% if key == here %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+  <a href="{{ url_for('swap_page', slot=slot) }}" class="{{ 'active' if here == 'swap' }}" {% if here == 'swap' %}aria-current="page"{% endif %}>Swap drivers</a>
+</nav>

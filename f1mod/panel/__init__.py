@@ -9,7 +9,7 @@ from typing import Callable
 
 from flask import Flask, abort, redirect, render_template, request, url_for
 
-from .. import development, edits, people, queries, rnd
+from .. import development, edits, people, queries, rnd, transfers
 from .. import history as career
 from .. import results as race_results
 from ..archive import Archive
@@ -296,6 +296,19 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             return [{"heading": f"{who['name']}'s contract", "changes": changes}] if changes else []
 
         return save_and_report(slot, change, "contract_page", staff_id=staff_id)
+
+    @app.route("/s/<slot>/people/swap", methods=["GET", "POST"])
+    def swap_page(slot):
+        a, b = request.values.get("a", type=int), request.values.get("b", type=int)
+        if request.method == "GET":
+            def view(con):
+                data = {"a": a, "b": b, "drivers": transfers.swappable(con)}
+                try:
+                    return {**data, **(transfers.plan_swap(con, a, b) if a and b else {})}
+                except ValueError as e:
+                    return {**data, "error": str(e)}
+            return page("swap.html", slot, view, seat=transfers.seat)
+        return save_and_report(slot, lambda con: transfers.swap_drivers(con, a, b), "swap_page")
 
     @app.route("/s/<slot>/suppliers", methods=["GET", "POST"])
     def suppliers(slot):

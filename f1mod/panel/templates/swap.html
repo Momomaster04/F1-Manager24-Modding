@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Swap drivers · FIA Control{% endblock %}
+{% block content %}
+<div class="race-head"><h1>People</h1></div>
+{% include "_peopletabs.html" %}
+<section class="card">
+  <h2>Swap two drivers</h2>
+  <p class="muted">They trade seats straight away. Each driver keeps their own salary, bonuses and end year. Pick a reserve to promote them in place of a race driver.</p>
+  <form method="get" action="{{ request.path }}" class="toolbar chart-filters">
+    {% for name, chosen in [('a', data.a), ('b', data.b)] %}
+    <label>{{ 'Driver' if name == 'a' else 'Swaps with' }}
+      <select name="{{ name }}" onchange="this.form.submit()">
+        <option value="">Choose a driver</option>
+        {% for team, drivers in data.drivers | groupby('contract.team') %}
+        <optgroup label="{{ team }}">
+          {% for p in drivers %}<option value="{{ p.id }}" {{ 'selected' if p.id == chosen }} {{ 'disabled' if p.blocked }}>{{ p.name }} ({{ p.rating }}){% if p.contract.pos > 2 %} – reserve{% endif %}{% if p.blocked %}, {{ p.blocked }}{% endif %}</option>{% endfor %}
+        </optgroup>
+        {% endfor %}
+      </select>
+    </label>
+    {% endfor %}
+    <noscript><button class="btn">Show</button></noscript>
+  </form>
+</section>
+{% if data.error %}
+<section class="warning"><h2>This swap isn't possible</h2><p>{{ data.error }}.</p></section>
+{% elif data.moves %}
+<form method="post">
+<input type="hidden" name="token" value="{{ token }}">
+<input type="hidden" name="a" value="{{ data.a }}"><input type="hidden" name="b" value="{{ data.b }}">
+<section class="card save-box">
+  <h2>What will happen</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Driver</th><th>From</th><th>To</th><th>Race engineer</th><th class="num">Salary a year</th><th class="num">Ends</th></tr></thead>
+    <tbody>{% for m in data.moves %}
+      <tr><td><strong>{{ m.driver.name }}</strong> <span class="muted">{{ m.driver.rating }}</span></td>
+        <td>{{ seat(m['from']) }}</td><td>{{ seat(m.to) }}</td>
+        <td>{% if m.to.pos <= 2 %}{{ m.engineer or 'None' }}{% else %}<span class="muted">–</span>{% endif %}{% if m.new_number %} <span class="muted">· gets race number {{ m.new_number }}</span>{% endif %}</td>
+        <td class="num">{{ m['from'].salary | money }}</td><td class="num">{{ m['from'].end }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <p class="warn-text">Not tried in the game yet. Use a save you don't mind losing first.</p>
+  <p class="muted">Close the game before saving. A copy of {{ slot }} is kept first, so nothing is lost.</p>
+  <button type="submit" class="btn primary">Swap and save to {{ slot }}</button>
+</section>
+</form>
+{% endif %}
+{% endblock %}
