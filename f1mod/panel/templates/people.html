@@ -2,7 +2,7 @@
 {% block title %}People · FIA Control{% endblock %}
 {% macro team_cell(k) %}{% if k %}<span class="team"><i style="background: {{ k.colour }}"></i>{{ k.team }}</span>{% else %}<span class="muted">No team</span>{% endif %}{% endmacro %}
 {% macro next_deal(p) %}{% if p.next %} <span class="tag-soft" title="Signed for {{ p.next.start.year }}">→ {{ p.next.team }}</span>{% endif %}{% endmacro %}
-{% macro ends(k) %}{% if k %}<span class="{{ 'neg-text' if k.end <= data.season }}">{{ k.end }}</span>{% endif %}{% endmacro %}
+{% macro ends(k) %}{% if k %}<span class="{{ 'neg-text' if k.end <= data.season }}">{{ k.end }}</span> <span class="muted" title="{{ k.seasons }} season{{ 's' if k.seasons != 1 }} left, counting this one">({{ k.seasons }})</span>{% endif %}{% endmacro %}
 {% macro rating_table(rows, rating_label) %}
 <div class="scroll"><table class="sortable">
   <thead><tr><th>Name</th><th>Team</th><th class="num">Age</th><th class="num" aria-sort="descending">{{ rating_label }}</th>
@@ -124,7 +124,7 @@
 {% endmacro %}
 <section class="card">
   <h2>Ending in {{ data.season }} <span class="muted">· {{ data.ending | length }} race drivers and key staff</span></h2>
-  <p class="muted">These people are free to leave after this season unless they sign again. An arrow means they've already signed for a team next season.</p>
+  <p class="muted">The number in brackets is how many seasons are left, counting this one. These people are free to leave after this season unless they sign again. An arrow means they've already signed for a team next season.</p>
   {% if data.ending %}{{ contract_table(data.ending) }}{% else %}<p class="empty">Nobody's contract ends this season.</p>{% endif %}
 </section>
 <section class="card">

@@ -1421,6 +1421,7 @@ class PeopleTests(unittest.TestCase):
             text = lambda q: client.get(f"/s/save12/people?{q}").get_data(as_text=True)
             self.assertIn("Test Quick", text(""))
             self.assertIn("Test Engineer", text("view=staff&job=2"))
+            self.assertIn("1 season left, counting this one", text("view=contracts"))
             self.assertIn('for P3<span class="long"> or better', text("view=contracts"))
             self.assertIn("Compare two drivers", text("view=x&group=y&job=z&a=q"))
             self.assertEqual(path.read_bytes(), before)
@@ -1446,6 +1447,7 @@ class PeopleTests(unittest.TestCase):
             before, url = path.read_bytes(), "/s/save12/people/2/contract"
             self.assertIn(url, client.get("/s/save12/people?view=contracts").get_data(as_text=True))
             values = form_values(client.get(url).get_data(as_text=True))
+            self.assertIn("2027 (3 seasons)", client.get(url).get_data(as_text=True))
             self.assertIn("Nothing to save", post())
             self.assertIn("between $0 and $100,000,000", post(end="2028", salary="999999999"))
             self.assertIn("between 2025 and 2030", post(end="2040"))

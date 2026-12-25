@@ -11,7 +11,7 @@
 <section class="card contract">
   <label class="field"><span>Ends after season</span>
     <select name="end" data-label="Ends after season" {{ 'disabled' if data.next }}>
-      {% for year in data.years %}<option value="{{ year }}" {{ 'selected' if year == k.end }}>{{ year }}</option>{% endfor %}
+      {% for year in data.years %}<option value="{{ year }}" {{ 'selected' if year == k.end }}>{{ year }}{% if year >= data.season %} ({{ year - data.season + 1 }} season{{ 's' if year != data.season }}){% endif %}</option>{% endfor %}
     </select></label>
   <label class="field"><span>Salary a year <small class="muted" data-for="salary"></small></span>
     <span class="money-input">$<input type="number" step="1" min="{{ limits.salary[0] }}" max="{{ limits.salary[1] }}" required name="salary" value="{{ k.salary }}" data-label="Salary a year ($)"></span></label>

@@ -283,7 +283,8 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         if request.method == "GET":
             def view(con):
                 who = people.contract_person(con, staff_id) or abort(404)
-                return {**who, "years": sorted({who["contract"]["end"], *people.contract_years(con)})}
+                years = people.contract_years(con)
+                return {**who, "season": years[0], "years": sorted({who["contract"]["end"], *years})}
             return page("contract.html", slot, view, limits=people.CONTRACT_LIMITS)
         labels = {"end": "End year", "salary": "Salary a year", "race_bonus": "Race bonus", "bonus_place": "Race bonus place"}
         form = request.form

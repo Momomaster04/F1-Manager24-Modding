@@ -54,7 +54,8 @@ def _age(born, today) -> int:
 
 def everyone(con: sqlite3.Connection) -> list[dict]:
     """Every driver and staff member who hasn't retired, with their skills and current contract."""
-    today = game_date(con.execute("SELECT Day FROM Player_State").fetchone()[0])
+    day, season = con.execute("SELECT Day, CurrentSeason FROM Player_State").fetchone()
+    today = game_date(day)
     names, colours, f1 = team_names(con), team_colours(con), set(f1_teams(con))
     skills: dict[int, dict[int, float]] = {}
     for staff, stat, value in con.execute("SELECT StaffID, StatID, Val FROM Staff_PerformanceStats"):
@@ -65,7 +66,9 @@ def everyone(con: sqlite3.Connection) -> list[dict]:
             "SELECT StaffID, ContractType, TeamID, PosInTeam, StartDay, EndSeason, Salary, StartingBonus, RaceBonus, "
             "RaceBonusTargetPos, BreakoutClause FROM Staff_Contracts WHERE ContractType IN (0, 3)"):
         row = {"team_id": team, "team": names.get(team, "?"), "colour": colours.get(team, "#888888"), "pos": pos,
-               "start": game_date(start), "end": end, "salary": salary, "signing_bonus": signing,
+               "start": game_date(start), "end": end,
+               "seasons": max(0, end - season + 1),  # this season counts too, as it does in the game
+               "salary": salary, "signing_bonus": signing,
                "race_bonus": bonus, "bonus_place": target, "clause": clause}
         if kind == 3:
             future[staff] = row
