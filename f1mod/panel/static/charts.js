@@ -134,7 +134,7 @@
       cross.setAttribute("x2", X(x));
       cross.setAttribute("visibility", "visible");
       tip.textContent = "";
-      html("div", "tip-title", data.kind === "runs" ? data.labels[x] : dateText(x), tip);
+      html("div", "tip-title", data.kind === "runs" ? data.labels[x] + ", " + data.notes[x] : dateText(x), tip);
       data.series.map(s => ({ s, v: valueAt(s.points, x) })).filter(r => r.v !== null).sort((a, b) => b.v - a.v)
         .forEach(({ s, v }) => {
           const row = html("div", s.main ? "tip-row named" : "tip-row", undefined, tip);

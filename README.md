@@ -24,9 +24,9 @@ The game can't run new logic, so the tool works on the save file between session
 
 **Read-only views:**
 - Season results for every career season: standings, a season grid, and every practice, qualifying, sprint and race session
-- A permanent record: the game deletes old results, so the panel keeps its own copy of each career in `work/results.sqlite` without touching the saves
+- A permanent record: the game deletes old results and car designs, so the panel keeps its own copy of each career's results, R&D and engine changes in `work/results.sqlite` without touching the saves
 - Career history: past champions, final standings with each team's engine, and all-time driver and team records
-- R&D charts: every team's car and part development through the season as a score or a gap to the leader, upgrade lists, and engine development over time
+- R&D charts: every team's car and part development through the season as an overall score, a single stat or a gap to the leader, plus upgrade lists and every engine change
 
 **Planned:**
 - Manufacturers entering, leaving and rebranding

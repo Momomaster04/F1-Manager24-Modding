@@ -1,6 +1,7 @@
 """Our own permanent copy of results, because the game deletes them.
 
-The game drops practice and qualifying when a season ends, and everything else after five seasons.
+The game drops practice, qualifying and car part designs when a season ends, and other results after five
+seasons. It never keeps old engine stats at all, so those are recorded each time they are seen to change.
 Each save slot is recorded from the season it was in when first seen. This only ever reads the saves;
 the copies go in a separate SQLite file.
 
@@ -23,6 +24,7 @@ from typing import Iterator
 from .history import final_standings
 from .queries import player_team
 from .results import live_seasons, standings, weekends
+from .rnd import car_snapshot, engine_steps
 from .savefile import Save
 
 SCHEMA = """
@@ -31,6 +33,8 @@ CREATE TABLE IF NOT EXISTS Weekends (RaceID INTEGER, Fingerprint TEXT, Data TEXT
 CREATE TABLE IF NOT EXISTS SlotWeekends (Slot TEXT, RaceID INTEGER, Fingerprint TEXT, Season INTEGER, Date TEXT,
     PRIMARY KEY (Slot, RaceID));
 CREATE TABLE IF NOT EXISTS SlotSeasons (Slot TEXT, Season INTEGER, Final INTEGER, Data TEXT, PRIMARY KEY (Slot, Season));
+CREATE TABLE IF NOT EXISTS SlotCars (Slot TEXT, Season INTEGER, Data TEXT, PRIMARY KEY (Slot, Season));
+CREATE TABLE IF NOT EXISTS SlotEngines (StepID INTEGER PRIMARY KEY, Slot TEXT, Date TEXT, RunID INTEGER, Data TEXT);
 """
 SETTLE_SECONDS = 10  # leave a file alone until the game has clearly finished writing it
 
@@ -82,6 +86,28 @@ class Archive:
                             "history": final_standings(con, season)}
                     db.execute("INSERT OR REPLACE INTO SlotSeasons VALUES (?, ?, ?, ?)",
                                (slot, season, int(season < current), json.dumps(data)))
+            self._keep_cars(db, slot, con)
+            self._keep_engines(db, slot, con)
+
+    @staticmethod
+    def _keep_cars(db: sqlite3.Connection, slot: str, con: sqlite3.Connection) -> None:
+        """This season's finished car parts. Once the season is over they are never touched again."""
+        new = car_snapshot(con)
+        row = db.execute("SELECT Data FROM SlotCars WHERE Slot = ? AND Season = ?", (slot, new["season"])).fetchone()
+        old = json.loads(row[0]) if row else {"today": 0, "designs": []}
+        have, had = ({d["design"] for d in s["designs"]} for s in (new, old))
+        if not have or (have < had and new["today"] >= old["today"]):
+            return  # the game has started clearing this season's designs: keep the fuller copy
+        db.execute("INSERT OR REPLACE INTO SlotCars VALUES (?, ?, ?)", (slot, new["season"], json.dumps(new)))
+
+    @staticmethod
+    def _keep_engines(db: sqlite3.Connection, slot: str, con: sqlite3.Connection) -> None:
+        """Add a step for every engine change since the last one recorded."""
+        last = db.execute("SELECT Data FROM SlotEngines WHERE Slot = ? ORDER BY StepID DESC LIMIT 1", (slot,)).fetchone()
+        run = db.execute("SELECT MAX(RunID) FROM SlotEngines WHERE Slot = ?", (slot,)).fetchone()[0]
+        db.executemany("INSERT INTO SlotEngines (Slot, Date, RunID, Data) VALUES (?, ?, ?, ?)",
+                       [(slot, s["date"], s["run"], json.dumps(s["makers"]))
+                        for s in engine_steps(con, json.loads(last[0]) if last else None, run or 0)])
 
     def _start(self, db: sqlite3.Connection, slot: str, current: int, today: str, prints: dict[int, str]) -> int:
         """Match the slot's records to what the save now holds, and return the season recording began."""
@@ -89,6 +115,8 @@ class Archive:
         # The player may have loaded an earlier save: forget anything that hasn't happened yet
         db.execute("DELETE FROM SlotWeekends WHERE Slot = ? AND Date > ?", (slot, today))
         db.execute("DELETE FROM SlotSeasons WHERE Slot = ? AND Season > ?", (slot, current))
+        db.execute("DELETE FROM SlotCars WHERE Slot = ? AND Season > ?", (slot, current))
+        db.execute("DELETE FROM SlotEngines WHERE Slot = ? AND Date > ?", (slot, today))
         mine = dict(db.execute("SELECT RaceID, Fingerprint FROM SlotWeekends WHERE Slot = ?", (slot,)))
         if known and (not mine or any(prints.get(r) == f for r, f in mine.items())):
             start = min(known[0], current)
@@ -98,7 +126,7 @@ class Archive:
         else:
             if mine:  # another career has been saved over this slot: put the old one's records aside
                 aside = f"{slot}#{min(mine.items())[1]}"
-                for table in ("Slots", "SlotWeekends", "SlotSeasons"):
+                for table in ("Slots", "SlotWeekends", "SlotSeasons", "SlotCars", "SlotEngines"):
                     db.execute(f"DELETE FROM {table} WHERE Slot = ?", (aside,))
                     db.execute(f"UPDATE {table} SET Slot = ? WHERE Slot = ?", (aside, slot))
             start = self._adopt(db, slot, current, today, prints) or current
@@ -121,6 +149,10 @@ class Archive:
                 db.execute("INSERT OR REPLACE INTO SlotWeekends VALUES (?, ?, ?, ?, ?)", (slot, race, code, season, day))
         db.execute("INSERT OR REPLACE INTO SlotSeasons SELECT ?, Season, Final, Data FROM SlotSeasons "
                    "WHERE Slot = ? AND Season < ?", (slot, source, current))
+        db.execute("INSERT OR REPLACE INTO SlotCars SELECT ?, Season, Data FROM SlotCars "
+                   "WHERE Slot = ? AND Season < ?", (slot, source, current))
+        db.execute("INSERT INTO SlotEngines (Slot, Date, RunID, Data) SELECT ?, Date, RunID, Data FROM SlotEngines "
+                   "WHERE Slot = ? AND Date <= ? ORDER BY StepID", (slot, source, today))
         return min(db.execute("SELECT StartSeason FROM Slots WHERE Slot = ?", (source,)).fetchone()[0], current)
 
     @staticmethod
@@ -163,6 +195,18 @@ class Shelf:
         with self.archive._open() as db:
             return {s: json.loads(d) for s, d in db.execute(
                 "SELECT Season, Data FROM SlotSeasons WHERE Slot = ?", (self.slot,))}
+
+    def cars(self) -> dict[int, dict]:
+        """{season: every team's finished car parts}, see rnd.car_snapshot."""
+        with self.archive._open() as db:
+            return {s: json.loads(d) for s, d in db.execute(
+                "SELECT Season, Data FROM SlotCars WHERE Slot = ?", (self.slot,))}
+
+    def engines(self) -> list[dict]:
+        """Every engine change seen, oldest first, see rnd.engine_steps."""
+        with self.archive._open() as db:
+            return [{"date": day, "run": run, "makers": json.loads(d)} for day, run, d in db.execute(
+                "SELECT Date, RunID, Data FROM SlotEngines WHERE Slot = ? ORDER BY StepID", (self.slot,))]
 
     def weekends(self, season: int) -> list[dict]:
         with self.archive._open() as db:

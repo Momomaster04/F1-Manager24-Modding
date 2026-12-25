@@ -2,6 +2,7 @@
 
 Run from the repo root: python -m unittest discover tests
 """
+import json
 import sqlite3
 import struct
 import tempfile
@@ -1249,24 +1250,109 @@ class RndTests(unittest.TestCase):
         self.assertFalse(self.rnd.overview(self.con)["chart"]["gap"])  # the score is still the default
 
     def test_engine_history(self):
-        self.assertIsNone(self.rnd.engine_development(self.con))
+        self.assertEqual(self.rnd.engine_development(self.con)["changes"], 0)
+        power = lambda maker: maker["stats"][0]["values"]
         before = self.con.execute("SELECT UnitValue FROM Parts_Designs_StatValues WHERE DesignID = 10 AND PartStat = 10").fetchone()[0]
         self.development.apply_run(self.con, 1)
         self.development.apply_run(self.con, 2)
         after = self.con.execute("SELECT UnitValue FROM Parts_Designs_StatValues WHERE DesignID = 10 AND PartStat = 10").fetchone()[0]
         data = self.rnd.engine_development(self.con)
-        self.assertEqual((data["runs"], len(data["labels"])), (2, 3))  # Start and two runs, no separate "Now"
+        self.assertEqual(data["notes"], ["first recorded", "development run", "development run"])
         renault = next(m for m in data["makers"] if m["name"] == "Renault")
-        self.assertAlmostEqual(renault["power"][0], before, 3)
-        self.assertAlmostEqual(renault["power"][-1], after, 3)
+        self.assertAlmostEqual(power(renault)[0], before, 3)
+        self.assertAlmostEqual(power(renault)[-1], after, 3)
 
-    def test_engine_history_shows_hand_edits_as_now(self):
+    def test_engine_history_shows_hand_edits(self):
         self.development.apply_run(self.con, 1)
         self.con.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 99 WHERE DesignID = 10 AND PartStat = 10")
         data = self.rnd.engine_development(self.con)
         renault = next(m for m in data["makers"] if m["name"] == "Renault")
-        self.assertEqual((data["labels"][-1], renault["power"][-1]), ("Now", 99))
-        self.assertTrue(all(len(m["power"]) == len(data["labels"]) for m in data["makers"]))
+        self.assertEqual((data["notes"][-1], renault["stats"][0]["values"][-1]), ("other change", 99))
+        self.assertTrue(all(len(s["values"]) == len(data["labels"]) for m in data["makers"] for s in m["stats"]))
+
+    def test_one_stat(self):
+        self.add_cars()  # stat 7 is always 50 points (5.0) below the average
+        data = self.rnd.car_development(self.con, stat=7)
+        self.assertEqual((data["stat_name"], round(data["you"]["now"], 2)), ("Low-speed downforce", 47.5))
+        self.con.execute("DELETE FROM Parts_Designs_StatValues WHERE PartStat = 7 AND DesignID IN "
+                         "(SELECT DesignID FROM Parts_Designs WHERE PartType = 3)")
+        data = self.rnd.car_development(self.con, stat=7)  # the average of the five parts that still have it
+        self.assertEqual(round(data["compare"]["now"], 2), 55.0)
+        self.assertNotIn("Body", {r["part"] for r in data["upgrades"][0]["rows"]})
+        self.assertIsNone(self.rnd.car_development(self.con, part=3, stat=7)["stat"])  # back to the overall score
+
+    def archive(self):
+        from f1mod.archive import Archive
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return Archive(Path(tmp.name) / "results.sqlite")
+
+    def end_season(self):
+        self.con.execute("DELETE FROM Parts_Designs WHERE ValidFrom = 2025 AND PartType > 2")
+        self.con.execute("UPDATE Player_State SET CurrentSeason = 2026, Day = 46023")
+
+    def test_past_seasons_are_kept(self):
+        self.add_cars()
+        archive = self.archive()
+        view = lambda **k: self.rnd.overview(self.con, kept=archive.shelf("save12"), **k)
+        archive.capture("save12", self.con)
+        before = view(season=2025, part=7, stat=8)
+        self.con.execute("DELETE FROM Parts_Designs WHERE DesignID = ?", (self.floor,))  # clearing up has begun
+        archive.capture("save12", self.con)
+        self.end_season()
+        for part in range(3, 9):
+            self.design(5, part, 46000, 700, season=2026)
+        archive.capture("save12", self.con)
+        self.assertEqual(view()["car"]["seasons"], [2026, 2025])
+        after = view(season=2025, part=7, stat=8)
+        self.assertEqual(after["chart"], before["chart"])
+        self.assertEqual([u["rows"] for u in after["car"]["upgrades"]], [u["rows"] for u in before["car"]["upgrades"]])
+        self.assertFalse(after["car"]["current"])
+        self.assertEqual(view()["car"]["you"]["now"], 70.0)
+
+    def test_loading_an_earlier_save_forgets_later_parts(self):
+        self.add_cars()
+        archive = self.archive()
+        archive.capture("save12", self.con)
+        self.con.execute("DELETE FROM Parts_Designs WHERE DayCompleted >= 45750 AND ValidFrom = 2025")
+        self.con.execute("UPDATE Player_State SET Day = 45720")
+        archive.capture("save12", self.con)
+        self.assertEqual(max(d["day"] for d in archive.shelf("save12").cars()[2025]["designs"]), 45700)
+
+    def test_every_engine_change_is_recorded(self):
+        archive = self.archive()
+        steps = lambda: [(s["date"], s["run"], s["makers"][1]["stats"]["0-10"]) for s in archive.shelf("save12").engines()]
+        change = lambda power: self.con.execute(
+            "UPDATE Parts_Designs_StatValues SET UnitValue = ? WHERE DesignID = 10 AND PartStat = 10", (power,))
+        archive.capture("save12", self.con)
+        archive.capture("save12", self.con)  # nothing changed, nothing added
+        self.assertEqual(steps(), [("2025-08-04", None, 80.0)])
+        change(90)
+        archive.capture("save12", self.con)
+        self.development.apply_run(self.con, 1)
+        self.development.apply_run(self.con, 2)
+        archive.capture("save12", self.con)  # both runs, although it only looked once
+        self.assertEqual([run for _, run, _ in steps()], [None, None, 1, 2])
+        self.end_season()
+        change(85)  # the game's winter changes
+        self.con.execute("DROP TABLE F1Mod_DevelopmentLog")
+        archive.capture("save12", self.con)
+        self.assertEqual(steps()[-1], ("2026-01-01", None, 85.0))
+        data = self.rnd.overview(self.con, kept=archive.shelf("save12"), engine_stat="0-10")
+        self.assertEqual([y for _, y in data["engine_chart"]["series"][1]["points"]][:2], [80.0, 90.0])
+        self.con.execute("UPDATE Player_State SET CurrentSeason = 2025, Day = 45873")
+        change(80)  # an earlier save is loaded: the winter hasn't happened
+        archive.capture("save12", self.con)
+        self.assertEqual((steps()[-1], len(steps())), (("2025-08-04", None, 80.0), 5))
+
+    def test_a_career_in_a_new_slot_brings_its_rnd(self):
+        self.add_cars()
+        archive = self.archive()
+        archive.capture("save12", self.con)
+        self.end_season()
+        archive.capture("save14", self.con)
+        self.assertIn(2025, archive.shelf("save14").cars())
+        self.assertEqual(len(archive.shelf("save14").engines()), 1)
 
     def test_page(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1274,7 +1360,23 @@ class RndTests(unittest.TestCase):
             client = create_app(tmp, check_game=False).test_client()
             page = client.get("/s/save12/rnd?part=x&team=y").get_data(as_text=True)
             self.assertIn("no finished car parts", page)
-            self.assertIn("No development runs yet", page)
+            self.assertIn("No engine changes yet", page)
+            self.assertNotIn('name="season"', page)
+
+    def test_page_for_a_past_season(self):
+        self.add_cars()
+        snap = self.rnd.car_snapshot(self.con)
+        archive = self.archive()
+        with archive._open() as db:
+            db.execute("INSERT INTO SlotCars VALUES ('save12', 2024, ?)", (json.dumps({**snap, "season": 2024}),))
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "save12.sav").write_bytes(make_career_save())
+            client = create_app(tmp, check_game=False, archive=archive).test_client()
+            page = client.get("/s/save12/rnd?season=2024&part=7&stat=8&view=gap&engine_stat=0-6").get_data(as_text=True)
+            self.assertIn("Floor medium-speed downforce, 2024", page)
+            self.assertIn("Gap at end", page)
+            self.assertNotIn("Being designed", page)  # only known for the season in progress
+            self.assertIn("no finished car parts", client.get("/s/save12/rnd").get_data(as_text=True))
 
 
 class EmptySlotTests(unittest.TestCase):
