@@ -15,7 +15,18 @@ from f1mod.panel import create_app
 
 SCHEMA = """
 CREATE TABLE Player_State (Day INTEGER, CurrentSeason INTEGER);
-CREATE TABLE Player (TeamID INTEGER);
+CREATE TABLE Player (TeamID INTEGER, FirstGameDay INTEGER);
+CREATE TABLE Staff_GameData (StaffID INTEGER, StaffType INTEGER);
+CREATE TABLE Staff_Contracts (StaffID INTEGER, ContractType INTEGER, TeamID INTEGER, PosInTeam INTEGER);
+CREATE TABLE Player_History (TeamID INTEGER, StartDay INTEGER, EndDay INTEGER);
+CREATE TABLE Staff_Driver_RaceRecordBeforeGameStart (StaffID INTEGER, Formula INTEGER, TotalChampionshipWins INTEGER,
+    TotalWins INTEGER, TotalPodiums INTEGER, TotalPoles INTEGER, TotalFastestLaps INTEGER);
+CREATE TABLE Staff_Driver_RaceRecordSinceGameStart (StaffID INTEGER, Formula INTEGER, TotalChampionshipWins INTEGER,
+    TotalWins INTEGER, TotalPodiums INTEGER, TotalPoles INTEGER, TotalFastestLaps INTEGER);
+CREATE TABLE Teams_RaceRecordBeforeGameStart (TeamID INTEGER, TotalConstructorChampionshipWins INTEGER,
+    TotalDriverWins INTEGER, TotalDriverPodiums INTEGER, TotalDriverPoles INTEGER, TotalDriverFastestLaps INTEGER);
+CREATE TABLE Teams_RaceRecordSinceGameStart (TeamID INTEGER, TotalConstructorChampionshipWins INTEGER,
+    TotalDriverWins INTEGER, TotalDriverPodiums INTEGER, TotalDriverPoles INTEGER, TotalDriverFastestLaps INTEGER);
 CREATE TABLE Teams (TeamID INTEGER PRIMARY KEY, TeamName TEXT, TeamNameLocKey TEXT, Formula INTEGER);
 CREATE TABLE Teams_Colours (ColourID INTEGER PRIMARY KEY, TeamID INTEGER, Colour INTEGER);
 CREATE TABLE Parts_Enum_EngineManufacturers (Value INTEGER PRIMARY KEY, Name TEXT, TeamID INTEGER,
@@ -69,7 +80,7 @@ def make_career_db() -> bytes:
         con.executemany("INSERT INTO Teams_Colours VALUES (?, ?, ?)",
                         [(1, 1, 0xFFE8002D), (2, 5, 0xFF0093CC), (3, 6, 0xFF64C4FF), (4, 32, 0xFFFFFFFF)])
         con.execute("INSERT INTO Player_State VALUES (45873, 2025)")
-        con.execute("INSERT INTO Player VALUES (5)")
+        con.execute("INSERT INTO Player VALUES (5, 45340)")  # career began in February 2024
         con.executemany("INSERT INTO Parts_Enum_EngineManufacturers VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
             (1, "Ferrari", 1, 1, 2, 3, 23_000_000, 5_750_000, 1_725_000, 10),
             (2, "Renault", 5, 10, 11, 12, 20_000_000, 5_000_000, 1_500_000, 10),
@@ -832,7 +843,7 @@ class ResultsTests(unittest.TestCase):
 
     def test_names_that_run_together(self):
         for key, name in (("Forename_Male_AndreaKimi", "Andrea Kimi"), ("Surname_vanderEijk", "van der Eijk"),
-                          ("Surname_MacPherson", "MacPherson"), ("Surname_Perez1", "Perez")):
+                          ("Surname_MacPherson", "MacPherson"), ("Surname_OWard", "O'Ward"), ("Surname_Perez1", "Perez")):
             self.assertEqual(self.results._person_name(f"[StaffName_{key}]"), name)
 
     def test_wins_and_podiums(self):
@@ -887,6 +898,78 @@ class ResultsTests(unittest.TestCase):
             self.con.execute(f"DELETE FROM {table}")
         data = self.results.season_results(self.con)
         self.assertEqual((data["races"], data["race"], data["drivers"], data["result"]), ([], None, [], []))
+
+
+class HistoryTests(unittest.TestCase):
+    def setUp(self):
+        from f1mod import history
+        self.history = history
+        self.con = open_db()
+        # The player ran Lamborghini for a few days, then moved to Alpine for the 2024 season
+        self.con.executemany("INSERT INTO Player_History VALUES (?, ?, ?)", [(32, 45340, 45343), (5, 45344, None)])
+        self.con.executemany("INSERT INTO Races_DriverStandings VALUES (?, ?, ?, ?, ?)", [
+            (2024, 30, 43, 1, 1), (2024, 17, 40, 2, 1), (2023, 17, 90, 1, 1), (2023, 552, 80, 2, 1),
+            (2022, 30, 10, 1, 2)])  # F2 only: not an F1 season
+        self.con.executemany("INSERT INTO Races_TeamStandings VALUES (?, ?, ?, ?, ?)",
+                             [(2024, 6, 43, 1, 1), (2024, 5, 40, 2, 1), (2023, 1, 90, 1, 1)])
+        self.con.executemany("INSERT INTO Parts_TeamHistory VALUES (2024, ?, ?)", [(6, 1), (5, 2)])
+        self.con.executemany("INSERT INTO Races_Results VALUES (?, ?, ?, ?, ?, 50, 3600.0, 70.0, ?, 0, 1)", [
+            (2024, 90, 1, 30, 6, 25), (2024, 90, 2, 17, 5, 18), (2024, 91, 2, 30, 6, 18), (2024, 91, 1, 17, 5, 22),
+            (2023, 80, 1, 17, 1, 25)])
+        self.con.executemany("INSERT INTO Staff_Driver_RaceRecordBeforeGameStart VALUES (?, ?, ?, ?, ?, ?, ?)",
+                             [(17, 1, 0, 6, 35, 3, 11), (30, 2, 1, 11, 30, 5, 9)])
+        self.con.executemany("INSERT INTO Staff_Driver_RaceRecordSinceGameStart VALUES (?, ?, ?, ?, ?, ?, ?)",
+                             [(17, 1, 0, 3, 5, 1, None), (30, 1, 1, 1, 3, 0, 0)])
+        self.con.execute("INSERT INTO Teams_RaceRecordBeforeGameStart VALUES (6, 9, 114, 313, 128, 133)")
+        self.con.execute("INSERT INTO Teams_RaceRecordSinceGameStart VALUES (6, 1, 2, 3, 0, 0)")
+        self.con.executemany("INSERT INTO Staff_GameData VALUES (?, ?)", [(17, 0), (30, 0), (552, 0), (50, 2)])
+        self.con.executemany("INSERT INTO Staff_Contracts VALUES (?, ?, ?, ?)", [
+            (30, 0, 6, 1), (552, 0, 5, 3), (552, 3, 5, 1),  # a reserve who has signed for a race seat next year
+            (50, 0, 5, 1)])  # a race engineer
+        self.data = self.history.career_history(self.con)
+
+    def test_only_finished_f1_seasons_newest_first(self):
+        self.assertEqual([s["season"] for s in self.data["seasons"]], [2024, 2023])
+
+    def test_champions_and_engines(self):
+        season = self.data["seasons"][0]
+        self.assertEqual([(d["driver"], d["team"], d["wins"], d["podiums"]) for d in season["drivers"]],
+                         [("Nyck de Vries", "Williams", 1, 2), ("Sergio Perez", "Alpine", 1, 2)])
+        self.assertEqual([(t["team"], t["engine"]) for t in season["teams"]], [("Williams", "Ferrari"), ("Alpine", "Renault")])
+
+    def test_your_finish(self):
+        self.assertEqual(self.data["seasons"][0]["you"]["position"], 2)  # Alpine, not the team left in February
+        self.assertIsNone(self.data["seasons"][1]["you"])  # before the career
+
+    def test_player_changing_teams(self):
+        self.con.execute("UPDATE Player_History SET EndDay = 45658 WHERE TeamID = 5")  # leaves on 1 January 2025
+        self.con.execute("INSERT INTO Player_History VALUES (6, 45658, NULL)")
+        self.assertEqual([self.history.player_team(self.con, s) for s in (2023, 2024, 2025)], [None, 5, 6])
+
+    def test_seasons_before_the_career_dont_count_wins(self):
+        season = self.history.career_history(self.con, 2023)["chosen"]
+        self.assertEqual((season["season"], season["complete"], season["drivers"][0]["wins"]), (2023, False, None))
+        self.assertEqual(season["drivers"][1]["team"], "–")       # no result left to tell their team
+        self.assertEqual(season["teams"][0]["engine"], "–")       # no supplier recorded that year
+
+    def test_records_add_before_and_since(self):
+        drivers = {d["name"]: d for d in self.data["drivers"]}
+        self.assertEqual(self.data["drivers"][0]["name"], "Nyck de Vries")  # a title beats more wins
+        self.assertEqual((drivers["Sergio Perez"]["wins"], drivers["Sergio Perez"]["fastest_laps"]), ((9, 3), (11, 0)))
+        self.assertEqual(drivers["Nyck de Vries"]["wins"], (1, 1))  # his F2 wins aren't mixed in
+        self.assertEqual({n: d["racing"] for n, d in drivers.items()}, {"Nyck de Vries": True, "Sergio Perez": False})
+        williams = self.data["teams"][0]
+        self.assertEqual((williams["name"], williams["titles"], williams["wins"]), ("Williams", (10, 1), (116, 2)))
+        self.assertEqual(len(self.data["teams"]), 4)  # teams without records are still listed
+
+    def test_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "save12.sav").write_bytes(make_career_save())
+            client = create_app(tmp, check_game=False).test_client()
+            page = client.get("/s/save12/history").get_data(as_text=True)  # a first season: nothing finished yet
+            self.assertIn("no finished seasons yet", page)
+            self.assertIn("All-time records", page)
+            self.assertEqual(client.get("/s/save12/history?season=nonsense").status_code, 200)
 
 
 class EmptySlotTests(unittest.TestCase):

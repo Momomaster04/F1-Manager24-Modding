@@ -33,6 +33,7 @@ def _person_name(loc_key: str) -> str:
     if custom:
         return custom
     name = re.sub(r"\d+$", "", (loc_key or "").strip("[]").rsplit("_", 1)[-1])
+    name = re.sub(r"^O(?=[A-Z])", "O'", name)  # OWard -> O'Ward
     # Keys run double names together: deVries -> de Vries, AndreaKimi -> Andrea Kimi, but not MacPherson
     return re.sub(r"(?<=[a-z])(?<!Mc)(?<!Mac)(?=[A-Z])", " ", name).replace("vander ", "van der ")
 

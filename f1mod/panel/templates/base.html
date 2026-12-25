@@ -12,6 +12,7 @@
     {% if slot %}
     <nav class="tabs">
       <a href="{{ url_for('results_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'results_page' }}">Results</a>
+      <a href="{{ url_for('history_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'history_page' }}">History</a>
       <a href="{{ url_for('engines', slot=slot) }}" class="{{ 'active' if request.endpoint == 'engines' or (request.endpoint == 'saved' and result.back == 'engines') }}">Engines</a>
       <a href="{{ url_for('development_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'development_page' or (request.endpoint == 'saved' and result.back == 'development_page') }}">Development</a>
       <a href="{{ url_for('suppliers', slot=slot) }}" class="{{ 'active' if request.endpoint == 'suppliers' or (request.endpoint == 'saved' and result.back == 'suppliers') }}">Suppliers</a>

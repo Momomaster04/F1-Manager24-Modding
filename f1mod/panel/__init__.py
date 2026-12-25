@@ -9,6 +9,7 @@ from typing import Callable
 from flask import Flask, abort, redirect, render_template, request, url_for
 
 from .. import development, edits, queries
+from .. import history as career
 from .. import results as race_results
 from ..diff import diff_databases
 from ..safety import GameRunningError, game_running, install_save
@@ -221,6 +222,11 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     def results_page(slot):
         race_id = request.args.get("race", type=int)
         return page("results.html", slot, lambda con: race_results.season_results(con, race_id))
+
+    @app.route("/s/<slot>/history")
+    def history_page(slot):
+        season = request.args.get("season", type=int)
+        return page("history.html", slot, lambda con: career.career_history(con, season))
 
     @app.route("/s/<slot>/suppliers", methods=["GET", "POST"])
     def suppliers(slot):

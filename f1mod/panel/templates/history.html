@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}History · FIA Control{% endblock %}
+{% macro team_cell(row) %}<span class="team"><i style="background: {{ row.colour }}"></i>{{ row.team }}</span>{% endmacro %}
+{% macro count(value) %}{{ '–' if value is none else value or '' }}{% endmacro %}
+{% macro record(value) %}{% if value[0] %}{{ value[0] }}{% if value[1] %} <span class="gain" title="Since your career began">(+{{ value[1] }})</span>{% endif %}{% endif %}{% endmacro %}
+{% block content %}
+<h1>History</h1>
+{% if data.seasons %}
+{% set s = data.chosen %}
+<section class="card">
+  <h2>Champions</h2>
+  <p class="muted">The game keeps the current season and the four before it, then drops the oldest each year.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Season</th><th>Drivers' champion</th><th>Team</th><th>Runner-up</th><th>Constructors' champion</th><th>You</th></tr></thead>
+    <tbody>
+      {% for y in data.seasons %}
+      <tr>
+        <td><a class="link" href="?season={{ y.season }}#season">{{ y.season }}</a></td>
+        {% if y.drivers %}
+        <td><strong>{{ y.drivers[0].driver }}</strong> <span class="muted">{{ y.drivers[0].points | int }} pts</span></td>
+        <td>{{ team_cell(y.drivers[0]) }}</td>
+        <td>{% if y.drivers | length > 1 %}{{ y.drivers[1].driver }} <span class="muted">{{ (y.drivers[1].points - y.drivers[0].points) | int }}</span>{% endif %}</td>
+        {% else %}<td>–</td><td>–</td><td>–</td>{% endif %}
+        <td>{% if y.teams %}{{ team_cell(y.teams[0]) }}{% else %}–{% endif %}</td>
+        <td>{% if y.you %}P{{ y.you.position }} <span class="muted">{{ y.you.team }}, {{ y.you.points | int }} pts</span>{% else %}<span class="muted">–</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+
+<section class="card" id="season">
+  <div class="race-head">
+    <h2>{{ s.season }} final standings</h2>
+    <form method="get" action="#season">
+      <label>Season
+        <select name="season" onchange="this.form.submit()">
+          {% for y in data.seasons %}
+          <option value="{{ y.season }}" {{ 'selected' if y.season == s.season }}>{{ y.season }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <noscript><button class="btn">Show</button></noscript>
+    </form>
+  </div>
+  {% if not s.complete %}
+  <p class="muted">This was before your career. The game's race results for real seasons have gaps, so wins and podiums aren't counted. The points are the full season's.</p>
+  {% endif %}
+  <div class="two-col standings season-tables">
+    <div class="scroll"><table>
+      <thead><tr><th></th><th>Driver</th><th>Team</th><th class="num">Wins</th><th class="num">Podiums</th><th class="num">Points</th></tr></thead>
+      <tbody>
+        {% for d in s.drivers %}
+        <tr class="{{ 'highlight' if s.player_team and d.team_id == s.player_team }}">
+          <td>{{ d.position }}</td><td>{{ d.driver }}</td><td>{{ team_cell(d) }}</td>
+          <td class="num">{{ count(d.wins) }}</td><td class="num">{{ count(d.podiums) }}</td><td class="num"><strong>{{ d.points | int }}</strong></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+    <div class="scroll"><table>
+      <thead><tr><th></th><th>Team</th><th>Engine</th><th class="num">Wins</th><th class="num">Points</th></tr></thead>
+      <tbody>
+        {% for t in s.teams %}
+        <tr class="{{ 'highlight' if s.player_team and t.team_id == s.player_team }}">
+          <td>{{ t.position }}</td><td>{{ team_cell(t) }}</td><td>{{ t.engine }}</td>
+          <td class="num">{{ count(t.wins) }}</td><td class="num"><strong>{{ t.points | int }}</strong></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+  </div>
+</section>
+{% else %}
+<p class="empty">This save has no finished seasons yet.</p>
+{% endif %}
+
+<section class="card">
+  <h2>All-time records</h2>
+  <p class="muted">Career totals, with <span class="gain">(+)</span> showing what was added since your career began in {{ data.career_start }}.
+    Totals from before then are the game's own starting numbers, so they can differ a little from real life.</p>
+  <h3>Teams</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Team</th><th class="num">Constructors' titles</th><th class="num">Wins</th><th class="num">Podiums</th><th class="num">Poles</th><th class="num">Fastest laps</th></tr></thead>
+    <tbody>
+      {% for t in data.teams %}
+      <tr class="{{ 'highlight' if t.team_id == data.player_team }}"><td>{{ team_cell(t) }}</td>
+        {% for k in ('titles', 'wins', 'podiums', 'poles', 'fastest_laps') %}<td class="num">{{ record(t[k]) }}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  <h3>Drivers</h3>
+  <p class="muted">Everyone with a race seat now, plus others in the save who have been on the podium.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Driver</th><th class="num">Titles</th><th class="num">Wins</th><th class="num">Podiums</th><th class="num">Poles</th><th class="num">Fastest laps</th></tr></thead>
+    <tbody>
+      {% for d in data.drivers %}
+      <tr><td>{{ d.name }}{% if not d.racing %} <span class="muted">(not racing)</span>{% endif %}</td>
+        {% for k in ('titles', 'wins', 'podiums', 'poles', 'fastest_laps') %}<td class="num">{{ record(d[k]) }}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endblock %}

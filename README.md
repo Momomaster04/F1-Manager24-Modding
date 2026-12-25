@@ -24,9 +24,10 @@ The game can't run new logic, so the tool works on the save file between session
 
 **Read-only views:**
 - Season results: championship standings, every race in full, sprints and a season grid
+- Career history: past champions, final standings with each team's engine, and all-time driver and team records
 
 **Planned:**
-- Career history and an R&D chart
+- An R&D chart
 - Manufacturers entering, leaving and rebranding
 - The player's team starting its own engine programme mid-career
 - An end-of-season engine report, plus a file watcher that runs the tool automatically on each save
@@ -69,7 +70,7 @@ python tools/install.py work/save_edited.sav save12 work/backups
 python -m f1mod.panel --label save12="Test save"
 ```
 
-Then open http://127.0.0.1:5000. It lists the career saves in your save folder and shows each one's results, engines, engine development, suppliers, regulations and money. It only runs on your own machine.
+Then open http://127.0.0.1:5000. It lists the career saves in your save folder and shows each one's results, history, engines, engine development, suppliers, regulations and money. It only runs on your own machine.
 
 Pages that change a save have a **Save** button. Saving refuses while the game is running, keeps a copy of the save first (in `work/backups`, or `--backup-dir`), checks the edited database, writes it back into the same slot and shows exactly what changed. Then you load that save in game. Use `--save-dir` to point the panel at another folder.
 
