@@ -101,6 +101,11 @@ def career_start(con: sqlite3.Connection) -> int:
     return game_date(con.execute("SELECT FirstGameDay FROM Player").fetchone()[0]).year
 
 
+def career_id(con: sqlite3.Connection) -> str:
+    """The same for every save of one career and different for any other: the game gives each a random seed."""
+    return "{}-{}".format(*con.execute("SELECT UniqueSeed, FirstGameDay FROM Player").fetchone())
+
+
 def player_team(con: sqlite3.Connection, season: int) -> int | None:
     """The team the player was running at the end of a season, or None before their career."""
     if season < career_start(con):

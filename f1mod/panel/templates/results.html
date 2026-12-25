@@ -5,7 +5,7 @@
 <div class="race-head">
   <h1>Results <span class="muted">· {{ data.season }}</span></h1>
   {% if data.seasons | length > 1 %}
-  <form method="get">
+  <form method="get" action="{{ request.path }}">
     <label>Season
       <select name="season" onchange="this.form.submit()">
         {% for y in data.seasons %}<option value="{{ y }}" {{ 'selected' if y == data.season }}>{{ y }}</option>{% endfor %}

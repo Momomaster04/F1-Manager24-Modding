@@ -17,7 +17,7 @@ from f1mod.panel import create_app
 
 SCHEMA = """
 CREATE TABLE Player_State (Day INTEGER, CurrentSeason INTEGER);
-CREATE TABLE Player (TeamID INTEGER, FirstGameDay INTEGER);
+CREATE TABLE Player (TeamID INTEGER, FirstGameDay INTEGER, UniqueSeed INTEGER);
 CREATE TABLE Staff_GameData (StaffID INTEGER, StaffType INTEGER);
 CREATE TABLE Staff_Contracts (StaffID INTEGER, ContractType INTEGER, TeamID INTEGER, PosInTeam INTEGER);
 CREATE TABLE Player_History (TeamID INTEGER, StartDay INTEGER, EndDay INTEGER);
@@ -88,7 +88,7 @@ def make_career_db() -> bytes:
         con.executemany("INSERT INTO Teams_Colours VALUES (?, ?, ?)",
                         [(1, 1, 0xFFE8002D), (2, 5, 0xFF0093CC), (3, 6, 0xFF64C4FF), (4, 32, 0xFFFFFFFF)])
         con.execute("INSERT INTO Player_State VALUES (45873, 2025)")
-        con.execute("INSERT INTO Player VALUES (5, 45340)")  # career began in February 2024
+        con.execute("INSERT INTO Player VALUES (5, 45340, 526)")  # career began in February 2024
         con.executemany("INSERT INTO Parts_Enum_EngineManufacturers VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
             (1, "Ferrari", 1, 1, 2, 3, 23_000_000, 5_750_000, 1_725_000, 10),
             (2, "Renault", 5, 10, 11, 12, 20_000_000, 5_000_000, 1_500_000, 10),
@@ -1116,6 +1116,67 @@ class ArchiveTests(unittest.TestCase):
         self.archive.capture("save12", self.con)
         self.assertEqual([w["id"] for w in self.archive.shelf("save12").weekends(2025)], [1, 2])
 
+    def new_career(self, seed=900):
+        """A career on its first day: February 2024, before any race."""
+        con = open_db()
+        con.execute("UPDATE Player SET UniqueSeed = ?", (seed,))
+        con.execute("UPDATE Player_State SET Day = 45340, CurrentSeason = 2024")
+        for table in ("Races_Results", "Races_SprintResults", "Races_PracticeResults", "Races_QualifyingResults",
+                      "Races_DriverStandings", "Races_TeamStandings", "Races"):
+            con.execute(f"DELETE FROM {table}")
+        con.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 70 WHERE DesignID = 10 AND PartStat = 10")
+        self.addCleanup(con.close)
+        return con
+
+    def power(self, slot):
+        return [s["makers"][1]["stats"]["0-10"] for s in self.archive.shelf(slot).engines()]
+
+    def test_a_new_career_over_an_old_slot_starts_clean(self):
+        self.archive.capture("autosave", self.con)
+        new = self.new_career()
+        self.archive.capture("autosave", new)
+        shelf = self.archive.shelf("autosave")
+        self.assertEqual((shelf.start(), shelf.weekends(2025), list(shelf.seasons())), (2024, [], [2024]))
+        self.assertEqual(self.power("autosave"), [70])
+        # Two new careers with no races yet: only the game's seed tells them apart
+        newer = self.new_career(seed=901)
+        newer.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 60 WHERE DesignID = 10 AND PartStat = 10")
+        self.archive.capture("autosave", newer)
+        self.assertEqual(self.power("autosave"), [60])
+        # Back to the first career: everything it had is still there, and nothing from the others
+        self.archive.capture("autosave", self.con)
+        self.assertEqual((shelf.start(), [w["id"] for w in shelf.weekends(2025)]), (2025, [1, 2, 3]))
+        self.assertEqual((self.power("autosave"), list(shelf.seasons())), ([80], [2025]))
+
+    def test_a_new_career_saved_by_name_brings_what_the_autosave_recorded(self):
+        new = self.new_career()
+        self.archive.capture("autosave", new)
+        new.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 75 WHERE DesignID = 10 AND PartStat = 10")
+        self.archive.capture("save1", new)
+        self.assertEqual(self.power("save1"), [70, 75])
+
+    def test_running_the_only_race_again_keeps_everything_else(self):
+        new = self.new_career()
+        self.archive.capture("save1", new)
+        new.execute("UPDATE Player_State SET Day = 45370")
+        new.execute("INSERT INTO Races VALUES (90, 2024, 45360, 2, 1)")
+        new.execute("INSERT INTO Races_Results VALUES (2024, 90, 1, 30, 6, 50, 3600.0, 70.0, 25, 0, 1)")
+        new.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 75 WHERE DesignID = 10 AND PartStat = 10")
+        self.archive.capture("save1", new)
+        new.execute("UPDATE Races_Results SET DriverID = 17")
+        self.archive.capture("save1", new)
+        self.assertEqual(self.power("save1"), [70, 75])
+        self.assertEqual([w["sessions"]["race"][0]["driver_id"] for w in self.archive.shelf("save1").weekends(2024)], [17])
+
+    def test_results_files_from_before_careers_were_noted(self):
+        self.archive.capture("save12", self.con)
+        with self.archive._open() as db:
+            db.execute("ALTER TABLE Slots DROP COLUMN Career")
+        self.archive.capture("save12", self.con)
+        self.assertEqual(len(self.archive.shelf("save12").weekends(2025)), 3)
+        self.archive.capture("save12", self.new_career())
+        self.assertEqual(self.archive.shelf("save12").weekends(2025), [])
+
     def test_a_different_career_in_the_same_slot(self):
         self.archive.capture("save12", self.con)
         other = open_db()
@@ -1428,6 +1489,7 @@ class RndTests(unittest.TestCase):
             self.assertIn("Floor medium-speed downforce, 2024", page)
             self.assertIn("Gap at end", page)
             self.assertIn("Between seasons", page)
+            self.assertIn('action="/s/save12/rnd" class="toolbar', page)  # or the browser jumps to the last #section
             self.assertNotIn("Being designed", page)  # only known for the season in progress
             self.assertIn("no finished car parts", client.get("/s/save12/rnd").get_data(as_text=True))
 

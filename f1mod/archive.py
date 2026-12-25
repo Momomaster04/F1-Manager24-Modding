@@ -5,9 +5,10 @@ seasons. It never keeps old engine stats at all, so those are recorded each time
 Each save slot is recorded from the season it was in when first seen. This only ever reads the saves;
 the copies go in a separate SQLite file.
 
-How careers are kept apart: a weekend is stored under the race's ID plus a fingerprint of its finishing
-order. Slots only list which weekends are theirs. So two saves of one career share their weekends, and a
-race that is reloaded and run again gets a new fingerprint and replaces the old one for that slot.
+How careers are kept apart: the game gives every career a random seed, so a new career saved over an old slot
+is noticed straight away and the old records are put aside. A weekend is stored under the race's ID plus a
+fingerprint of its finishing order. Slots only list which weekends are theirs. So two saves of one career share
+their weekends, and a race that is run again gets a new fingerprint and replaces the old one for that slot.
 """
 from __future__ import annotations
 
@@ -22,13 +23,13 @@ from pathlib import Path
 from typing import Iterator
 
 from .history import final_standings
-from .queries import player_team
+from .queries import career_id, player_team
 from .results import live_seasons, standings, weekends
 from .rnd import car_snapshot, engine_steps
 from .savefile import Save
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS Slots (Slot TEXT PRIMARY KEY, StartSeason INTEGER);
+CREATE TABLE IF NOT EXISTS Slots (Slot TEXT PRIMARY KEY, StartSeason INTEGER, Career TEXT);
 CREATE TABLE IF NOT EXISTS Weekends (RaceID INTEGER, Fingerprint TEXT, Data TEXT, PRIMARY KEY (RaceID, Fingerprint));
 CREATE TABLE IF NOT EXISTS SlotWeekends (Slot TEXT, RaceID INTEGER, Fingerprint TEXT, Season INTEGER, Date TEXT,
     PRIMARY KEY (Slot, RaceID));
@@ -37,6 +38,7 @@ CREATE TABLE IF NOT EXISTS SlotCars (Slot TEXT, Season INTEGER, Data TEXT, PRIMA
 CREATE TABLE IF NOT EXISTS SlotEngines (StepID INTEGER PRIMARY KEY, Slot TEXT, Date TEXT, RunID INTEGER, Data TEXT,
     Season INTEGER);
 """
+TABLES = ("Slots", "SlotWeekends", "SlotSeasons", "SlotCars", "SlotEngines")
 SETTLE_SECONDS = 10  # leave a file alone until the game has clearly finished writing it
 
 
@@ -61,6 +63,8 @@ class Archive:
             db = sqlite3.connect(self.path)
             try:
                 db.executescript(SCHEMA)
+                if "Career" not in [c[1] for c in db.execute("PRAGMA table_info(Slots)")]:  # filled in at the next capture
+                    db.execute("ALTER TABLE Slots ADD COLUMN Career TEXT")
                 if "Season" not in [c[1] for c in db.execute("PRAGMA table_info(SlotEngines)")]:  # files from 26 Dec 2026
                     db.execute("ALTER TABLE SlotEngines ADD COLUMN Season INTEGER")
                     db.execute("UPDATE SlotEngines SET Season = CAST(SUBSTR(Date, 1, 4) AS INTEGER)")
@@ -78,7 +82,7 @@ class Archive:
         prints = {race: fingerprint(con, race) for (race,) in con.execute(
             "SELECT DISTINCT RaceID FROM Races_Results WHERE Season >= ?", (seasons[0],))}
         with self._open() as db:
-            start = self._start(db, slot, current, today, prints)
+            start = self._start(db, slot, career_id(con), current, today, prints)
             for season in seasons:
                 if season < start:
                     continue
@@ -114,38 +118,59 @@ class Archive:
                        [(slot, s["date"], s["season"], s["run"], json.dumps(s["makers"]))
                         for s in engine_steps(con, *((json.loads(last[0]), run or 0, last[1]) if last else ()))])
 
-    def _start(self, db: sqlite3.Connection, slot: str, current: int, today: str, prints: dict[int, str]) -> int:
+    def _start(self, db: sqlite3.Connection, slot: str, career: str, current: int, today: str,
+               prints: dict[int, str]) -> int:
         """Match the slot's records to what the save now holds, and return the season recording began."""
-        known = db.execute("SELECT StartSeason FROM Slots WHERE Slot = ?", (slot,)).fetchone()
-        # The player may have loaded an earlier save: forget anything that hasn't happened yet
-        db.execute("DELETE FROM SlotWeekends WHERE Slot = ? AND Date > ?", (slot, today))
-        db.execute("DELETE FROM SlotSeasons WHERE Slot = ? AND Season > ?", (slot, current))
-        db.execute("DELETE FROM SlotCars WHERE Slot = ? AND Season > ?", (slot, current))
-        db.execute("DELETE FROM SlotEngines WHERE Slot = ? AND (Date > ? OR Season > ?)", (slot, today, current))
-        mine = dict(db.execute("SELECT RaceID, Fingerprint FROM SlotWeekends WHERE Slot = ?", (slot,)))
-        if known and (not mine or any(prints.get(r) == f for r, f in mine.items())):
+        known = db.execute("SELECT StartSeason, Career FROM Slots WHERE Slot = ?", (slot,)).fetchone()
+        if known and self._is_other(db, slot, known[1], career, current, prints):
+            # Another career, or another version of this one, has been saved over the slot: put the old records aside
+            code = db.execute("SELECT Fingerprint FROM SlotWeekends WHERE Slot = ? ORDER BY RaceID", (slot,)).fetchone()
+            aside = f"{slot}#{known[1] or ''}#{code[0] if code else ''}"
+            for table in TABLES:
+                db.execute(f"DELETE FROM {table} WHERE Slot = ?", (aside,))
+                db.execute(f"UPDATE {table} SET Slot = ? WHERE Slot = ?", (aside, slot))
+            known = None
+        if known:
             start = min(known[0], current)
-            for race, code in mine.items():
-                if race in prints and prints[race] != code:  # run again with a different result
+            # The player may have loaded an earlier save: forget anything that hasn't happened yet
+            db.execute("DELETE FROM SlotWeekends WHERE Slot = ? AND Date > ?", (slot, today))
+            db.execute("DELETE FROM SlotSeasons WHERE Slot = ? AND Season > ?", (slot, current))
+            db.execute("DELETE FROM SlotCars WHERE Slot = ? AND Season > ?", (slot, current))
+            db.execute("DELETE FROM SlotEngines WHERE Slot = ? AND (Date > ? OR Season > ?)", (slot, today, current))
+            for race, code in db.execute("SELECT RaceID, Fingerprint FROM SlotWeekends WHERE Slot = ?", (slot,)).fetchall():
+                if prints.get(race, code) != code:  # run again with a different result
                     db.execute("DELETE FROM SlotWeekends WHERE Slot = ? AND RaceID = ?", (slot, race))
         else:
-            if mine:  # another career has been saved over this slot: put the old one's records aside
-                aside = f"{slot}#{min(mine.items())[1]}"
-                for table in ("Slots", "SlotWeekends", "SlotSeasons", "SlotCars", "SlotEngines"):
-                    db.execute(f"DELETE FROM {table} WHERE Slot = ?", (aside,))
-                    db.execute(f"UPDATE {table} SET Slot = ? WHERE Slot = ?", (aside, slot))
-            start = self._adopt(db, slot, current, today, prints) or current
-        db.execute("INSERT OR REPLACE INTO Slots VALUES (?, ?)", (slot, start))
+            start = self._adopt(db, slot, career, current, today, prints) or current
+        db.execute("INSERT OR REPLACE INTO Slots (Slot, StartSeason, Career) VALUES (?, ?, ?)", (slot, start, career))
         return start
 
     @staticmethod
-    def _adopt(db: sqlite3.Connection, slot: str, current: int, today: str, prints: dict[int, str]) -> int | None:
+    def _is_other(db: sqlite3.Connection, slot: str, before: str | None, career: str, current: int,
+                  prints: dict[int, str]) -> bool:
+        """Whether the slot now holds something the records don't belong to."""
+        if before and before != career:
+            return True
+        # The same career, but it may have gone another way: then none of its past races match. Races of the
+        # season in progress don't count, because running one again is normal.
+        same = [prints[race] == code for race, code, season in db.execute(
+            "SELECT RaceID, Fingerprint, Season FROM SlotWeekends WHERE Slot = ?", (slot,))
+            if race in prints and (season < current or not before)]
+        return bool(same) and not any(same)
+
+    @staticmethod
+    def _adopt(db: sqlite3.Connection, slot: str, career: str, current: int, today: str,
+               prints: dict[int, str]) -> int | None:
         """A career saved into a new slot carries on with the records of the slot it came from."""
-        matches: dict[str, int] = {}
-        for other, race, code in db.execute("SELECT Slot, RaceID, Fingerprint FROM SlotWeekends WHERE Slot != ?", (slot,)):
-            matches[other] = matches.get(other, 0) + (prints.get(race) == code)
+        matches = {other: 0 for (other,) in db.execute(
+            "SELECT Slot FROM Slots WHERE Slot != ? AND Career = ?", (slot, career))} if not prints else {}
+        for other, race, code in db.execute(
+                "SELECT w.Slot, w.RaceID, w.Fingerprint FROM SlotWeekends w JOIN Slots s ON s.Slot = w.Slot "
+                "WHERE w.Slot != ? AND (s.Career = ? OR s.Career IS NULL)", (slot, career)):
+            if prints.get(race) == code:
+                matches[other] = matches.get(other, 0) + 1
         source = max(matches, key=matches.get, default=None)
-        if source is None or not matches[source]:
+        if source is None:
             return None
         for race, code, season, day in db.execute(
                 "SELECT RaceID, Fingerprint, Season, Date FROM SlotWeekends WHERE Slot = ? AND Date <= ?",
@@ -157,7 +182,7 @@ class Archive:
         db.execute("INSERT OR REPLACE INTO SlotCars SELECT ?, Season, Data FROM SlotCars "
                    "WHERE Slot = ? AND Season < ?", (slot, source, current))
         db.execute("INSERT INTO SlotEngines (Slot, Date, Season, RunID, Data) SELECT ?, Date, Season, RunID, Data FROM SlotEngines "
-                   "WHERE Slot = ? AND Date <= ? ORDER BY StepID", (slot, source, today))
+                   "WHERE Slot = ? AND Date <= ? AND Season <= ? ORDER BY StepID", (slot, source, today, current))
         return min(db.execute("SELECT StartSeason FROM Slots WHERE Slot = ?", (source,)).fetchone()[0], current)
 
     @staticmethod
