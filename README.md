@@ -15,15 +15,19 @@ The game can't run new logic, so the tool works on the save file between session
 - A local control panel in the browser showing engines, regulations and money for any career save
 - Engine supplier changes from the panel with one-click save. The supplier record, the engine payments and the car's engine, ERS and gearbox stats change together, so they never disagree. The game closed check, a backup and a change report are automatic.
 
-**In progress:**
-- More editing from the control panel, within the game's own limits: prize money, board payments, cost cap, wind tunnel and CFD hours, points, engine stats and more
+- Money and regulation editing from the panel, within the game's own limits: prize money, board payments, cost cap, wind tunnel and CFD hours, points and more
+
+**Built, still being tested in game:**
+- Engine stat editing from the panel. A change reaches the works team and every customer team.
+- A development model: traits for each manufacturer (R&D strength, budget, consistency, risk-taking), gains with some luck, and diminishing returns so the field converges. Works teams get upgrades first, and a risky big jump can cost reliability.
+- Regulation eras: new regs reshuffle the order, development years bring steady gains, freezes allow reliability fixes only, and a catch-up allowance helps manufacturers far behind
+
+**Read-only views:**
+- Season results: championship standings, every race in full, sprints and a season grid
 
 **Planned:**
-- A development model: hidden traits for each manufacturer (R&D strength, budget, risk-taking), random gains each development window, and diminishing returns so the field converges
-- Regulation eras: new regs reshuffle the order, development years bring steady gains, freezes allow reliability fixes only, and a catch-up allowance helps manufacturers far behind
-- Manufacturers entering, leaving and rebranding, and teams switching suppliers
-- Works teams get a bonus over customer teams
-- A trade-off between reliability and development speed
+- Career history and an R&D chart
+- Manufacturers entering, leaving and rebranding
 - The player's team starting its own engine programme mid-career
 - An end-of-season engine report, plus a file watcher that runs the tool automatically on each save
 
@@ -65,7 +69,7 @@ python tools/install.py work/save_edited.sav save12 work/backups
 python -m f1mod.panel --label save12="Test save"
 ```
 
-Then open http://127.0.0.1:5000. It lists the career saves in your save folder and shows each one's engines, suppliers, regulations and money. It only runs on your own machine.
+Then open http://127.0.0.1:5000. It lists the career saves in your save folder and shows each one's results, engines, engine development, suppliers, regulations and money. It only runs on your own machine.
 
 Pages that change a save have a **Save** button. Saving refuses while the game is running, keeps a copy of the save first (in `work/backups`, or `--backup-dir`), checks the edited database, writes it back into the same slot and shows exactly what changed. Then you load that save in game. Use `--save-dir` to point the panel at another folder.
 

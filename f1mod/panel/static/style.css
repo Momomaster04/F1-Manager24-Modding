@@ -162,7 +162,29 @@ label.check { margin-right: 14px; white-space: nowrap; }
 .save-box .btn + .btn { margin-left: 8px; }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 
+/* Results */
+.num { text-align: right; }
+.gain { color: var(--good); }
+.fastest { color: #c792ff; }
+.standings { grid-template-columns: 3fr 2fr; align-items: start; }
+.race-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.race-head h2 { margin: 0; }
+#race { scroll-margin-top: 74px; } /* clear of the sticky top bar */
+.season-grid { font-size: 13px; }
+.season-grid th, .season-grid td { text-align: center; padding: 6px 5px; white-space: nowrap; }
+.season-grid th:first-child, .season-grid td:first-child { text-align: left; }
+.season-grid th a:hover { color: var(--text); }
+.season-grid sup { color: var(--muted); margin-left: 2px; }
+.season-grid tbody td.p1 { background: rgba(255, 200, 40, 0.30); font-weight: 700; }
+.season-grid tbody td.p2 { background: rgba(200, 208, 220, 0.25); font-weight: 700; }
+.season-grid tbody td.p3 { background: rgba(205, 127, 50, 0.32); font-weight: 700; }
+.season-grid tbody td.scored { background: rgba(46, 204, 113, 0.13); }
+.season-grid tbody td.ret { color: var(--bad); }
+
 /* Narrow screens */
+@media (max-width: 1000px) {
+  .standings { grid-template-columns: 1fr; gap: 0; }
+}
 @media (max-width: 760px) {
   .topbar { flex-wrap: wrap; height: auto; padding: 10px 16px; gap: 10px; }
   .tabs { height: 36px; order: 3; width: 100%; }

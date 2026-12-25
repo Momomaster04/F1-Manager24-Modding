@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}Results · FIA Control{% endblock %}
+{% macro team_cell(row) %}<span class="team"><i style="background: {{ row.colour }}"></i>{{ row.team }}</span>{% endmacro %}
+{% block content %}
+<h1>Results <span class="muted">· {{ data.season }}</span></h1>
+{% if not data.races %}
+<p class="empty">No races finished yet this season. Results appear here after the first one.</p>
+{% else %}
+<p class="muted">After {{ data.races | length }} of {{ data.total_races }} races. Your team is highlighted.</p>
+
+<div class="two-col standings">
+  <section class="card">
+    <h2>Drivers' championship</h2>
+    <div class="scroll"><table>
+      <thead><tr><th></th><th>Driver</th><th>Team</th><th class="num">Wins</th><th class="num">Podiums</th><th class="num">Points</th></tr></thead>
+      <tbody>
+        {% for d in data.drivers %}
+        <tr class="{{ 'highlight' if d.team_id == data.player_team }}">
+          <td>{{ d.position }}</td><td>{{ d.driver }}</td><td>{{ team_cell(d) }}</td>
+          <td class="num">{{ d.wins or '' }}</td><td class="num">{{ d.podiums or '' }}</td><td class="num"><strong>{{ d.points | int }}</strong></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+  <section class="card">
+    <h2>Constructors' championship</h2>
+    <div class="scroll"><table>
+      <thead><tr><th></th><th>Team</th><th class="num">Wins</th><th class="num">Podiums</th><th class="num">Points</th></tr></thead>
+      <tbody>
+        {% for t in data.teams %}
+        <tr class="{{ 'highlight' if t.team_id == data.player_team }}">
+          <td>{{ t.position }}</td><td>{{ team_cell(t) }}</td>
+          <td class="num">{{ t.wins or '' }}</td><td class="num">{{ t.podiums or '' }}</td><td class="num"><strong>{{ t.points | int }}</strong></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+</div>
+
+<section class="card" id="race">
+  <div class="race-head">
+    <h2>{{ data.race.name }} <span class="muted">· round {{ data.race.round }}, {{ data.race.date.strftime('%d %b %Y') }}</span></h2>
+    <form method="get" action="#race">
+      <label>Race
+        <select name="race" onchange="this.form.submit()">
+          {% for r in data.races %}
+          <option value="{{ r.id }}" {{ 'selected' if r.id == data.race.id }}>{{ r.round }}. {{ r.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <noscript><button class="btn">Show</button></noscript>
+    </form>
+  </div>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>Driver</th><th>Team</th><th class="num">Grid</th><th class="num">Gained</th><th>Finish</th><th>Best lap</th><th class="num">Points</th></tr></thead>
+    <tbody>
+      {% for r in data.result %}
+      <tr class="{{ 'highlight' if r.team_id == data.player_team }}">
+        <td>{{ 'Ret' if r.retired else r.position }}</td><td>{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
+        <td class="num">{{ r.grid }}</td>
+        <td class="num">{% if r.retired or not r.gained %}–{% else %}<span class="{{ 'gain' if r.gained > 0 else 'neg-text' }}">{{ '%+d' % r.gained }}</span>{% endif %}</td>
+        <td>{{ r.finish }}</td>
+        <td>{% if r.fastest_lap %}<strong class="fastest" title="Fastest lap of the race">{{ r.best_lap }} (fastest)</strong>{% else %}{{ r.best_lap or '–' }}{% endif %}</td>
+        <td class="num">{{ (r.points | int) or '' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% if data.sprint %}
+  <details>
+    <summary>Sprint result</summary>
+    <div class="scroll"><table>
+      <thead><tr><th></th><th>Driver</th><th>Team</th><th>Finish</th><th class="num">Points</th></tr></thead>
+      <tbody>
+        {% for r in data.sprint %}
+        <tr class="{{ 'highlight' if r.team_id == data.player_team }}">
+          <td>{{ 'Ret' if r.retired else r.position }}</td><td>{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
+          <td>{{ r.finish }}</td><td class="num">{{ (r.points | int) or '' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+  </details>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Season grid</h2>
+  <p class="muted">Finishing position in each race. Ret = retired. A small number is a points finish in that weekend's sprint.</p>
+  <div class="scroll"><table class="season-grid">
+    <thead><tr><th>Driver</th>
+      {% for r in data.races %}<th><a href="?race={{ r.id }}#race" title="{{ r.name }}">{{ r.code }}</a></th>{% endfor %}
+      <th>Points</th></tr></thead>
+    <tbody>
+      {% for d in data.drivers %}
+      <tr class="{{ 'highlight' if d.team_id == data.player_team }}">
+        <td><span class="team"><i style="background: {{ d.colour }}"></i>{{ d.driver }}</span></td>
+        {% for c in d.cells %}
+        {% if c %}
+        <td class="{{ 'ret' if c.retired else 'p%d' % c.position if c.position <= 3 else 'scored' if c.points else '' }}">{{ 'Ret' if c.retired else c.position }}{% if c.sprint %}<sup>{{ c.sprint }}</sup>{% endif %}</td>
+        {% else %}<td class="muted" title="Didn't race">–</td>{% endif %}
+        {% endfor %}
+        <td><strong>{{ d.points | int }}</strong></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
+{% endblock %}

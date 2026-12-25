@@ -41,7 +41,16 @@ CREATE TABLE Regulations_NonTechnical_PrizeShare (DistributionSystem INTEGER, Fi
 CREATE TABLE Board_Payments (SeasonExpectation INTEGER, Budget INTEGER);
 CREATE TABLE Board_SeasonObjectives (TeamID INTEGER, SeasonID INTEGER, TargetPos INTEGER);
 CREATE TABLE Parts_EnginePurchase_MonthlyPayments (TeamID INTEGER, EngineManufacturerID INTEGER, MonthsLeft INTEGER);
-CREATE TABLE Races (RaceID INTEGER, SeasonID INTEGER, Day INTEGER, State INTEGER);
+CREATE TABLE Races (RaceID INTEGER, SeasonID INTEGER, Day INTEGER, State INTEGER, TrackID INTEGER);
+CREATE TABLE Races_Tracks (TrackID INTEGER, Name TEXT);
+CREATE TABLE Staff_BasicData (StaffID INTEGER, FirstName TEXT, LastName TEXT);
+CREATE TABLE Races_Results (Season INTEGER, RaceID INTEGER, FinishingPos INTEGER, DriverID INTEGER, TeamID INTEGER,
+    Laps INTEGER, Time REAL, FastestLap REAL, Points INTEGER, DNF INTEGER, StartingPos INTEGER);
+CREATE TABLE Races_SprintResults (SeasonID INTEGER, RaceID INTEGER, FinishingPos INTEGER, DriverID INTEGER,
+    TeamID INTEGER, DNF INTEGER, LapCount INTEGER, TimeDeltaFromLead REAL, RaceTime REAL, RaceFormula INTEGER,
+    ChampionshipPoints INTEGER);
+CREATE TABLE Races_DriverStandings (SeasonID INTEGER, DriverID INTEGER, Points INTEGER, Position INTEGER, RaceFormula INTEGER);
+CREATE TABLE Races_TeamStandings (SeasonID INTEGER, TeamID INTEGER, Points INTEGER, Position INTEGER, RaceFormula INTEGER);
 """
 
 
@@ -117,8 +126,29 @@ def make_career_db() -> bytes:
                         [(1, 1, 0.6), (1, 2, 0.4), (2, 1, 0.5), (2, 2, 0.5)])
         con.executemany("INSERT INTO Board_Payments VALUES (?, ?)", [(1, 70_000_000), (7, 55_000_000)])
         con.execute("INSERT INTO Board_SeasonObjectives VALUES (5, 2025, 7)")
-        con.executemany("INSERT INTO Races VALUES (?, 2025, ?, ?)",
-                        [(1, 45800, 2), (2, 45830, 2), (3, 45860, 2), (4, 45900, 0)])
+        con.executemany("INSERT INTO Races VALUES (?, 2025, ?, ?, ?)",
+                        [(1, 45800, 2, 1), (2, 45830, 2, 9), (3, 45860, 2, 99), (4, 45900, 0, 14)])
+        con.executemany("INSERT INTO Races_Tracks VALUES (?, ?)",
+                        [(1, "AlbertPark"), (9, "RedBullRing"), (14, "Monza"), (99, "Newtrack")])
+        con.executemany("INSERT INTO Staff_BasicData VALUES (?, ?, ?)", [
+            (17, "[StaffName_Forename_Male_Sergio]", "[StaffName_Surname_Perez1]"),
+            (30, "[StaffName_Forename_Male_Nyck]", "[StaffName_Surname_deVries]"),
+            (552, "[STRING_LITERAL:Value=|Test|]", "[STRING_LITERAL:Value=|Driver|]"),
+        ])
+        con.executemany("INSERT INTO Races_Results VALUES (2025, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+            (1, 1, 17, 1, 58, 4714.513, 81.5, 25, 0, 2), (1, 2, 552, 5, 58, 4719.941, 81.2, 18, 0, 1),
+            (1, 3, 30, 6, 57, 4720.0, 0, 15, 0, 3),
+            (2, 1, 552, 5, 71, 5000.0, 66.0, 25, 0, 3), (2, 2, 17, 1, 40, 2800.0, 66.5, 0, 1, 1),
+            (3, 1, 17, 6, 50, 3600.0, 70.0, 25, 0, 1),  # Perez has moved to Williams; de Vries missed two races
+        ])
+        con.executemany("INSERT INTO Races_SprintResults VALUES (2025, 2, ?, ?, ?, 0, 24, ?, ?, ?, ?)", [
+            (1, 552, 5, 0, 1639.744, 1, 8), (2, 17, 1, 6.1697, 1645.914, 1, 0),
+            (1, 30, 40, 0, 1500.0, 2, 10),  # an F2 sprint on the same weekend
+        ])
+        con.executemany("INSERT INTO Races_DriverStandings VALUES (2025, ?, ?, ?, ?)",
+                        [(552, 51, 1, 1), (17, 50, 2, 1), (30, 15, 3, 1), (30, 10, 1, 2)])
+        con.executemany("INSERT INTO Races_TeamStandings VALUES (2025, ?, ?, ?, ?)",
+                        [(5, 51, 1, 1), (6, 40, 2, 1), (1, 25, 3, 1), (40, 10, 1, 2)])
         con.commit()
         con.close()
         return path.read_bytes()
@@ -785,6 +815,78 @@ class EraTests(unittest.TestCase):
         self.assertEqual(self.dev.set_random_mode(self.con, True, seed=6), [])
         self.dev.set_random_mode(self.con, False, seed=0)
         self.assertEqual(self.con.execute("SELECT Season, Era FROM F1Mod_Eras").fetchall(), [(2027, "freeze")])
+
+
+class ResultsTests(unittest.TestCase):
+    def setUp(self):
+        from f1mod import results
+        self.results = results
+        self.con = open_db()
+        self.data = results.season_results(self.con)
+
+    def test_standings_use_names_and_leave_out_f2(self):
+        self.assertEqual([(d["position"], d["driver"], d["team"], d["points"]) for d in self.data["drivers"]],
+                         [(1, "Test Driver", "Alpine", 51), (2, "Sergio Perez", "Williams", 50),
+                          (3, "Nyck de Vries", "Williams", 15)])
+        self.assertEqual([t["team"] for t in self.data["teams"]], ["Alpine", "Williams", "Ferrari"])
+
+    def test_names_that_run_together(self):
+        for key, name in (("Forename_Male_AndreaKimi", "Andrea Kimi"), ("Surname_vanderEijk", "van der Eijk"),
+                          ("Surname_MacPherson", "MacPherson"), ("Surname_Perez1", "Perez")):
+            self.assertEqual(self.results._person_name(f"[StaffName_{key}]"), name)
+
+    def test_wins_and_podiums(self):
+        self.assertEqual([(d["wins"], d["podiums"]) for d in self.data["drivers"]], [(1, 2), (2, 3), (0, 1)])
+        # Perez's wins count for the team he drove for at the time
+        self.assertEqual({t["team"]: t["wins"] for t in self.data["teams"]}, {"Alpine": 1, "Williams": 1, "Ferrari": 1})
+
+    def test_race_result(self):
+        rows = self.results.race_result(self.con, 1)
+        self.assertEqual([r["finish"] for r in rows], ["1:18:34.513", "+5.428", "+1 lap"])
+        self.assertEqual([r["gained"] for r in rows], [1, -1, 0])
+        self.assertEqual([r["best_lap"] for r in rows], ["1:21.500", "1:21.200", ""])
+        self.assertEqual([r["fastest_lap"] for r in rows], [False, True, False])
+        self.assertEqual(self.results.race_result(self.con, 2)[1]["finish"], "Retired, lap 40")
+
+    def test_sprint_is_f1_only(self):
+        rows = self.results.sprint_result(self.con, 2)
+        self.assertEqual([(r["driver"], r["finish"]) for r in rows],
+                         [("Test Driver", "0:27:19.744"), ("Sergio Perez", "+6.170")])
+        self.assertEqual(self.results.sprint_result(self.con, 1), [])
+
+    def test_season_grid(self):
+        self.assertEqual([r["code"] for r in self.data["races"]], ["AUS", "AUT", "NEW"])  # unknown track: a fallback
+        de_vries = self.data["drivers"][2]["cells"]
+        self.assertEqual((de_vries[0]["position"], de_vries[1], de_vries[2]), (3, None, None))
+        self.assertEqual(self.data["drivers"][0]["cells"][1]["sprint"], 1)
+        self.assertTrue(self.data["drivers"][1]["cells"][1]["retired"])
+
+    def test_chosen_race_and_bad_choices(self):
+        self.assertEqual(self.data["race"]["id"], 3)  # the latest finished race
+        self.assertEqual(self.results.season_results(self.con, 1)["race"]["name"], "Australia")
+        self.assertEqual(self.results.season_results(self.con, 4)["race"]["id"], 3)  # not run yet
+        self.assertEqual(self.results.season_results(self.con, 999)["race"]["id"], 3)
+
+    def test_times_round_up_cleanly(self):
+        self.assertEqual(self.results.lap_time(59.9996), "1:00.000")
+        self.assertEqual(self.results.race_time(3599.9996), "1:00:00.000")
+
+    def test_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "save12.sav").write_bytes(make_career_save())
+            client = create_app(tmp, check_game=False).test_client()
+            page = client.get("/s/save12/results?race=2").get_data(as_text=True)
+            self.assertIn("Austria", page)
+            self.assertIn("Sprint result", page)
+            self.assertIn("Retired, lap 40", page)
+            self.assertEqual(client.get("/s/save12/results?race=nonsense").status_code, 200)
+
+    def test_before_the_first_race(self):
+        self.con.execute("UPDATE Races SET State = 0")
+        for table in ("Races_Results", "Races_SprintResults", "Races_DriverStandings", "Races_TeamStandings"):
+            self.con.execute(f"DELETE FROM {table}")
+        data = self.results.season_results(self.con)
+        self.assertEqual((data["races"], data["race"], data["drivers"], data["result"]), ([], None, [], []))
 
 
 class EmptySlotTests(unittest.TestCase):
