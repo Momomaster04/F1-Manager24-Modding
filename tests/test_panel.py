@@ -1234,6 +1234,20 @@ class RndTests(unittest.TestCase):
         self.assertEqual([s["colour"] for s in data["engine_chart"]["series"]], ["#E8002D", "#0093CC"])
         self.assertNotEqual(self.rnd.line_colour("#101010"), "#101010")  # would be invisible on the dark card
 
+    def test_gap_to_the_leader(self):
+        self.add_cars()
+        for part in range(3, 9):
+            self.design(6, part, 45750, 650)  # Williams passes Ferrari on the day Alpine improves too
+        data = self.rnd.overview(self.con, gap=True)
+        lines = {s["name"]: s["points"] for s in data["chart"]["series"]}
+        self.assertEqual(lines, {
+            "Ferrari": [[self.START, 0.0], [45750, -5.0]],
+            "Williams": [[self.START, -5.0], [45750, 0.0]],
+            "Alpine": [[self.START, -10.0], [45700, -9.0], [45750, -12.5]]})
+        alpine = data["car"]["you"]
+        self.assertEqual((round(alpine["gap_start"], 2), round(alpine["gap_now"], 2)), (-10.0, -12.5))
+        self.assertFalse(self.rnd.overview(self.con)["chart"]["gap"])  # the score is still the default
+
     def test_engine_history(self):
         self.assertIsNone(self.rnd.engine_development(self.con))
         before = self.con.execute("SELECT UnitValue FROM Parts_Designs_StatValues WHERE DesignID = 10 AND PartStat = 10").fetchone()[0]

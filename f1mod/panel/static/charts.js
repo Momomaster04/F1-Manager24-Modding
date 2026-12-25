@@ -31,6 +31,9 @@
     return v;
   }
 
+  // Gaps are shown with a proper minus sign, and a rounded -0.0 as plain 0.0
+  function scoreText(v) { return (Math.abs(v) < 0.05 ? 0 : v).toFixed(1).replace("-", "\u2212"); }
+
   function niceStep(span) {
     const raw = span / 8, power = Math.pow(10, Math.floor(Math.log10(raw)));
     return [1, 2, 5, 10].map(m => m * power).find(s => s >= raw);
@@ -75,7 +78,7 @@
     const root = svg("svg", { width, height: HEIGHT, role: "img", tabindex: 0, "aria-label": box.dataset.label }, box);
     for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
       svg("line", { x1: LEFT, x2: width - right, y1: Y(v), y2: Y(v), class: "grid" }, root);
-      svg("text", { x: LEFT - 8, y: Y(v) + 4, "text-anchor": "end", class: "tick" }, root).textContent = +v.toFixed(2);
+      svg("text", { x: LEFT - 8, y: Y(v) + 4, "text-anchor": "end", class: "tick" }, root).textContent = String(+v.toFixed(2)).replace("-", "\u2212");
     }
     for (const t of xTicks(data)) {
       svg("text", { x: X(t.at), y: HEIGHT - 8, "text-anchor": "middle", class: "tick" }, root).textContent = t.label;
@@ -112,7 +115,7 @@
         const x = width - right;
         svg("path", { d: `M${x + 2},${e.at}L${x + 14},${e.y}H${x + 20}`, stroke: e.s.colour, class: "leader" }, root);
         svg("text", { x: x + 25, y: e.y + 4, class: e.s.main ? "end-label main" : "end-label" }, root).textContent =
-          (e.s.name.length > 19 ? e.s.name.slice(0, 18).trim() + "…" : e.s.name) + " " + e.value.toFixed(1);
+          (e.s.name.length > 19 ? e.s.name.slice(0, 18).trim() + "…" : e.s.name) + " " + scoreText(e.value);
       }
     }
 
@@ -136,7 +139,7 @@
         .forEach(({ s, v }) => {
           const row = html("div", s.main ? "tip-row named" : "tip-row", undefined, tip);
           html("i", "key", undefined, row).style.background = s.colour;
-          html("strong", "", v.toFixed(1), row);
+          html("strong", "", scoreText(v), row);
           html("span", "", s.name, row);
         });
       tip.hidden = false;

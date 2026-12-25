@@ -99,6 +99,23 @@ def car_development(con: sqlite3.Connection, team: int | None = None, part: int 
             "upgrades": [{"team": r, "rows": _upgrades(designs[r["team_id"]], parts)} for r in (you, compare) if r]}
 
 
+def gaps_to_leader(teams: list[dict]) -> dict[int, list[tuple[int, float]]]:
+    """{team: [(day, gap)]} each time a team's gap to the best score of that day changes.
+
+    0 is the leader and everyone else is below it, so a rival's upgrade widens a gap too.
+    """
+    steps = {t["team_id"]: dict(t["points"]) for t in teams}
+    score: dict[int, float] = {}
+    gaps: dict[int, list[tuple[int, float]]] = {team: [] for team in steps}
+    for day in sorted({day for points in steps.values() for day in points}):
+        score.update({team: points[day] for team, points in steps.items() if day in points})
+        best = max(score.values())
+        for team, value in score.items():
+            if not gaps[team] or gaps[team][-1][1] != value - best:
+                gaps[team].append((day, value - best))
+    return gaps
+
+
 def _upgrades(designs: list[dict], parts: list[int]) -> list[dict]:
     """A team's upgrades, newest first, with the score gained over the design each one replaced."""
     before: dict[int, float] = {}
@@ -153,19 +170,26 @@ def engine_development(con: sqlite3.Connection) -> dict | None:
     return {"labels": labels, "runs": len(runs), "makers": rows, "stats": [s["label"] for s in rows[0]["stats"]]}
 
 
-def overview(con: sqlite3.Connection, team: int | None = None, part: int | None = None) -> dict:
-    """Everything on the R&D page, with the chart data ready for charts.js."""
+def overview(con: sqlite3.Connection, team: int | None = None, part: int | None = None, gap: bool = False) -> dict:
+    """Everything on the R&D page, with the chart data ready for charts.js.
+
+    With `gap` the car chart shows how far each team is behind the leader instead of its score.
+    """
     car, engine = car_development(con, team, part), engine_development(con)
     chart = None
     if car["teams"]:
         first = min(r["points"][0][0] for r in car["teams"])
+        gaps = gaps_to_leader(car["teams"])
+        for r in car["teams"]:
+            r["gap_start"], r["gap_now"] = gaps[r["team_id"]][0][1], gaps[r["team_id"]][-1][1]
         main = {r["team_id"] for r in (car["you"], car["compare"]) if r}
-        chart = {"kind": "days", "from": first, "to": max(car["today"], first + 1),
+        chart = {"kind": "days", "gap": gap, "from": first, "to": max(car["today"], first + 1),
                  "series": [{"name": r["team"], "colour": line_colour(r["colour"]), "main": r["team_id"] in main,
-                             "points": [[d, round(v, 2)] for d, v in r["points"]]} for r in car["teams"]]}
+                             "points": [[d, round(v, 2)] for d, v in (gaps[r["team_id"]] if gap else r["points"])]}
+                            for r in car["teams"]]}
     engine_chart = engine and {
         "kind": "runs", "labels": engine["labels"], "from": 0, "to": len(engine["labels"]) - 1,
         "series": [{"name": r["name"], "colour": line_colour(r["colour"]), "main": True,
                     "points": [[x, round(v, 2)] for x, v in enumerate(r["power"])]}
                    for r in engine["makers"] if r["power"]]}
-    return {"car": car, "engine": engine, "chart": chart, "engine_chart": engine_chart}
+    return {"car": car, "gap": gap, "engine": engine, "chart": chart, "engine_chart": engine_chart}

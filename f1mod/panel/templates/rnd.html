@@ -2,6 +2,7 @@
 {% block title %}R&amp;D · FIA Control{% endblock %}
 {% macro team_cell(row) %}<span class="team"><i style="background: {{ row.colour }}"></i>{{ row.team }}</span>{% endmacro %}
 {% macro gain(value) %}{% if value | round(1) %}<span class="{{ 'gain' if value > 0 else 'neg-text' }}">{{ '%+.1f' | format(value) }}</span>{% else %}<span class="muted">0.0</span>{% endif %}{% endmacro %}
+{% macro behind(gap) %}{% if gap == 0 %}Leader{% elif gap > -0.05 %}0.0{% else %}−{{ '%.1f' | format(-gap) }}{% endif %}{% endmacro %}
 {% block content %}
 {% set car = data.car %}
 <h1>R&amp;D</h1>
@@ -11,6 +12,12 @@
     <select name="part" onchange="this.form.submit()">
       <option value="">Whole car</option>
       {% for id, name in car.parts.items() %}<option value="{{ id }}" {{ 'selected' if id == car.part }}>{{ name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>As
+    <select name="view" onchange="this.form.submit()">
+      <option value="">Score</option>
+      <option value="gap" {{ 'selected' if data.gap }}>Gap to the leader</option>
     </select>
   </label>
   <label>Compare with
@@ -25,18 +32,24 @@
 
 <section class="card">
   <h2>{{ car.part_name }} development, {{ car.season }}</h2>
-  <p class="muted">Score out of 100. A line steps up on the day a new design is finished. The thicker lines are you{% if car.compare %} and {{ car.compare.team }}{% endif %}. The scale is zoomed in to show the gaps, so it doesn't start at 0.</p>
-  <div class="chart" data-source="car-data" data-label="{{ car.part_name }} score of every team through {{ car.season }}. The table below has the same numbers."></div>
+  <p class="muted">{% if data.gap %}How many points each team is behind the best car on that day. The leader is at 0. A line goes up when a team catches up and down when the leader pulls away.{% else %}Score out of 100. A line steps up on the day a new design is finished.{% endif %} The thicker lines are you{% if car.compare %} and {{ car.compare.team }}{% endif %}.{% if not data.gap %} The scale is zoomed in to show the gaps, so it doesn't start at 0.{% endif %}</p>
+  <div class="chart" data-source="car-data" data-label="{{ car.part_name }} {{ 'gap to the leader' if data.gap else 'score' }} of every team through {{ car.season }}. The table below has the same numbers."></div>
   <script type="application/json" id="car-data">{{ data.chart | tojson }}</script>
   <div class="scroll"><table>
-    <thead><tr><th></th><th>Team</th><th class="num">Season start</th><th class="num">Now</th><th class="num">Gain</th><th class="num">Upgrades finished</th>
+    <thead><tr><th></th><th>Team</th>{% if data.gap %}<th class="num">Gap at start</th><th class="num">Gap now</th><th class="num" title="Green is closer to the leader than at the start">Change</th>{% else %}<th class="num">Season start</th><th class="num">Now</th><th class="num">Gain</th>{% endif %}<th class="num">Upgrades finished</th>
       <th class="num" title="Parts whose newest design isn't on both cars yet">Not on both cars</th><th class="num">Being designed</th></tr></thead>
     <tbody>
       {% for t in car.teams %}
       <tr class="{{ 'highlight' if t.player }}">
         <td>{{ loop.index }}</td><td>{{ team_cell(t) }}</td>
+        {% if data.gap %}
+        <td class="num">{{ behind(t.gap_start) }}</td><td class="num"><strong>{{ behind(t.gap_now) }}</strong></td>
+        <td class="num">{{ gain(t.gap_now - t.gap_start) }}</td>
+        {% else %}
         <td class="num">{{ '%.1f' | format(t.start) }}</td><td class="num"><strong>{{ '%.1f' | format(t.now) }}</strong></td>
-        <td class="num">{{ gain(t.gain) }}</td><td class="num">{{ t.upgrades }}</td><td class="num">{{ t.not_fitted or '' }}</td>
+        <td class="num">{{ gain(t.gain) }}</td>
+        {% endif %}
+        <td class="num">{{ t.upgrades }}</td><td class="num">{{ t.not_fitted or '' }}</td>
         <td class="num">{{ t.designing.now or '' }}{% if t.designing.next %} <span class="muted">{{ '+ ' if t.designing.now }}{{ t.designing.next }} for {{ car.season + 1 }}</span>{% endif %}</td>
       </tr>
       {% endfor %}

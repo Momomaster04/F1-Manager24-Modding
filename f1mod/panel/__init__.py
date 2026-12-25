@@ -248,7 +248,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     @app.route("/s/<slot>/rnd")
     def rnd_page(slot):
         team, part = request.args.get("team", type=int), request.args.get("part", type=int)
-        return page("rnd.html", slot, lambda con: rnd.overview(con, team, part))
+        return page("rnd.html", slot, lambda con: rnd.overview(con, team, part, gap=request.args.get("view") == "gap"))
 
     @app.route("/s/<slot>/suppliers", methods=["GET", "POST"])
     def suppliers(slot):
