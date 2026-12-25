@@ -8,7 +8,7 @@ from typing import Callable
 
 from flask import Flask, abort, redirect, render_template, request, url_for
 
-from .. import development, edits, queries
+from .. import development, edits, queries, rnd
 from .. import history as career
 from .. import results as race_results
 from ..diff import diff_databases
@@ -227,6 +227,11 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     def history_page(slot):
         season = request.args.get("season", type=int)
         return page("history.html", slot, lambda con: career.career_history(con, season))
+
+    @app.route("/s/<slot>/rnd")
+    def rnd_page(slot):
+        team, part = request.args.get("team", type=int), request.args.get("part", type=int)
+        return page("rnd.html", slot, lambda con: rnd.overview(con, team, part))
 
     @app.route("/s/<slot>/suppliers", methods=["GET", "POST"])
     def suppliers(slot):

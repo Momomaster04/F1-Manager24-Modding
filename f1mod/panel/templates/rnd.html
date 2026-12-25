@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}R&amp;D · FIA Control{% endblock %}
+{% macro team_cell(row) %}<span class="team"><i style="background: {{ row.colour }}"></i>{{ row.team }}</span>{% endmacro %}
+{% macro gain(value) %}{% if value | round(1) %}<span class="{{ 'gain' if value > 0 else 'neg-text' }}">{{ '%+.1f' | format(value) }}</span>{% else %}<span class="muted">0.0</span>{% endif %}{% endmacro %}
+{% block content %}
+{% set car = data.car %}
+<h1>R&amp;D</h1>
+{% if data.chart %}
+<form method="get" class="toolbar chart-filters">
+  <label>Show
+    <select name="part" onchange="this.form.submit()">
+      <option value="">Whole car</option>
+      {% for id, name in car.parts.items() %}<option value="{{ id }}" {{ 'selected' if id == car.part }}>{{ name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Compare with
+    <select name="team" onchange="this.form.submit()">
+      {% for t in car.teams | rejectattr('player') | sort(attribute='team') %}
+      <option value="{{ t.team_id }}" {{ 'selected' if t.team_id == car.compare.team_id }}>{{ t.team }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <noscript><button class="btn">Show</button></noscript>
+</form>
+
+<section class="card">
+  <h2>{{ car.part_name }} development, {{ car.season }}</h2>
+  <p class="muted">Score out of 100. A line steps up on the day a new design is finished.</p>
+  <div class="legend">
+    {% if car.you %}<span><i class="key role-1"></i>{{ car.you.team }} (you)</span>{% endif %}
+    {% if car.compare %}<span><i class="key role-2"></i>{{ car.compare.team }}</span>{% endif %}
+    <span><i class="key role-0"></i>Other teams</span>
+  </div>
+  <div class="chart" data-source="car-data" data-label="{{ car.part_name }} score of every team through {{ car.season }}. The table below has the same numbers."></div>
+  <script type="application/json" id="car-data">{{ data.chart | tojson }}</script>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>Team</th><th class="num">Season start</th><th class="num">Now</th><th class="num">Gain</th><th class="num">Upgrades finished</th>
+      <th class="num" title="Parts whose newest design isn't on both cars yet">Not on both cars</th><th class="num">Being designed</th></tr></thead>
+    <tbody>
+      {% for t in car.teams %}
+      <tr class="{{ 'highlight' if t.player }}">
+        <td>{{ loop.index }}</td><td>{{ team_cell(t) }}</td>
+        <td class="num">{{ '%.1f' | format(t.start) }}</td><td class="num"><strong>{{ '%.1f' | format(t.now) }}</strong></td>
+        <td class="num">{{ gain(t.gain) }}</td><td class="num">{{ t.upgrades }}</td><td class="num">{{ t.not_fitted or '' }}</td>
+        <td class="num">{{ t.designing.now or '' }}{% if t.designing.next %} <span class="muted">{{ '+ ' if t.designing.now }}{{ t.designing.next }} for {{ car.season + 1 }}</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  <details>
+    <summary>How the score works</summary>
+    <p class="muted">The game rates every stat of a part (downforce, drag, cooling and so on) from 0 to 1000. This page averages a part's stats, leaves out durability,
+      and shows the result out of 100. The whole car is the average of its six parts. It's a simple summary, not a number the game uses, so a higher score doesn't always mean a faster car at every track.
+      Engines aren't included. The game clears old designs at the end of each season, so earlier seasons can't be shown.</p>
+  </details>
+</section>
+
+<section class="card">
+  <h2>Upgrades</h2>
+  <div class="two-col">
+    {% for u in car.upgrades %}
+    <div>
+      <h3>{{ team_cell(u.team) }}</h3>
+      {% if u.rows %}
+      <div class="scroll"><table>
+        <thead><tr><th>Finished</th><th>Part</th><th class="num">Score</th><th class="num">Gain</th></tr></thead>
+        <tbody>
+          {% for r in u.rows %}
+          <tr><td>{{ r.date.strftime('%d %b') }}</td><td>{{ r.part }}</td><td class="num">{{ '%.1f' | format(r.score) }}</td><td class="num">{{ gain(r.gain) }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table></div>
+      {% else %}<p class="empty">No upgrades finished yet this season.</p>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% else %}
+<p class="empty">This save has no finished car parts for this season.</p>
+{% endif %}
+
+<section class="card">
+  <h2>Engine development</h2>
+  {% if data.engine %}
+  {% set e = data.engine %}
+  <p class="muted">Engine power after each development run you've saved. "Start" is before the first run.</p>
+  <div class="legend">
+    {% for s in data.engine_chart.series %}<span><i class="key role-{{ s.role }}"></i>{{ s.name }}</span>{% endfor %}
+  </div>
+  <div class="chart" data-source="engine-data" data-label="Engine power of each manufacturer after every development run. The table below has the start and current numbers."></div>
+  <script type="application/json" id="engine-data">{{ data.engine_chart | tojson }}</script>
+  <div class="scroll"><table>
+    <thead><tr><th>Manufacturer</th>{% for label in e.stats %}<th class="num">{{ label }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for m in e.makers %}
+      <tr><td>{{ m.name }}</td>{% for s in m.stats %}<td class="num">{{ '%.1f' | format(s['values'][-1]) }} {{ gain(s.gain) }}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p class="empty">No development runs yet. Run one on the <a class="link" href="{{ url_for('development_page', slot=slot) }}">Development</a> page and it will show up here.</p>
+  {% endif %}
+</section>
+<script src="{{ url_for('static', filename='charts.js') }}"></script>
+{% endblock %}

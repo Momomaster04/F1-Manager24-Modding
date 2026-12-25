@@ -32,7 +32,9 @@ CREATE TABLE Teams_Colours (ColourID INTEGER PRIMARY KEY, TeamID INTEGER, Colour
 CREATE TABLE Parts_Enum_EngineManufacturers (Value INTEGER PRIMARY KEY, Name TEXT, TeamID INTEGER,
     EngineDesignID INTEGER, ErsDesignID INTEGER, GearboxDesignID INTEGER, Cost INTEGER,
     StartOfSeasonUpfrontCost INTEGER, StartOfSeasonMonthlyCost INTEGER, StartOfSeasonMonthlyCostNumMonths INTEGER);
-CREATE TABLE Parts_Designs (DesignID INTEGER PRIMARY KEY, TeamID INTEGER, PartType INTEGER);
+CREATE TABLE Parts_Designs (DesignID INTEGER PRIMARY KEY, TeamID INTEGER, PartType INTEGER, ValidFrom INTEGER,
+    DayCompleted INTEGER);
+CREATE TABLE Parts_CarLoadout (TeamID INTEGER, LoadoutID INTEGER, PartType INTEGER, DesignID INTEGER);
 CREATE TABLE Parts_Designs_StatValues (DesignID INTEGER, PartStat INTEGER, Value REAL, UnitValue REAL);
 CREATE TABLE Parts_TeamHistory (SeasonID INTEGER, TeamID INTEGER, EngineManufacturer INTEGER);
 CREATE TABLE Regulations_Enum_Changes (ChangeID INTEGER PRIMARY KEY, Name TEXT, CurrentValue REAL,
@@ -86,7 +88,7 @@ def make_career_db() -> bytes:
             (2, "Renault", 5, 10, 11, 12, 20_000_000, 5_000_000, 1_500_000, 10),
         ])
         # Master designs (1-3 Ferrari, 10-12 Renault) and engine copies on each car
-        con.executemany("INSERT INTO Parts_Designs VALUES (?, ?, ?)", [
+        con.executemany("INSERT INTO Parts_Designs (DesignID, TeamID, PartType) VALUES (?, ?, ?)", [
             (1, 1, 0), (2, 1, 1), (3, 1, 2), (10, 5, 0), (11, 5, 1), (12, 5, 2),
             (100, 6, 0), (102, 6, 1), (103, 6, 2),  # Williams runs Ferrari parts, but is recorded as Renault
             (101, 32, 0),  # Lamborghini runs a Ferrari copy, recorded as Ferrari
@@ -970,6 +972,103 @@ class HistoryTests(unittest.TestCase):
             self.assertIn("no finished seasons yet", page)
             self.assertIn("All-time records", page)
             self.assertEqual(client.get("/s/save12/history?season=nonsense").status_code, 200)
+
+
+class RndTests(unittest.TestCase):
+    START, TODAY = 45658, 45873
+
+    def setUp(self):
+        from f1mod import development, rnd
+        self.rnd, self.development = rnd, development
+        self.con = open_db()
+        self.next_id = 1000
+
+    def tearDown(self):
+        self.con.close()
+
+    def design(self, team, part, day, score, season=2025):
+        """One design with two stats averaging `score`, plus durability, which mustn't count."""
+        self.next_id += 1
+        self.con.execute("INSERT INTO Parts_Designs VALUES (?, ?, ?, ?, ?)", (self.next_id, team, part, season, day))
+        self.con.executemany("INSERT INTO Parts_Designs_StatValues VALUES (?, ?, ?, 0)",
+                             [(self.next_id, 7, score - 50), (self.next_id, 8, score + 50), (self.next_id, 15, 0)])
+        return self.next_id
+
+    def add_cars(self):
+        for team, score in ((5, 500), (1, 600), (6, 550)):
+            for part in range(3, 9):
+                design = self.design(team, part, self.START, score)
+                self.con.executemany("INSERT INTO Parts_CarLoadout VALUES (?, ?, ?, ?)",
+                                     [(team, car, part, design) for car in (1, 2)])
+        self.floor = self.design(5, 7, 45700, 560)
+        self.design(5, 7, 45750, 620)
+        self.design(5, 3, 45750, 530)
+        self.design(5, 4, -1, 900)                 # still being designed
+        self.design(5, 4, 45760, 100, season=2026)  # next year's car
+        self.design(5, 5, -1, 100, season=2026)
+
+    def test_whole_car_steps_up_with_each_finished_design(self):
+        self.add_cars()
+        data = self.rnd.car_development(self.con)
+        self.assertEqual([t["team"] for t in data["teams"]], ["Ferrari", "Williams", "Alpine"])
+        alpine = data["you"]
+        self.assertEqual([(d, round(v, 2)) for d, v in alpine["points"]],
+                         [(self.START, 50.0), (45700, 51.0), (45750, 52.5)])  # two designs on one day are one step
+        self.assertEqual((round(alpine["gain"], 2), alpine["upgrades"]), (2.5, 3))
+        self.assertEqual(alpine["designing"], {"now": 1, "next": 1})
+        self.assertEqual(data["compare"]["team"], "Ferrari")  # the best rival unless one is picked
+
+    def test_newest_design_must_be_on_both_cars(self):
+        self.add_cars()
+        self.assertEqual(self.rnd.car_development(self.con)["you"]["not_fitted"], 2)  # floor and body
+        newest = {3: self.next_id - 3, 7: self.next_id - 4}
+        for part, design in newest.items():
+            self.con.execute("UPDATE Parts_CarLoadout SET DesignID = ? WHERE TeamID = 5 AND PartType = ? AND LoadoutID = 1",
+                             (design, part))
+        self.assertEqual(self.rnd.car_development(self.con)["you"]["not_fitted"], 2)  # one car isn't enough
+        self.con.execute("UPDATE Parts_CarLoadout SET DesignID = ? WHERE TeamID = 5 AND PartType = 3", (newest[3],))
+        self.assertEqual(self.rnd.car_development(self.con)["you"]["not_fitted"], 1)
+
+    def test_one_part_and_a_chosen_rival(self):
+        self.add_cars()
+        data = self.rnd.car_development(self.con, team=6, part=7)
+        self.assertEqual((data["part_name"], data["compare"]["team"]), ("Floor", "Williams"))
+        self.assertEqual([round(v, 1) for _, v in data["you"]["points"]], [50.0, 56.0, 62.0])
+        rows = data["upgrades"][0]["rows"]
+        self.assertEqual([(r["date"], round(r["gain"], 1)) for r in rows],
+                         [(date(2025, 4, 3), 6.0), (date(2025, 2, 12), 6.0)])
+        self.assertEqual(data["upgrades"][1]["rows"], [])
+        # A team or part that doesn't exist falls back to the defaults
+        data = self.rnd.car_development(self.con, team=999, part=42)
+        self.assertEqual((data["part_name"], data["compare"]["team"]), ("Whole car", "Ferrari"))
+
+    def test_engine_history(self):
+        self.assertIsNone(self.rnd.engine_development(self.con))
+        before = self.con.execute("SELECT UnitValue FROM Parts_Designs_StatValues WHERE DesignID = 10 AND PartStat = 10").fetchone()[0]
+        self.development.apply_run(self.con, 1)
+        self.development.apply_run(self.con, 2)
+        after = self.con.execute("SELECT UnitValue FROM Parts_Designs_StatValues WHERE DesignID = 10 AND PartStat = 10").fetchone()[0]
+        data = self.rnd.engine_development(self.con)
+        self.assertEqual((data["runs"], len(data["labels"])), (2, 3))  # Start and two runs, no separate "Now"
+        renault = next(m for m in data["makers"] if m["name"] == "Renault")
+        self.assertAlmostEqual(renault["power"][0], before, 3)
+        self.assertAlmostEqual(renault["power"][-1], after, 3)
+
+    def test_engine_history_shows_hand_edits_as_now(self):
+        self.development.apply_run(self.con, 1)
+        self.con.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 99 WHERE DesignID = 10 AND PartStat = 10")
+        data = self.rnd.engine_development(self.con)
+        renault = next(m for m in data["makers"] if m["name"] == "Renault")
+        self.assertEqual((data["labels"][-1], renault["power"][-1]), ("Now", 99))
+        self.assertTrue(all(len(m["power"]) == len(data["labels"]) for m in data["makers"]))
+
+    def test_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "save12.sav").write_bytes(make_career_save())
+            client = create_app(tmp, check_game=False).test_client()
+            page = client.get("/s/save12/rnd?part=x&team=y").get_data(as_text=True)
+            self.assertIn("no finished car parts", page)
+            self.assertIn("No development runs yet", page)
 
 
 class EmptySlotTests(unittest.TestCase):
