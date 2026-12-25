@@ -18,6 +18,10 @@
 {% else %}
 <p class="empty">No career saves found in this folder.</p>
 {% endif %}
+{% if notice %}<section class="warning" style="margin-top: 24px"><p>{{ notice }}</p></section>{% endif %}
+{% if archive_backups %}
+<p class="muted" style="margin-top: 24px">Your results and R&amp;D history is backed up automatically. Latest backup: {{ archive_backups[-1].stem[8:] }} ({{ archive_backups | length }} kept in <code>{{ archive.backup_dir }}</code>).</p>
+{% endif %}
 {% if unreadable %}
 <section class="warning" style="margin-top: 24px">
   <h2>Saves the panel couldn't read</h2>

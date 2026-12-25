@@ -3,6 +3,7 @@
 Run from the repo root: python -m unittest discover tests
 """
 import json
+import os
 import sqlite3
 import struct
 import tempfile
@@ -1193,6 +1194,55 @@ class ArchiveTests(unittest.TestCase):
         shelf = self.archive.shelf("save14")
         self.assertEqual((shelf.start(), sorted(shelf.seasons())), (2025, [2025, 2026]))
         self.assertIn("practice1", shelf.weekends(2025)[0]["sessions"])
+
+    def test_backups_one_a_day_and_one_a_month(self):
+        from datetime import timedelta
+        a = self.archive
+        a.backup_dir = Path(self.tmp.name) / "backups"
+        self.assertFalse(a.backup())  # nothing recorded yet
+        stamp = 1_700_000_000
+        for n in range(45):  # 1 October to 14 November
+            a.capture("save12", self.con)
+            stamp += 100
+            os.utime(a.path, (stamp, stamp))
+            self.assertTrue(a.backup(date(2026, 10, 1) + timedelta(days=n)))
+        self.assertFalse(a.backup(date(2026, 11, 14)))  # unchanged since
+        self.assertEqual([p.stem[8:] for p in a.backups()],
+                         ["2026-10-31"] + [f"2026-11-{d:02d}" for d in range(8, 15)])
+
+    def test_a_lost_or_damaged_file_comes_back(self):
+        a = self.archive
+        a.backup_dir = Path(self.tmp.name) / "backups"
+        self.assertIsNone(a.restore_if_needed())  # first ever start
+        a.capture("save12", self.con)
+        a.backup(date(2026, 12, 1))
+        self.assertIsNone(a.restore_if_needed())  # nothing wrong
+        a.path.unlink()
+        self.assertIn("missing", a.restore_if_needed())
+        self.assertEqual(len(a.shelf("save12").weekends(2025)), 3)
+        a.path.write_bytes(b"SQLite format 3\0" + bytes(5000))
+        self.assertFalse(a.backup(date(2026, 12, 1)))  # never copies damage over a good backup
+        self.assertIn("damaged", a.restore_if_needed())
+        self.assertEqual(len(a.shelf("save12").weekends(2025)), 3)
+        self.assertEqual(len(list(a.path.parent.glob("*-damaged-*"))), 1)
+
+    def test_an_emptied_file_does_not_replace_good_backups(self):
+        a = self.archive
+        a.backup_dir = Path(self.tmp.name) / "backups"
+        a.capture("save12", self.con)
+        for day in range(1, 8):
+            a.backup(date(2026, 12, day))
+            os.utime(a.path)
+        a.path.unlink()
+        a.capture("save1", self.new_career())  # deleted while the panel is open: it's back before anything is added
+        self.assertEqual(len(a.shelf("save12").weekends(2025)), 3)
+        with a._open() as db:
+            db.execute("DELETE FROM Weekends")
+        self.assertFalse(a.backup(date(2026, 12, 7)))
+        for day in range(8, 20):
+            os.utime(a.path)
+            a.backup(date(2026, 12, day))
+        self.assertEqual(len(a.backups()), 19)  # nothing thrown away
 
     def test_pages_and_watching_the_folder(self):
         import threading

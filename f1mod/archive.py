@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
 import sqlite3
 import threading
 import time
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Iterator
 
@@ -39,6 +41,7 @@ CREATE TABLE IF NOT EXISTS SlotEngines (StepID INTEGER PRIMARY KEY, Slot TEXT, D
     Season INTEGER);
 """
 TABLES = ("Slots", "SlotWeekends", "SlotSeasons", "SlotCars", "SlotEngines")
+KEEP_DAILY = 7  # plus the last backup of every month
 SETTLE_SECONDS = 10  # leave a file alone until the game has clearly finished writing it
 
 
@@ -49,9 +52,34 @@ def fingerprint(con: sqlite3.Connection, race_id: int) -> str:
     return hashlib.sha256(repr([tuple(map(int, r)) for r in rows]).encode()).hexdigest()[:16]
 
 
+def _count_weekends(path: Path) -> int | None:
+    """How many race weekends a results file holds, or None if it is damaged."""
+    try:
+        db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                return None
+            return db.execute("SELECT COUNT(*) FROM Weekends").fetchone()[0]
+        finally:
+            db.close()
+    except sqlite3.DatabaseError:
+        return None
+
+
+def _copy(source: Path, target: Path) -> None:
+    """Copy a results file so that the target is always either the old one or the complete new one."""
+    part = target.with_name(target.name + ".part")
+    shutil.copyfile(source, part)
+    if _count_weekends(part) is None:
+        part.unlink()
+        raise OSError(f"The copy of {source.name} couldn't be read back")
+    part.replace(target)
+
+
 class Archive:
-    def __init__(self, path: Path | str):
+    def __init__(self, path: Path | str, backup_dir: Path | str | None = None):
         self.path = Path(path)
+        self.backup_dir = Path(backup_dir) if backup_dir else None
         self.lock = threading.RLock()  # the panel and the folder watcher both use this file
         self._seen: dict[str, int] = {}
 
@@ -60,6 +88,8 @@ class Archive:
         """The results file, saved as a whole when the block ends, or not at all if something fails."""
         with self.lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
+            if not self.path.exists():  # deleted while the panel is running
+                self.restore_if_needed()
             db = sqlite3.connect(self.path)
             try:
                 db.executescript(SCHEMA)
@@ -206,6 +236,62 @@ class Archive:
             self._seen[path.stem] = stat.st_mtime_ns
             return True
 
+    def backups(self) -> list[Path]:
+        """Every backup of the results file, oldest first (they are named by date)."""
+        return sorted(self.backup_dir.glob("results-????-??-??.sqlite")) if self.backup_dir else []
+
+    def backup(self, today: date | None = None) -> bool:
+        """Copy the results file if it has changed since the last backup. Returns whether a copy was made.
+
+        There is one backup per day, brought up to date as the day goes on, so the days before stay as they were.
+        """
+        with self.lock:
+            existing = self.backups()
+            if not self.backup_dir or not self.path.exists() or (
+                    existing and existing[-1].stat().st_mtime_ns >= self.path.stat().st_mtime_ns):
+                return False
+            size = _count_weekends(self.path)
+            if size is None:
+                return False  # damaged: never copy that over a good backup
+            changed = self.path.stat().st_mtime_ns
+            fullest = max((_count_weekends(p) or 0 for p in existing), default=0)
+            target = self.backup_dir / f"results-{today or date.today():%Y-%m-%d}.sqlite"
+            if size < fullest and target.exists():
+                return False  # weekends are never removed, so something is wrong: leave today's copy alone
+            self.backup_dir.mkdir(parents=True, exist_ok=True)
+            _copy(self.path, target)
+            os.utime(target, ns=(changed, changed))
+            if size >= fullest:  # otherwise keep every older copy
+                self._tidy_backups()
+            return True
+
+    def _tidy_backups(self) -> None:
+        """Keep the newest few, and the last one of every month before that."""
+        found = self.backups()
+        last_of_month = {p.stem[:-3]: p for p in found}  # "results-2026-12": later ones replace earlier ones
+        for p in found[:-KEEP_DAILY]:
+            if p not in last_of_month.values():
+                p.unlink()
+
+    def restore_if_needed(self) -> str | None:
+        """If the results file is missing or damaged, bring back the newest good backup. Returns what happened."""
+        with self.lock:
+            damaged = self.path.exists()
+            if damaged and _count_weekends(self.path) is not None:
+                return None
+            good = next((p for p in reversed(self.backups()) if _count_weekends(p) is not None), None)
+            if good is None and not damaged:
+                return None  # a fresh start
+            what = "missing"
+            if damaged:  # kept, in case something can still be saved from it
+                aside = self.path.with_name(f"{self.path.stem}-damaged-{datetime.now():%Y%m%d-%H%M%S}{self.path.suffix}")
+                self.path.replace(aside)
+                what = f"damaged (kept as {aside.name})"
+            if good is None:
+                return f"The results file was {what} and there is no backup, so recording starts again."
+            _copy(good, self.path)
+            return f"The results file was {what}, so it was restored from {good.name}."
+
     def shelf(self, slot: str) -> Shelf:
         return Shelf(self, slot)
 
@@ -254,7 +340,7 @@ class Shelf:
 
 
 def watch(archive: Archive, save_dir: Path, skip: set[str], stop: threading.Event, every: float = 15) -> None:
-    """While the panel is open, record every save in the folder soon after the game writes it."""
+    """While the panel is open, record every save soon after the game writes it, and keep the results backed up."""
     while not stop.is_set():
         for path in save_dir.glob("*.sav"):
             if path.stem in skip:
@@ -263,4 +349,8 @@ def watch(archive: Archive, save_dir: Path, skip: set[str], stop: threading.Even
                 archive.capture_file(path, settle=SETTLE_SECONDS)
             except Exception as e:  # half-written or unreadable: try again next time round
                 print(f"Couldn't record results from {path.name} yet: {e}")
+        try:
+            archive.backup()
+        except Exception as e:  # a full disk or an unplugged drive mustn't stop the recording
+            print(f"Couldn't back up the results file: {e}")
         stop.wait(every)

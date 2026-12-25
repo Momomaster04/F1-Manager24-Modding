@@ -20,6 +20,7 @@ from ..savefile import Save
 NOT_CAREERS = {"player", "customisation", "scenario"}  # the game's settings files, not careers
 DEFAULT_BACKUP_DIR = Path(__file__).resolve().parents[2] / "work" / "backups"
 DEFAULT_ARCHIVE = Path(__file__).resolve().parents[2] / "work" / "results.sqlite"
+DEFAULT_ARCHIVE_BACKUPS = DEFAULT_ARCHIVE.with_name("results-backups")
 # (key in queries.engines' manufacturer dict, (part type, stat), label)
 ENGINE_FIELDS = [
     ("power", (0, 10), "Power"),
@@ -81,7 +82,7 @@ def apply_changes(save_dir: Path, slot: str, backup_dir: Path, change: Callable,
 
 def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
                backup_dir: Path | str = DEFAULT_BACKUP_DIR, check_game: bool = True,
-               archive: Archive | None = None) -> Flask:
+               archive: Archive | None = None, notice: str | None = None) -> Flask:
     save_dir, backup_dir = Path(save_dir), Path(backup_dir)
     labels = labels or {}
     summaries: dict = {}
@@ -129,7 +130,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     def index():
         saves, unreadable = list_saves(save_dir, summaries)
         return render_template("saves.html", saves=saves, unreadable=unreadable, labels=labels,
-                               save_dir=save_dir)
+                               save_dir=save_dir, archive=archive, notice=notice, archive_backups=archive.backups() if archive else [])
 
     @app.route("/s/<slot>/")
     def save_home(slot):
