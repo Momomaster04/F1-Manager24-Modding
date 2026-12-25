@@ -3,12 +3,24 @@
 {% macro team_cell(row) %}<span class="team"><i style="background: {{ row.colour }}"></i>{{ row.team }}</span>{% endmacro %}
 {% macro gain(value) %}{% if value | round(1) %}<span class="{{ 'gain' if value > 0 else 'neg-text' }}">{{ '%+.1f' | format(value) }}</span>{% else %}<span class="muted">0.0</span>{% endif %}{% endmacro %}
 {% macro behind(gap) %}{% if gap == 0 %}Leader{% elif gap > -0.05 %}0.0{% else %}−{{ '%.1f' | format(-gap) }}{% endif %}{% endmacro %}
+{# Each form keeps what was picked in the other ones #}
+{% macro keep(own) %}{% for name, value in request.args.items() if name not in own %}<input type="hidden" name="{{ name }}" value="{{ value }}">
+{% endfor %}{% endmacro %}
+{% macro number(v) %}{% if v is none %}<span class="muted">–</span>{% else %}{{ '%.1f' | format(v) }}{% endif %}{% endmacro %}
+{% macro change(v) %}{% if v is none %}<span class="muted">–</span>{% else %}{{ gain(v) }}{% endif %}{% endmacro %}
+{% macro season_heads(b) %}<th class="num">Start of {{ b.old }}</th>{% if not b.start_only %}<th class="num">End of {{ b.old }}</th><th class="num">During {{ b.old }}</th>{% endif %}<th class="num">Start of {{ b.new }}</th>
+        {% if not b.start_only %}<th class="num" title="End of {{ b.old }} to start of {{ b.new }}">{{ 'Over the winter' if b.new == b.old + 1 else 'In between' }}</th>{% endif %}<th class="num" title="Start of {{ b.old }} to start of {{ b.new }}">Start to start</th>{% endmacro %}
+{% macro season_cells(r, b) %}<td class="num">{{ number(r.old_start) }}</td>{% if not b.start_only %}<td class="num">{{ number(r.old_end) }}</td><td class="num">{{ change(r.during) }}</td>{% endif %}<td class="num"><strong>{{ number(r.new_start) }}</strong></td>
+        {% if not b.start_only %}<td class="num">{{ change(r.winter) }}</td>{% endif %}<td class="num">{{ change(r.change) }}</td>{% endmacro %}
 {% block content %}
 {% set car = data.car %}
-<h1>R&amp;D</h1>
+<div class="race-head">
+  <h1>R&amp;D</h1>
+  <p><a class="link" href="#engines">Engines</a> · <a class="link" href="#between">Between seasons</a></p>
+</div>
 {% if data.chart or car.seasons | length > 1 %}
 <form method="get" class="toolbar chart-filters">
-  <input type="hidden" name="engine_stat" value="{{ data.engine_stat }}">
+  {{ keep(['season', 'part', 'stat', 'view', 'team']) }}
   {% if car.seasons | length > 1 %}
   <label>Season
     <select name="season" onchange="this.form.submit()">
@@ -114,9 +126,7 @@
     <h2>Engine development</h2>
     {% if data.engine_chart %}
     <form method="get" action="#engines">
-      {% for name, value in [('season', car.season), ('part', car.part), ('stat', car.stat), ('team', car.compare.team_id if car.compare), ('view', 'gap' if data.gap)] if value is not none and value != '' %}
-      <input type="hidden" name="{{ name }}" value="{{ value }}">
-      {% endfor %}
+      {{ keep(['engine_stat']) }}
       <label>Stat
         <select name="engine_stat" onchange="this.form.submit()">
           {% for key, label in e.stats.items() %}<option value="{{ key }}" {{ 'selected' if key == data.engine_stat }}>{{ label }}</option>{% endfor %}
@@ -141,6 +151,103 @@
       {% endfor %}
     </tbody>
   </table></div>
+</section>
+
+<section class="card" id="between">
+  {% set b = data.between %}
+  <h2>Between seasons</h2>
+  {% if not b %}
+  <p class="empty">This career is in its first season. Once the next one starts, this shows what changed.</p>
+  {% else %}
+  <form method="get" action="#between" class="toolbar chart-filters">
+    {{ keep(['old', 'new', 'cpart', 'cteam']) }}
+    <label>From
+      <select name="old" onchange="this.form.submit()">
+        {% for y in b.seasons[:-1] %}<option value="{{ y }}" {{ 'selected' if y == b.old }}>{{ y }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>To
+      <select name="new" onchange="this.form.submit()">
+        {% for y in b.seasons[1:] %}<option value="{{ y }}" {{ 'selected' if y == b.new }}>{{ y }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Show
+      <select name="cpart" onchange="this.form.submit()">
+        <option value="">Whole car</option>
+        {% for id, name in car.parts.items() %}<option value="{{ id }}" {{ 'selected' if id == b.part }}>{{ name }}</option>{% endfor %}
+      </select>
+    </label>
+    <noscript><button class="btn">Show</button></noscript>
+  </form>
+
+  <h3>{{ b.part_name }} score, {{ b.old }} to {{ b.new }}</h3>
+  {% if b.start_only %}
+  <p class="muted">Start of 2024 only: the game had already deleted this career's 2024 upgrades. Most teams start every career with the same car, so those are used here.{% if b.missing %} {{ b.missing | join(', ') }} can't be compared, because that team is different in every career.{% endif %}</p>
+  {% elif not b.have_old or not b.have_new %}
+  <p class="muted">The game had deleted the {{ b.old if not b.have_old else b.new }} cars before the panel started recording this save, so there's nothing to compare for that season.</p>
+  {% endif %}
+  {% if b.have_old or b.have_new %}
+  <div class="scroll"><table>
+    <thead><tr><th>Team</th>{{ season_heads(b) }}<th class="num" title="Places gained or lost among the teams known in both seasons">Places</th></tr></thead>
+    <tbody>
+      {% for r in b.teams %}
+      <tr class="{{ 'highlight' if r.player }}">
+        <td>{{ team_cell(r) }}</td>{{ season_cells(r, b) }}
+        <td class="num">{% if r.places is none %}<span class="muted">–</span>{% elif r.places %}<span class="{{ 'gain' if r.places > 0 else 'neg-text' }}">{{ '▲' if r.places > 0 else '▼' }} {{ r.places | abs }}</span>{% else %}<span class="muted">same</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+
+  <div class="race-head">
+    <h3>{{ b.team.team }}, stat by stat{% if b.part %} ({{ b.part_name | lower }}){% endif %}</h3>
+    <form method="get" action="#between">
+      {{ keep(['cteam']) }}
+      <label>Team
+        <select name="cteam" onchange="this.form.submit()">
+          {% for r in b.teams | sort(attribute='team') %}<option value="{{ r.team_id }}" {{ 'selected' if r.team_id == b.team.team_id }}>{{ r.team }}</option>{% endfor %}
+        </select>
+      </label>
+      <noscript><button class="btn">Show</button></noscript>
+    </form>
+  </div>
+  <div class="scroll"><table>
+    <thead><tr><th>Stat</th>{{ season_heads(b) }}</tr></thead>
+    <tbody>
+      {% for s in b.stats %}<tr><td>{{ s.label }}</td>{{ season_cells(s, b) }}</tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% if not b.start_only %}<p class="muted">Durability starts every season at 50 and upgrades often lower it, so a big jump back up over the winter is normal.</p>{% endif %}
+  {% endif %}
+
+  <h3>Engines, end of {{ b.old }} to start of {{ b.new }}</h3>
+  {% if b.engines %}
+  <div class="scroll"><table>
+    <thead><tr><th>Manufacturer</th>{% for label in e.stats.values() %}<th class="num">{{ label }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for m in b.engines %}
+      <tr><td>{{ team_cell({'team': m.name, 'colour': m.colour}) }}</td>
+        {% for s in m.stats %}<td class="num">{{ number(s.old) }} → <strong>{{ number(s.new) }}</strong> {{ change(s.change) }}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p class="muted">Not known. Engine stats are only recorded from {{ e.since.strftime('%d %b %Y') }}, and the game doesn't keep old ones.</p>
+  {% endif %}
+
+  <h3>Engine suppliers</h3>
+  {% if b.suppliers is none %}
+  <p class="muted">The game no longer has the suppliers for one of these seasons.</p>
+  {% elif b.suppliers %}
+  <div class="scroll"><table>
+    <thead><tr><th>Team</th><th>{{ b.old }}</th><th>{{ b.new }}</th></tr></thead>
+    <tbody>{% for t in b.suppliers %}<tr><td>{{ team_cell(t) }}</td><td>{{ t.old }}</td><td><strong>{{ t.new }}</strong></td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}
+  <p class="muted">No team changed engine supplier.</p>
+  {% endif %}
+  {% endif %}
 </section>
 <script src="{{ url_for('static', filename='charts.js') }}"></script>
 {% endblock %}

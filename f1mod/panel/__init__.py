@@ -247,7 +247,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
 
     @app.route("/s/<slot>/rnd")
     def rnd_page(slot):
-        chosen = {k: request.args.get(k, type=int) for k in ("team", "part", "stat", "season")}
+        chosen = {k: request.args.get(k, type=int) for k in ("team", "part", "stat", "season", "old", "new", "cteam", "cpart")}
         return page("rnd.html", slot, lambda con: rnd.overview(
             con, **chosen, gap=request.args.get("view") == "gap", engine_stat=request.args.get("engine_stat"),
             kept=archive.shelf(slot) if archive else None))

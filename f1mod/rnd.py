@@ -8,11 +8,13 @@ the engines' history come from our own results file (see archive.py).
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import date
+from pathlib import Path
 
 from .development import STAT_NAMES, _has_table, makers
-from .queries import DURABILITY, f1_teams, game_date, team_colours, team_names
+from .queries import DURABILITY, career_start, f1_teams, game_date, team_colours, team_names
 
 CAR_PARTS = {3: "Body", 4: "Front wing", 5: "Rear wing", 6: "Sidepods", 7: "Floor", 8: "Suspension"}
 # Parts_Enum_Stats, for the stats car parts have
@@ -185,15 +187,15 @@ def engine_state(con: sqlite3.Connection) -> list[dict]:
     return rows
 
 
-def _engine_runs(con: sqlite3.Connection, after: int) -> list[tuple[int, int, dict]]:
-    """[(run, day, {(manufacturer, stat): (before, after)})] for the logged development runs later than `after`."""
+def _engine_runs(con: sqlite3.Connection, after: int) -> list[tuple[int, int, int, dict]]:
+    """[(run, day, season, {(manufacturer, stat): (before, after)})] for the logged development runs later than `after`."""
     if not _has_table(con, "F1Mod_DevelopmentLog"):
         return []
-    runs: dict[int, tuple[int, int, dict]] = {}
-    for run, day, maker, part, stat, old, new in con.execute(
-            "SELECT RunID, Day, ManufacturerID, PartType, PartStat, Before, After FROM F1Mod_DevelopmentLog "
+    runs: dict[int, tuple[int, int, int, dict]] = {}
+    for run, day, season, maker, part, stat, old, new in con.execute(
+            "SELECT RunID, Day, Season, ManufacturerID, PartType, PartStat, Before, After FROM F1Mod_DevelopmentLog "
             "WHERE RunID > ? ORDER BY RunID", (after,)):
-        changes = runs.setdefault(run, (run, day, {}))[2]
+        changes = runs.setdefault(run, (run, day, season, {}))[3]
         if part is not None:
             changes[maker, f"{part}-{stat}"] = (old, new)
     return list(runs.values())
@@ -210,25 +212,45 @@ def _same_engines(a: list[dict], b: list[dict]) -> bool:
     return a.keys() == b.keys() and all(abs(a[k] - b[k]) < 0.01 for k in a)
 
 
-def engine_steps(con: sqlite3.Connection, last: list[dict] | None = None, last_run: int = 0) -> list[dict]:
+def engine_steps(con: sqlite3.Connection, last: list[dict] | None = None, last_run: int = 0,
+                 last_season: int | None = None) -> list[dict]:
     """Every engine change since `last`, oldest first: one step per logged run, then anything else that differs.
 
     The game keeps no dates for engines, so apart from our own runs a change is only known from the day it
-    was seen. Without `last` the first step is how the engines started.
+    was seen. Without `last` the first step is how the engines started. A new season always gets a step of its
+    own, changed or not, so seasons can be compared.
     """
     now, steps = engine_state(con), []
     runs = _engine_runs(con, last_run)
-    today = con.execute("SELECT Day FROM Player_State").fetchone()[0]
+    today, current = con.execute("SELECT Day, CurrentSeason FROM Player_State").fetchone()
+
+    def add(day: int, season: int, run: int | None, makers: list[dict]) -> None:
+        steps.append({"date": game_date(day).isoformat(), "season": season, "run": run, "makers": makers})
+
+    def before(later_runs: list) -> list[dict]:
+        state = now
+        for *_, changes in reversed(later_runs):
+            state = _with_changes(state, changes, 0)
+        return state
+
     if last is None:
-        last = now
-        for _, _, changes in reversed(runs):
-            last = _with_changes(last, changes, 0)
-        steps.append({"date": game_date(runs[0][1] if runs else today).isoformat(), "run": None, "makers": last})
-    for run, day, changes in runs:
+        last = before(runs)
+        add(*(runs[0][1:3] if runs else (today, current)), None, last)
+        last_season = steps[0]["season"]
+    this_season = [r for r in runs if r[2] == current]
+    for run, day, season, changes in runs:
+        if season == current and last_season < current:
+            break
         last = _with_changes(last, changes, 1)
-        steps.append({"date": game_date(day).isoformat(), "run": run, "makers": last})
+        add(day, season, run, last)
+    if last_season < current:
+        last = before(this_season)
+        add(this_season[0][1] if this_season else today, current, None, last)
+        for run, day, season, changes in this_season:
+            last = _with_changes(last, changes, 1)
+            add(day, season, run, last)
     if not _same_engines(last, now):
-        steps.append({"date": game_date(today).isoformat(), "run": None, "makers": now})
+        add(today, current, None, now)
     return steps
 
 
@@ -247,19 +269,123 @@ def engine_development(con: sqlite3.Connection, steps: list[dict] | None = None)
         rows.append({"id": maker["id"], "name": maker["name"], "colour": maker["colour"], "stats": stats})
     dates = [date.fromisoformat(s["date"]) for s in steps]
     return {"labels": [f"{d:%d %b %Y}" for d in dates], "since": dates[0], "changes": len(steps) - 1,
-            "notes": ["first recorded"] + ["development run" if s["run"] else "other change" for s in steps[1:]],
+            "notes": ["first recorded"] + [
+                "development run" if s["run"] else "season start" if s["season"] > prev["season"] else "other change"
+                for prev, s in zip(steps, steps[1:])],
             "makers": rows, "stats": ENGINE_STATS}
 
 
+def _points(designs: list[dict], part: int | None, stat: int | None) -> list[tuple[int, float]]:
+    """One team's progress for the whole car or one part, as an overall score or one stat."""
+    mine = [{**d, "score": _score(d, stat)} for d in designs
+            if part in (None, d["part"]) and (stat is None or str(stat) in d["stats"])]
+    return _progress(mine, sorted({d["part"] for d in mine}))
+
+
+def _starting_cars() -> dict:
+    """A stand-in snapshot of 2024, holding only the cars every career starts with.
+
+    The game had deleted the 2024 designs of older careers before we began keeping them. Ten teams start every
+    career with the same cars (compared across four careers). The eleventh team differs, so it isn't included.
+    """
+    data = json.loads(Path(__file__).with_name("start_2024.json").read_text(encoding="utf-8"))
+    return {"season": 2024, "start_only": True, "designs": [
+        {"design": 0, "team": int(t), "part": int(p), "day": 1, "stats": stats}
+        for t, parts in data.items() for p, stats in parts.items()]}
+
+
+def _moves(start: float | None, end: float | None, new: float | None) -> dict:
+    """What changed during the old season, over the winter, and from one season's start to the next."""
+    diff = lambda a, b: None if a is None or b is None else b - a
+    return {"old_start": start, "old_end": end, "new_start": new,
+            "during": diff(start, end), "winter": diff(end, new), "change": diff(start, new)}
+
+
+def compare_seasons(con: sqlite3.Connection, old: int | None = None, new: int | None = None, team: int | None = None,
+                    part: int | None = None, cars: dict[int, dict] | None = None,
+                    steps: list[dict] | None = None) -> dict | None:
+    """What changed between two seasons: cars, one team's stats, engines and engine suppliers.
+
+    `cars` and `steps` are our own records (see archive.py). Anything not recorded is None, never a guess.
+    Returns None in a career's first season, when there is nothing to compare yet.
+    """
+    first, current = career_start(con), con.execute("SELECT CurrentSeason FROM Player_State").fetchone()[0]
+    seasons = list(range(first, current + 1))
+    if len(seasons) < 2:
+        return None
+    snaps = {s: snap for s, snap in (cars or {}).items() if first <= s < current}
+    snaps[current] = car_snapshot(con)
+    if first == 2024:
+        snaps.setdefault(2024, _starting_cars())
+    new = new if new in seasons[1:] else current
+    if old not in seasons or old >= new:
+        old = max((s for s in snaps if s < new), default=new - 1)
+    part = part if part in CAR_PARTS else None
+
+    before, after = snaps.get(old, {"designs": []}), snaps.get(new, {"designs": []})
+    start_only = before.get("start_only", False)
+    by_team: tuple[dict, dict] = ({}, {})
+    for snap, designs in zip((before, after), by_team):
+        for d in snap["designs"]:
+            designs.setdefault(d["team"], []).append(d)
+
+    def moves(t: int, stat: int | None) -> dict:
+        was, now = (_points(designs.get(t, []), part, stat) for designs in by_team)
+        return _moves(was[0][1] if was else None, was[-1][1] if was and not start_only else None,
+                      now[0][1] if now else None)
+
+    names = {t["team_id"]: t for t in after.get("teams") or snaps[current]["teams"]}
+    player = after.get("player", snaps[current]["player"])
+    rows = [{**t, "player": t["team_id"] == player, **moves(t["team_id"], None)} for t in names.values()]
+    # Places are counted only among the teams known in both seasons, so a missing team can't shift anyone
+    basis = "old_start" if start_only else "old_end"
+    known = [r for r in rows if r[basis] is not None and r["new_start"] is not None]
+    place = {key: {r["team_id"]: i for i, r in enumerate(sorted(known, key=lambda r: -r[key]))}
+             for key in (basis, "new_start")}
+    for r in rows:
+        t = r["team_id"]
+        r["places"] = place[basis][t] - place["new_start"][t] if t in place[basis] else None
+    rows.sort(key=lambda r: (r["new_start"] is None, -(r["new_start"] or 0), r["team"]))
+
+    chosen = next((r for r in rows if r["team_id"] == team), None) or next((r for r in rows if r["player"]), rows[0])
+    stats = [{"label": label, **m} for s, label in CAR_STATS.items()
+             if (m := moves(chosen["team_id"], s))["new_start"] is not None or m["old_start"] is not None]
+
+    # Engines: the last step of the old season against the first of the new one. Our very first step may be from
+    # the middle of a season, so it never counts as a season's start.
+    steps = steps or engine_steps(con)
+    was = next((s for s in reversed(steps) if s["season"] == old), None)
+    now = next((s for s in steps[1:] if s["season"] == new and steps[0]["season"] != new), None)
+    engines = []
+    if was and now:
+        olds = {m["id"]: m["stats"] for m in was["makers"]}
+        engines = [{"name": m["name"], "colour": m["colour"], "stats": [
+            {"old": olds.get(m["id"], {}).get(k), "new": m["stats"].get(k),
+             "change": None if k not in olds.get(m["id"], {}) or k not in m["stats"] else m["stats"][k] - olds[m["id"]][k]}
+            for k in ENGINE_STATS]} for m in now["makers"]]
+    makers_by_id = {m: name for m, name, _ in makers(con)}
+    supplied = {s: dict(con.execute("SELECT TeamID, EngineManufacturer FROM Parts_TeamHistory WHERE SeasonID = ?", (s,)))
+                for s in (old, new)}
+    suppliers = [{**names[t], "old": makers_by_id.get(supplied[old][t], "?"), "new": makers_by_id.get(supplied[new][t], "?")}
+                 for t in names if t in supplied[old] and t in supplied[new] and supplied[old][t] != supplied[new][t]]
+    return {"old": old, "new": new, "seasons": seasons, "part": part, "part_name": CAR_PARTS.get(part, "Whole car"),
+            "start_only": start_only, "have_old": bool(before["designs"]), "have_new": bool(after["designs"]),
+            "missing": [r["team"] for r in rows if r["old_start"] is None], "teams": rows, "team": chosen, "stats": stats,
+            "engines": engines, "suppliers": suppliers if supplied[old] and supplied[new] else None}
+
+
 def overview(con: sqlite3.Connection, team: int | None = None, part: int | None = None, gap: bool = False,
-             stat: int | None = None, season: int | None = None, engine_stat: str | None = None, kept=None) -> dict:
+             stat: int | None = None, season: int | None = None, engine_stat: str | None = None, old: int | None = None, new: int | None = None,
+             cteam: int | None = None, cpart: int | None = None, kept=None) -> dict:
     """Everything on the R&D page, with the chart data ready for charts.js.
 
     With `gap` the car chart shows how far each team is behind the leader instead of its score.
+    `old`, `new`, `cteam` and `cpart` are the choices for comparing two seasons.
     `kept` is this save's shelf in our own results file: past seasons, and every engine change seen.
     """
-    car = car_development(con, team, part, stat, season, kept.cars() if kept else None)
-    engine = engine_development(con, kept.engines() if kept else None)
+    cars, steps = (kept.cars(), kept.engines()) if kept else (None, None)
+    car = car_development(con, team, part, stat, season, cars)
+    engine = engine_development(con, steps)
     engine_stat = engine_stat if engine_stat in ENGINE_STATS else next(iter(ENGINE_STATS))
     chart = None
     if car["teams"]:
@@ -278,4 +404,5 @@ def overview(con: sqlite3.Connection, team: int | None = None, part: int | None 
                     "points": [[x, round(v, 2)] for x, v in enumerate(s["values"]) if v is not None]}
                    for r in engine["makers"] for s in r["stats"] if s["key"] == engine_stat]} if engine["changes"] else None
     return {"car": car, "gap": gap, "engine": engine, "engine_stat": engine_stat, "chart": chart,
+            "between": compare_seasons(con, old, new, cteam, cpart, cars, steps),
             "engine_chart": engine_chart}

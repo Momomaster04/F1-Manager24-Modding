@@ -175,7 +175,7 @@ p .fastest { margin-left: 0; }
 .race-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .race-head h2 { margin: 0; }
 .link { text-decoration: underline; text-underline-offset: 3px; }
-#race, #season { scroll-margin-top: 74px; } /* clear of the sticky top bar */
+#race, #season, #engines, #between { scroll-margin-top: 74px; } /* clear of the sticky top bar */
 .season-grid { font-size: 13px; }
 .season-grid th, .season-grid td { text-align: center; padding: 6px 5px; white-space: nowrap; }
 .season-grid th:first-child, .season-grid td:first-child { text-align: left; }

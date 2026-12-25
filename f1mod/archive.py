@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS SlotWeekends (Slot TEXT, RaceID INTEGER, Fingerprint 
     PRIMARY KEY (Slot, RaceID));
 CREATE TABLE IF NOT EXISTS SlotSeasons (Slot TEXT, Season INTEGER, Final INTEGER, Data TEXT, PRIMARY KEY (Slot, Season));
 CREATE TABLE IF NOT EXISTS SlotCars (Slot TEXT, Season INTEGER, Data TEXT, PRIMARY KEY (Slot, Season));
-CREATE TABLE IF NOT EXISTS SlotEngines (StepID INTEGER PRIMARY KEY, Slot TEXT, Date TEXT, RunID INTEGER, Data TEXT);
+CREATE TABLE IF NOT EXISTS SlotEngines (StepID INTEGER PRIMARY KEY, Slot TEXT, Date TEXT, RunID INTEGER, Data TEXT,
+    Season INTEGER);
 """
 SETTLE_SECONDS = 10  # leave a file alone until the game has clearly finished writing it
 
@@ -60,6 +61,10 @@ class Archive:
             db = sqlite3.connect(self.path)
             try:
                 db.executescript(SCHEMA)
+                if "Season" not in [c[1] for c in db.execute("PRAGMA table_info(SlotEngines)")]:  # files from 26 Dec 2026
+                    db.execute("ALTER TABLE SlotEngines ADD COLUMN Season INTEGER")
+                    db.execute("UPDATE SlotEngines SET Season = CAST(SUBSTR(Date, 1, 4) AS INTEGER)")
+                    db.commit()
                 with db:
                     yield db
             finally:
@@ -103,11 +108,11 @@ class Archive:
     @staticmethod
     def _keep_engines(db: sqlite3.Connection, slot: str, con: sqlite3.Connection) -> None:
         """Add a step for every engine change since the last one recorded."""
-        last = db.execute("SELECT Data FROM SlotEngines WHERE Slot = ? ORDER BY StepID DESC LIMIT 1", (slot,)).fetchone()
+        last = db.execute("SELECT Data, Season FROM SlotEngines WHERE Slot = ? ORDER BY StepID DESC LIMIT 1", (slot,)).fetchone()
         run = db.execute("SELECT MAX(RunID) FROM SlotEngines WHERE Slot = ?", (slot,)).fetchone()[0]
-        db.executemany("INSERT INTO SlotEngines (Slot, Date, RunID, Data) VALUES (?, ?, ?, ?)",
-                       [(slot, s["date"], s["run"], json.dumps(s["makers"]))
-                        for s in engine_steps(con, json.loads(last[0]) if last else None, run or 0)])
+        db.executemany("INSERT INTO SlotEngines (Slot, Date, Season, RunID, Data) VALUES (?, ?, ?, ?, ?)",
+                       [(slot, s["date"], s["season"], s["run"], json.dumps(s["makers"]))
+                        for s in engine_steps(con, *((json.loads(last[0]), run or 0, last[1]) if last else ()))])
 
     def _start(self, db: sqlite3.Connection, slot: str, current: int, today: str, prints: dict[int, str]) -> int:
         """Match the slot's records to what the save now holds, and return the season recording began."""
@@ -116,7 +121,7 @@ class Archive:
         db.execute("DELETE FROM SlotWeekends WHERE Slot = ? AND Date > ?", (slot, today))
         db.execute("DELETE FROM SlotSeasons WHERE Slot = ? AND Season > ?", (slot, current))
         db.execute("DELETE FROM SlotCars WHERE Slot = ? AND Season > ?", (slot, current))
-        db.execute("DELETE FROM SlotEngines WHERE Slot = ? AND Date > ?", (slot, today))
+        db.execute("DELETE FROM SlotEngines WHERE Slot = ? AND (Date > ? OR Season > ?)", (slot, today, current))
         mine = dict(db.execute("SELECT RaceID, Fingerprint FROM SlotWeekends WHERE Slot = ?", (slot,)))
         if known and (not mine or any(prints.get(r) == f for r, f in mine.items())):
             start = min(known[0], current)
@@ -151,7 +156,7 @@ class Archive:
                    "WHERE Slot = ? AND Season < ?", (slot, source, current))
         db.execute("INSERT OR REPLACE INTO SlotCars SELECT ?, Season, Data FROM SlotCars "
                    "WHERE Slot = ? AND Season < ?", (slot, source, current))
-        db.execute("INSERT INTO SlotEngines (Slot, Date, RunID, Data) SELECT ?, Date, RunID, Data FROM SlotEngines "
+        db.execute("INSERT INTO SlotEngines (Slot, Date, Season, RunID, Data) SELECT ?, Date, Season, RunID, Data FROM SlotEngines "
                    "WHERE Slot = ? AND Date <= ? ORDER BY StepID", (slot, source, today))
         return min(db.execute("SELECT StartSeason FROM Slots WHERE Slot = ?", (source,)).fetchone()[0], current)
 
@@ -205,8 +210,8 @@ class Shelf:
     def engines(self) -> list[dict]:
         """Every engine change seen, oldest first, see rnd.engine_steps."""
         with self.archive._open() as db:
-            return [{"date": day, "run": run, "makers": json.loads(d)} for day, run, d in db.execute(
-                "SELECT Date, RunID, Data FROM SlotEngines WHERE Slot = ? ORDER BY StepID", (self.slot,))]
+            return [{"date": day, "season": season, "run": run, "makers": json.loads(d)} for day, season, run, d in db.execute(
+                "SELECT Date, Season, RunID, Data FROM SlotEngines WHERE Slot = ? ORDER BY StepID", (self.slot,))]
 
     def weekends(self, season: int) -> list[dict]:
         with self.archive._open() as db:

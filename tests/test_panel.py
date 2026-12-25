@@ -7,6 +7,7 @@ import sqlite3
 import struct
 import tempfile
 import unittest
+from unittest import mock
 import zlib
 from datetime import date
 from pathlib import Path
@@ -1352,7 +1353,58 @@ class RndTests(unittest.TestCase):
         self.end_season()
         archive.capture("save14", self.con)
         self.assertIn(2025, archive.shelf("save14").cars())
-        self.assertEqual(len(archive.shelf("save14").engines()), 1)
+        self.assertEqual([s["season"] for s in archive.shelf("save14").engines()], [2025, 2026])
+
+    def test_what_changed_over_the_winter(self):
+        self.add_cars()
+        archive = self.archive()
+        archive.capture("save12", self.con)
+        self.end_season()
+        self.con.execute("DELETE FROM Parts_Designs WHERE ValidFrom = 2026")
+        for team, score in ((5, 650), (1, 640), (6, 500)):
+            for part in range(3, 9):
+                self.design(team, part, 46023, score, season=2026)
+        self.design(5, 7, 46100, 950, season=2026)  # an upgrade during 2026 isn't a winter change
+        self.con.execute("UPDATE Player_State SET Day = 46110")
+        power = "UPDATE Parts_Designs_StatValues SET UnitValue = UnitValue + ? WHERE DesignID = 10 AND PartStat = 10"
+        self.con.execute(power, (6,))
+        self.development.apply_run(self.con, 1)  # nor is a development run before the panel first looked
+        self.con.executemany("INSERT INTO Parts_TeamHistory VALUES (?, ?, ?)",
+                             [(2025, 6, 1), (2026, 6, 2), (2025, 1, 1), (2026, 1, 1)])
+        archive.capture("save12", self.con)
+        shelf = archive.shelf("save12")
+        data = self.rnd.compare_seasons(self.con, cars=shelf.cars(), steps=shelf.engines())
+        self.assertEqual((data["old"], data["new"], data["start_only"]), (2025, 2026, False))
+        alpine = next(r for r in data["teams"] if r["player"])
+        self.assertEqual([round(alpine[k], 2) for k in ("old_start", "old_end", "new_start", "during", "winter", "change")],
+                         [50.0, 52.5, 65.0, 2.5, 12.5, 15.0])
+        self.assertEqual({r["team"]: r["places"] for r in data["teams"]}, {"Alpine": 2, "Ferrari": -1, "Williams": -1, "Lamborghini Racing": None})  # no car, no place
+        low = next(s for s in data["stats"] if s["label"] == "Low-speed downforce")
+        self.assertEqual((round(low["old_end"], 2), round(low["new_start"], 2)), (47.5, 60.0))
+        renault = next(m for m in data["engines"] if m["name"] == "Renault")
+        self.assertAlmostEqual(renault["stats"][0]["change"], 6)
+        self.assertIn(("Williams", "Ferrari", "Renault"), [(t["team"], t["old"], t["new"]) for t in data["suppliers"]])
+        self.assertNotIn("Ferrari", [t["team"] for t in data["suppliers"]])
+
+    def test_2024_is_compared_by_its_starting_cars(self):
+        self.add_cars()
+        with mock.patch.object(self.rnd, "career_start", return_value=2024):
+            data = self.rnd.compare_seasons(self.con)
+        alpine = next(r for r in data["teams"] if r["player"])
+        self.assertTrue(data["start_only"])
+        self.assertEqual((round(alpine["old_start"], 1), alpine["old_end"], alpine["winter"]), (41.7, None, None))
+        self.assertEqual(data["engines"], [])  # never guessed
+
+    def test_nothing_to_compare_in_the_first_season(self):
+        with mock.patch.object(self.rnd, "career_start", return_value=2025):
+            self.assertIsNone(self.rnd.compare_seasons(self.con))
+
+    def test_results_files_from_before_seasons_were_noted(self):
+        archive = self.archive()
+        archive.capture("save12", self.con)
+        with archive._open() as db:
+            db.execute("ALTER TABLE SlotEngines DROP COLUMN Season")
+        self.assertEqual([s["season"] for s in archive.shelf("save12").engines()], [2025])
 
     def test_page(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1375,6 +1427,7 @@ class RndTests(unittest.TestCase):
             page = client.get("/s/save12/rnd?season=2024&part=7&stat=8&view=gap&engine_stat=0-6").get_data(as_text=True)
             self.assertIn("Floor medium-speed downforce, 2024", page)
             self.assertIn("Gap at end", page)
+            self.assertIn("Between seasons", page)
             self.assertNotIn("Being designed", page)  # only known for the season in progress
             self.assertIn("no finished car parts", client.get("/s/save12/rnd").get_data(as_text=True))
 
