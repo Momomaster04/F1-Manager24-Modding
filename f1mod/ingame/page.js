@@ -121,7 +121,7 @@
         const line = column(parent, { backgroundColor: C.row, marginBottom: "0.17rem", padding: tight ? "0 0.5rem" : "0 0.7rem", height: m.stats.length > 5 ? "2.7rem" : "3.1rem", justifyContent: "center" });
         const top = row(line, { justifyContent: "space-between" });
         box(top, { color: C.cream, fontSize: tight ? "0.92rem" : makers > 4 ? "1rem" : "1.15rem", whiteSpace: "nowrap" },
-            tight && s.section === "Durability" ? s.label.replace(" durability", "") : s.label);  // it says so in the title above
+            tight && s.section === "Durability" ? s.label.replace(" durability", "") : makers > 6 ? s.label.replace(" resistance", "") : s.label);  // it says so in the title above
         const right = row(top);
         if (s.change) box(right, { color: s.change > 0 ? C.up : C.down, fontSize: tight ? "0.92rem" : "1.1rem", marginRight: tight ? "0.4rem" : "0.8rem" }, signed(s.change));
         box(right, { color: C.cream, fontSize: tight ? "1.15rem" : "1.3rem", fontWeight: "bold" }, s.value === null ? "\u2013" : s.value.toFixed(1));
@@ -136,10 +136,10 @@
         const cards = row(parent, { alignItems: "stretch" }), many = data.makers.length, tight = many > 5;
         data.makers.forEach((m, i) => {
             const card = panel(cards, m.yours, { flex: "1 1 0", minWidth: "0", marginRight: i < many - 1 ? (tight ? "0.6rem" : "1.1rem") : "0" }, tight ? "1.2rem 0.6rem" : "1.2rem");
-            const title = row(card);
+            const title = row(card, many > 6 ? { height: "1.6rem" } : {});
             slashes(title, "1.1rem", m.colour);
-            heading(title, m.name, tight ? "1.3rem" : "1.5rem", C.cream);
-            box(card, { color: m.yours ? C.up : C.dim, fontSize: "1.05rem", margin: "0.3rem 0 0.5rem 0", whiteSpace: "nowrap", overflow: "hidden" }, m.yours ? "Your engine" : "Works team: " + m.works);
+            heading(title, m.name, many > 6 && m.name.length > 9 ? Math.max(0.7, 12 / m.name.length).toFixed(2) + "rem" : tight ? "1.3rem" : "1.5rem", C.cream);
+            box(card, { color: m.yours ? C.up : C.dim, fontSize: "1.05rem", margin: "0.3rem 0 0.5rem 0", whiteSpace: "nowrap", overflow: "hidden" }, m.yours ? "Your engine" : (many > 6 ? "" : "Works team: ") + m.works);
             const history = row(card);
             label(history, "Heritage " + m.heritage, { marginRight: "0.7rem", whiteSpace: "nowrap" });
             meter(history, m.heritage / 100, m.colour, { flex: "1 1 0" });
@@ -156,7 +156,7 @@
             for (const team of m.supplies) {
                 const line = row(card, { height: "2.2rem", backgroundColor: C.item, borderBottom: "0.11rem solid " + C.edge, borderRadius: "0.33rem", marginBottom: "0.33rem", overflow: "hidden" });
                 box(line, { width: "0.33rem", height: "100%", backgroundColor: team.colour, marginRight: "0.7rem", flexShrink: "0" });
-                box(line, { color: C.cream, fontSize: "1.1rem", whiteSpace: "nowrap" }, team.name);
+                box(line, { color: C.cream, fontSize: many > 6 && team.name.length > 17 ? "0.9rem" : "1.1rem", whiteSpace: "nowrap" }, team.name);
             }
         });
         box(parent, { color: C.dark, fontSize: "1rem", marginTop: "0.9rem" },
@@ -268,6 +268,14 @@
             label(note, "You're a customer team, so your supplier develops this engine. You get its upgrades one race after its own team.", { fontSize: "1.15rem" });
         } else {
             if (!p.targets.some((t) => t.key === target)) target = (p.targets.filter((t) => !t.closed)[0] || p.targets[0]).key;
+            const own = p.own.mine;
+            if (own) {  // it isn't racing yet
+                const note = panel(parent, true, { marginBottom: "0.7rem", flexShrink: "0" }, "0.8rem 1.2rem");
+                const line = row(note, { justifyContent: "space-between" });
+                label(line, own.name + " is in development" + (own.debut ? " and races in " + own.debut : ". It races when the next overhaul comes"), { fontSize: "1.15rem", color: C.up });
+                label(line, "Factory  " + money(own.paid) + " of " + money(own.total), { fontSize: "1.15rem" });
+                if (own.partner) label(line, own.partner + " money left  " + money(own.partner_left) + " of " + money(own.partner_pays), { fontSize: "1.15rem" });
+            }
             const where = p.targets.filter((t) => t.key === target)[0], big = (n) => String(n).replace(/(\d)(\d{3})$/, "$1,$2");
             const bar = panel(parent, false, { marginBottom: "0.7rem", flexShrink: "0" });
             const top = row(bar, { justifyContent: "space-between", marginBottom: "0.5rem" });
@@ -298,21 +306,22 @@
                 });
             }
         }
-        const table = panel(parent, false, { flexShrink: "0" });
-        const cols = ["8rem", "auto", "auto", "6.5rem", "5.5rem", "6.5rem", "9rem", "9rem"];
-        const cell = (line, i, text, style) => label(line, text, Object.assign({ width: cols[i], flex: cols[i] === "auto" ? (i === 1 ? "1.3 1 0" : "1 1 0") : "0 0 auto", minWidth: "0", whiteSpace: "nowrap", overflow: "hidden" }, style));
+        const crowded = p.everyone.length > 6;
+        const table = panel(parent, false, { flexShrink: "0" }, crowded ? "0.3rem 1.2rem" : "1.2rem");
+        const cols = [p.everyone.some((m) => m.name.length > 13) ? "11.5rem" : "8rem", "auto", "auto", "6.5rem", "5.5rem", "6.5rem", "9rem", "9rem"];
+        const cell = (line, i, text, style) => label(line, text, Object.assign({ width: cols[i], flex: cols[i] === "auto" ? (i === 1 ? "1.3 1 0" : "1 1 0") : "0 0 auto", minWidth: "0", whiteSpace: "nowrap", overflow: "hidden", marginRight: i === 1 ? "0.8rem" : "0" }, style));
         const end = { justifyContent: "flex-end" };
-        const top = row(table, { backgroundColor: C.head, height: "2rem", padding: "0 0.9rem", marginBottom: "0.17rem" });
+        const top = row(table, { backgroundColor: C.head, height: crowded ? "1.5rem" : "2rem", padding: "0 0.9rem", marginBottom: "0.17rem" });
         ["Manufacturer", "Working on", "Latest result", "Top speed", "Cooling", "Upgrades", p.overhaul ? p.overhaul + " research" : "", "Spent in " + p.season].forEach((text, i) => cell(top, i, text, i > 2 ? end : {}));
         for (const m of p.everyone) {
-            const line = row(table, { backgroundColor: C.row, height: p.everyone.length > 4 ? "1.75rem" : "2.2rem", padding: "0 0.9rem", marginBottom: "0.17rem" });
+            const line = row(table, { backgroundColor: C.row, height: crowded ? "1.2rem" : p.everyone.length > 4 ? "1.75rem" : "2.2rem", padding: "0 0.9rem", marginBottom: "0.17rem" });
             cell(line, 0, m.name, { fontWeight: "bold", color: m.yours ? C.up : C.cream });
             cell(line, 1, m.running.join(", ") || (m.yours ? "Nothing yet" : p.on && !p.waiting.length ? "Nothing" : "Starts when you close the game"), { color: m.running.length ? C.cream : C.dim, fontSize: "1rem" });
             const l = m.latest[0];
             cell(line, 2, l ? l.key + " " + (l.change ? signed(l.change) + l.unit : "no gain") + ", " + l.date : "\u2013", { fontSize: "1rem" });
-            cell(line, 3, signed(m.top_speed) + " kph", Object.assign({ color: m.top_speed < 0 ? C.down : C.up }, end));
-            cell(line, 4, signed(m.cooling) + "%", Object.assign({ color: m.cooling < 0 ? C.down : C.up }, end));
-            cell(line, 5, p.locked ? "Frozen" : m.used + " of " + m.allowed, end);
+            cell(line, 3, m.building ? "\u2013" : signed(m.top_speed) + " kph", Object.assign({ color: m.top_speed < 0 ? C.down : C.up }, end));
+            cell(line, 4, m.building ? "\u2013" : signed(m.cooling) + "%", Object.assign({ color: m.cooling < 0 ? C.down : C.up }, end));
+            cell(line, 5, m.building ? "Building" : p.locked ? "Frozen" : m.used + " of " + m.allowed, end);
             cell(line, 6, m.research === null ? "" : m.research + "%", end);
             cell(line, 7, money(m.spent), end);
         }

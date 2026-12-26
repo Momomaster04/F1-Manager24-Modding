@@ -110,8 +110,19 @@ def set_expertise(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], 
 
 # ---- how good a manufacturer is ----
 
+def _known_as(con: sqlite3.Connection, maker_id: int) -> str:
+    """Whose racing history counts: the maker's own, or for the player's engine, its partner's."""
+    row = con.execute("SELECT Partner FROM F1Mod_Programme WHERE MakerID = ?", (maker_id,)).fetchone() if _has_table(con, "F1Mod_Programme") else None
+    return (row[0] or "") if row else _maker(con, maker_id)[0]
+
+
 def maker_heritage(con: sqlite3.Connection, maker_id: int) -> int:
-    return heritage.rating(_maker(con, maker_id)[0])
+    return heritage.rating(_known_as(con, maker_id))
+
+
+def maker_record(con: sqlite3.Connection, maker_id: int) -> str:
+    name = _known_as(con, maker_id)
+    return heritage.record(name) if name == _maker(con, maker_id)[0] or not name else f"{name}: {heritage.record(name)}"
 
 
 def ability(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], score: float, performance: bool) -> float:

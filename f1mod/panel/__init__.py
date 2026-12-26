@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, abort, jsonify, redirect, render_template, request, url_for
 
-from .. import cars, changelog, development, edits, facilities, ingame, people, projects, queries, rnd, sponsors, teams, transfers
+from .. import cars, changelog, development, edits, facilities, ingame, people, programme, projects, queries, rnd, sponsors, teams, transfers
 from .. import history as career
 from .. import results as race_results
 from ..archive import Archive
@@ -363,6 +363,35 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             return groups
 
         return save_and_report(slot, change, "development_page")
+
+    @app.route("/s/<slot>/engine")
+    def programme_page(slot):
+        def view(con):
+            data, everyone = programme.view(con), projects.view(con)
+            mine = next((m for m in everyone["everyone"] if m["yours"]), None) if data["mine"] else None
+            return {**data, "overhaul": everyone["overhaul"], "research": mine["research"] if mine else None, "spent": mine["spent"] if mine else 0}
+        return page("programme.html", slot, view)
+
+    @app.post("/s/<slot>/engine/start")
+    def programme_start(slot):
+        partner, name = request.form.get("partner") or None, request.form.get("name", "").strip()
+        return save_and_report(slot, lambda con: [{"heading": "Your engine", "changes": projects.start_programme(con, partner, name)}], "programme_page")
+
+    @app.post("/s/<slot>/engine/stop")
+    def programme_stop(slot):
+        return save_and_report(slot, lambda con: [{"heading": "Your engine", "changes": projects.stop_programme(con)}], "programme_page")
+
+    @app.post("/s/<slot>/engine/prices")
+    def programme_prices(slot):
+        def change(con):
+            new = {}
+            for key, (label, _, unit) in programme.PRICES.items():
+                raw = request.form.get(f"price-{key}", "").strip()
+                if raw:
+                    new[key] = parse_millions(raw, label) if unit == "$" else parse_number(raw, label)
+            changes = programme.set_prices(con, new)
+            return [{"heading": "Engine prices", "changes": changes}] if changes else []
+        return save_and_report(slot, change, "programme_page")
 
     @app.route("/s/<slot>/development/projects/off", methods=["POST"])
     def projects_off(slot):

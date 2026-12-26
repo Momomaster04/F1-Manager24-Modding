@@ -612,6 +612,24 @@ class EditPageTests(unittest.TestCase):
             self.assertIn("Nothing to save", result, page)
         self.assertEqual(self.slot.read_bytes(), self.original)
 
+    def test_your_engine_page_changes_prices(self):
+        page = self.client.get("/s/save12/engine").get_data(as_text=True)
+        self.assertIn("You already have your own engine: Renault", page)
+        values = {**form_values(page), "price-factory": "72.5", "price-partner_share": "40"}
+        result = self.client.post("/s/save12/engine/prices", data=values, follow_redirects=True).get_data(as_text=True)
+        self.assertIn("Engine factory: $50.0M → $72.5M", result)
+        self.assertIn("Part of both that a partner pays: 50% → 40%", result)
+        page = self.client.get("/s/save12/engine").get_data(as_text=True)
+        self.assertIn("normally $50M", page)
+        self.assertIn("Nothing to save", self.client.post("/s/save12/engine/prices", data=form_values(page), follow_redirects=True).get_data(as_text=True))
+
+    def test_your_engine_cant_be_started_by_a_team_that_has_one(self):
+        token = form_values(self.client.get("/s/save12/engine").get_data(as_text=True))["token"]
+        result = self.client.post("/s/save12/engine/start", data={"token": token, "partner": "", "name": "X"}, follow_redirects=True).get_data(as_text=True)
+        self.assertIn("You already have your own engine", result)
+        self.assertEqual(self.slot.read_bytes(), self.original)
+        self.assertEqual(self.client.post("/s/save12/engine/start", data={"partner": ""}).status_code, 403)
+
     def test_money_page_saves(self):
         result = self.submit("money", **{"balance-5": "12.5", "prize_pool": "600", "board-7": "80",
                                          "share-1": "50", "share-2": "50"})

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Your engine · FIA Control{% endblock %}
+{% macro time(n) %}{{ n }} season{{ '' if n == 1 else 's' }}{% endmacro %}
+{% block content %}
+<h1>Your engine</h1>
+{% set mine = data.mine %}
+{% if mine %}
+<section class="card contract">
+  <h2>{{ mine.name }} <span class="tag">In development</span></h2>
+  <p>{% if mine.debut %}Races in <strong>{{ mine.debut }}</strong>.{% else %}Races when the next overhaul comes. None has been announced yet.{% endif %}
+    Started {{ mine.started }}{% if mine.partner %} with {{ mine.partner }}{% endif %}. Until then you race with the engine you buy.</p>
+  {% if data.research is not none %}
+  <p class="field"><span>{{ data.overhaul }} engine worked out</span><strong>{{ data.research }}%</strong></p>
+  <progress class="wide" max="100" value="{{ data.research }}" aria-label="Engine worked out"></progress>
+  {% endif %}
+  <p class="field"><span>Factory paid</span><strong>{{ mine.paid | money }} of {{ mine.total | money }}</strong></p>
+  <progress class="wide" max="{{ mine.total or 1 }}" value="{{ mine.paid if mine.total else 1 }}" aria-label="Factory paid"></progress>
+  {% if mine.each %}<p class="muted">About {{ mine.each | money }} a race{% if mine.races %} for {{ mine.races }} more race{{ '' if mine.races == 1 else 's' }}{% endif %}.</p>{% endif %}
+  <p class="field"><span>Projects in {{ data.season }}</span><strong>{{ data.spent | money }}</strong></p>
+  {% if mine.partner %}<p class="field"><span>{{ mine.partner }}'s money left for projects this year</span><strong>{{ mine.partner_left | money }} of {{ mine.partner_pays | money }}</strong></p>{% endif %}
+  <p class="field"><span>Heritage</span><strong>{{ mine.heritage }}</strong></p>
+  <p class="muted">You choose its projects in the game: Engines, then Development.</p>
+  <form method="post" action="{{ url_for('programme_stop', slot=slot) }}" onsubmit='return confirm({{ ("Give up on " ~ mine.name ~ "? The money spent on the factory is gone.") | tojson }})'>
+    <input type="hidden" name="token" value="{{ token }}"><button class="btn">Give up on this engine</button>
+  </form>
+</section>
+{% elif data.cant_start %}
+<section class="card"><p>{{ data.cant_start }}.</p></section>
+{% else %}
+<section class="card">
+  <h2>Make your own engine</h2>
+  {% if data.debut %}
+  <p>Start now and it races in <strong>{{ data.debut }}</strong>, when the next new engines come. That leaves {{ time(data.seasons) }} to build it.
+    {% if data.missed %}It's too late for {{ data.missed }}, because the season is nearly over.{% elif data.seasons == 1 %}<strong class="warn-text">That's a late start. Others have had a year more, so expect to begin behind. Good facilities, staff and heritage help you catch up.</strong>{% endif %}</p>
+  {% else %}<p>Nobody can bring a new engine in the middle of a set of rules, and no overhaul has been announced. You can start now, but it only races once one comes.</p>{% endif %}
+  <p class="muted">You keep buying an engine until then. In its first season your engine breaks more, because it's your first.</p>
+  <form method="post" action="{{ url_for('programme_start', slot=slot) }}" onsubmit="return confirm('Start this engine in {{ slot }}? The first payment is taken straight away.')">
+    <input type="hidden" name="token" value="{{ token }}">
+    <div class="scroll"><table>
+      <thead><tr><th></th><th>Built</th><th class="num">Heritage</th><th></th><th class="num">You pay now</th><th class="num">Then, until it races</th><th class="num">Partner pays towards projects a year</th></tr></thead>
+      <tbody>
+        <tr><td><input type="radio" name="partner" value="" id="p-alone" checked></td><td><label for="p-alone">On your own</label></td><td class="num">{{ data.alone.heritage }}</td><td class="muted">No racing history</td>
+          <td class="num">{{ data.costs.alone.upfront | money }}</td><td class="num">{{ data.costs.alone.rest | money }}</td><td class="num">–</td></tr>
+        {% for p in data.partners %}
+        <tr><td><input type="radio" name="partner" value="{{ p.name }}" id="p-{{ p.name }}"></td><td><label for="p-{{ p.name }}">With {{ p.name }}</label></td><td class="num">{{ p.heritage }}</td><td class="muted">{{ p.record }}</td>
+          <td class="num">{{ data.costs.partner.upfront | money }}</td><td class="num">{{ data.costs.partner.rest | money }}</td><td class="num">{{ p.pays | money }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+    <label class="field" style="max-width: 640px"><span>Name <small class="muted">leave empty for {{ data.alone.engine }}, or your team and partner</small></span><input type="text" name="name" maxlength="20"></label>
+    <p class="muted">Close the game first. A copy of {{ slot }} is kept, so nothing is lost.</p>
+    <button class="btn primary">Start this engine</button>
+  </form>
+</section>
+{% endif %}
+
+<form method="post" id="edit-form" action="{{ url_for('programme_prices', slot=slot) }}">
+<input type="hidden" name="token" value="{{ token }}">
+<section class="card contract">
+  <h2>Prices</h2>
+  <p class="muted">Change any price here. It counts from now on, and what's already been paid stays paid. Project prices are the same for every manufacturer, and ERS and gearbox projects cost half.</p>
+  {% for p in data.prices %}
+  <label class="field"><span>{{ p.label }} {% if p.value != p.default %}<small class="muted">normally {{ '$' if p.unit == '$' }}{{ p.default | millions if p.unit == '$' else p.default }}{{ 'M' if p.unit == '$' else '%' }}</small>{% endif %}</span>
+    <span>{% if p.unit == '$' %}$<input type="number" step="any" min="0" max="500" required name="price-{{ p.key }}" value="{{ p.value | millions }}" data-label="{{ p.label }}" data-unit="M"> M{% else %}<input type="number" step="1" min="0" max="100" required name="price-{{ p.key }}" value="{{ p.value }}" data-label="{{ p.label }}" data-unit="%"> %{% endif %}</span></label>
+  {% endfor %}
+</section>
+{% include "_savebox.html" %}
+</form>
+{% endblock %}

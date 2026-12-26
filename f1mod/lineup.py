@@ -131,9 +131,9 @@ def _renumber(con: sqlite3.Connection, old: int, new: int) -> None:
             con.execute(f"UPDATE {table} SET ManufacturerID = ? WHERE ManufacturerID = ?", (new, old))
 
 
-def _remember(con: sqlite3.Connection, maker_id: int, name: str, team_id: int, start: int) -> None:
+def _remember(con: sqlite3.Connection, maker_id: int, name: str, team_id: int, start: int, season: int = SEASON) -> None:
     con.execute("DELETE FROM F1Mod_NewMakers WHERE Name = ?", (name,))
-    con.execute("INSERT OR REPLACE INTO F1Mod_NewMakers VALUES (?, ?, ?, ?, ?, 'racing', ?, ?, ?)", (maker_id, name, team_id, start, SEASON, *_designs(con, maker_id)))
+    con.execute("INSERT OR REPLACE INTO F1Mod_NewMakers VALUES (?, ?, ?, ?, ?, 'racing', ?, ?, ?)", (maker_id, name, team_id, start, season, *_designs(con, maker_id)))
 
 
 # ---- 2026 ----
@@ -142,11 +142,11 @@ def debut(con: sqlite3.Connection, season: int) -> list[dict]:
     """The 2026 line-up takes its place, just before everyone's new engine is worked out. Returns what to report."""
     if season != SEASON or _setting(con, SETTING) != "planned":
         return []
-    waiting = {name: number for number, name, _, _ in builders(con)}
+    waiting = {name: number for number, name, _, _ in builders(con) if name in TRAITS}
     works = dict(con.execute("SELECT Value, TeamID FROM Parts_Enum_EngineManufacturers"))
     if works.get(HONDA) != RED_BULL or set(waiting) != {"Honda", "Audi"} or {SAUBER, ASTON_MARTIN} & set(works.values()):
         _set(con, "left alone")
-        con.execute("DELETE FROM F1Mod_NewMakers WHERE State = 'building'")
+        con.executemany("DELETE FROM F1Mod_NewMakers WHERE MakerID = ?", [(number,) for number in waiting.values()])
         return [{"heading": f"{SEASON} engine makers", "changes": ["This career already has different engine makers, so they stay as they are"]}]
     before = makers(con)
     average = {key: sum(_score(con, m, *key) or 0 for m, _, _ in before) / len(before) for key in DEV_STATS}
@@ -203,6 +203,13 @@ def _racing(con: sqlite3.Connection) -> list[tuple]:
     if not _has_table(con, "F1Mod_NewMakers"):
         return []
     return con.execute("SELECT MakerID, Name, TeamID, EngineDesignID, ErsDesignID, GearboxDesignID FROM F1Mod_NewMakers WHERE State = 'racing' ORDER BY MakerID").fetchall()
+
+
+def first_engines(con: sqlite3.Connection, season: int) -> set[int]:
+    """Makers whose very first engine races this season. Honda have built plenty."""
+    if not _has_table(con, "F1Mod_NewMakers"):
+        return set()
+    return {m for m, in con.execute("SELECT MakerID FROM F1Mod_NewMakers WHERE State = 'racing' AND DebutSeason = ? AND Name != 'Honda'", (season,))}
 
 
 def keep(con: sqlite3.Connection) -> None:
