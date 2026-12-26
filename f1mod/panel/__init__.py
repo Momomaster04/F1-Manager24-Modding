@@ -10,16 +10,19 @@ from urllib.parse import urlsplit
 
 from flask import Flask, abort, jsonify, redirect, render_template, request, url_for
 
-from .. import cars, changelog, development, edits, facilities, ingame, people, queries, rnd, sponsors, teams, transfers
+from .. import cars, changelog, development, edits, facilities, ingame, people, projects, queries, rnd, sponsors, teams, transfers
 from .. import history as career
 from .. import results as race_results
 from ..archive import Archive
 from ..diff import diff_databases
 from ..safety import GameRunningError, game_running, install_save
 from ..savefile import Save
+from .autopilot import Choices, preview
 
 NOT_CAREERS = {"player", "customisation", "scenario"}  # the game's settings files, not careers
 REPORT_LIMIT = 200_000  # bytes, for a report from our page inside the game
+CHOICES_FILE = "engine-choices.json"
+CHOICE_LIMIT = 2_000  # bytes, for one choice made on our page inside the game
 EDITS_SHOWN = 100  # on the Changes page; older ones are still kept
 DEFAULT_BACKUP_DIR = Path(__file__).resolve().parents[2] / "work" / "backups"
 DEFAULT_ARCHIVE = Path(__file__).resolve().parents[2] / "work" / "results.sqlite"
@@ -87,8 +90,9 @@ def apply_changes(save_dir: Path, slot: str, backup_dir: Path, change: Callable,
 
 def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
                backup_dir: Path | str = DEFAULT_BACKUP_DIR, check_game: bool = True,
-               archive: Archive | None = None, notice: str | None = None) -> Flask:
+               archive: Archive | None = None, notice: str | None = None, choices: Choices | None = None) -> Flask:
     save_dir, backup_dir = Path(save_dir), Path(backup_dir)
+    choices = choices or Choices(backup_dir.parent / CHOICES_FILE)
     labels = labels or {}
     summaries: dict = {}
     results: dict[str, dict] = {}
@@ -132,6 +136,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
                     except Exception:  # the save itself went fine
                         app.logger.exception("Couldn't record an edit to %s", slot)
                         result["logged"] = False
+                choices.mark_seen(slot, (save_dir / f"{slot}.sav").stat().st_mtime_ns)
         except (GameRunningError, ValueError, RuntimeError) as e:
             result = {"error": str(e)}
         key = secrets.token_urlsafe(8)
@@ -144,33 +149,73 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         return render_template("saves.html", saves=saves, unreadable=unreadable, labels=labels,
                                save_dir=save_dir, archive=archive, notice=notice, archive_backups=archive.backups() if archive else [])
 
-    @app.route("/ingame/engines.json")
-    def ingame_engines():
-        """The numbers for our page inside the game. The save written last is the career being played:
-        the game autosaves as soon as a career is loaded."""
+    def from_the_game(limit: int) -> None:
+        """Refuse websites: only the game's own menus (and this PC) may send us anything."""
+        origin = request.headers.get("Origin", "")
+        if origin.startswith("http") and urlsplit(origin).hostname not in ("127.0.0.1", "localhost"):
+            abort(403)
+        if (request.content_length or 0) > limit:
+            abort(413)
+
+    def played_save() -> tuple[str, Save] | None:
+        """The save written last is the career being played: the game autosaves as soon as a career is loaded."""
         saves = list_saves(save_dir, summaries)[0]
-        if not saves:
+        return (saves[0]["slot"], Save.load(save_dir / f"{saves[0]['slot']}.sav")) if saves else None
+
+    def ingame_reply(problem: str | None = None):
+        found = played_save()
+        if not found:
             reply, status = {"error": "No career saves were found."}, 404
         else:
-            slot = saves[0]["slot"]
-            with Save.load(save_dir / f"{slot}.sav").read() as con:
-                day = queries.game_date(con.execute("SELECT Day FROM Player_State").fetchone()[0])
+            slot, save = found
+            with save.read() as con:
+                day, career = queries.game_date(con.execute("SELECT Day FROM Player_State").fetchone()[0]), queries.career_id(con)
                 reply, status = {**ingame.engine_page(con), "slot": slot, "date": f"{day:%d %b %Y}".lstrip("0")}, 200
+            reply["programme"] = preview(save, choices.waiting(career))
+            reply["programme"]["problems"] += [problem] if problem else choices.problems(career)
         response = jsonify(reply)
         response.headers["Access-Control-Allow-Origin"] = "*"  # the game's menus aren't on this address; it's only game data
         response.headers["Cache-Control"] = "no-store"
         return response, status
 
+    @app.route("/ingame/engines.json")
+    def ingame_engines():
+        """The numbers for our page inside the game."""
+        return ingame_reply()
+
+    @app.post("/ingame/choose")
+    def ingame_choose():
+        """Something chosen on our page inside the game. It waits until the game is closed."""
+        from_the_game(CHOICE_LIMIT)
+        raw, found = request.get_json(force=True, silent=True), played_save()
+        if not isinstance(raw, dict) or not found:
+            abort(400)
+        with found[1].read() as con:
+            career = queries.career_id(con)
+            try:
+                choice = None if raw.get("kind") == "forget" else projects.read_choice(con, raw, secrets.randbelow(2**31))
+            except ValueError as e:
+                return ingame_reply(str(e))
+        if choice is None:
+            choices.remove(career, {str(raw.get("id"))})
+            return ingame_reply()
+        old = choices.waiting(career)
+        try:
+            choices.add(career, choice)
+        except ValueError as e:
+            return ingame_reply(str(e))
+        problems = preview(found[1], choices.waiting(career))["problems"]
+        if problems and not preview(found[1], old)["problems"]:  # it can't be done, so go back to what was waiting before
+            choices.restore(career, old)
+            return ingame_reply(problems[-1])
+        return ingame_reply()
+
     @app.post("/ingame/report")
     def ingame_report():
         """How the game's bottom bar is built, from our page in the game. Kept in one small file, to fix problems with."""
-        origin = request.headers.get("Origin", "")
-        if origin.startswith("http") and urlsplit(origin).hostname not in ("127.0.0.1", "localhost"):
-            abort(403)  # a website, not the game
-        if (request.content_length or 0) > REPORT_LIMIT:
-            abort(413)
+        from_the_game(REPORT_LIMIT)
         backup_dir.parent.mkdir(parents=True, exist_ok=True)
-        (backup_dir.parent / "ingame-report.txt").write_text(f"origin: {origin}\n{request.get_data(as_text=True)}", encoding="utf-8")
+        (backup_dir.parent / "ingame-report.txt").write_text(f"origin: {request.headers.get('Origin', '')}\n{request.get_data(as_text=True)}", encoding="utf-8")
         return "", 204
 
     @app.route("/s/<slot>/changes")
@@ -236,7 +281,8 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
                         "behind": development.customers_behind(con), "races": races,
                         "has_run": last_day is not None, "history": development.history(con),
                         "era": development.current_era(con), "timeline": development.timeline(con),
-                        "random": development.random_mode(con),
+                        "random": development.random_mode(con), "projects": projects.view(con),
+                        "waiting": choices.waiting(queries.career_id(con)), "problems": choices.problems(queries.career_id(con)),
                         "regs": {r["season"]: development.regs_options(con, r["season"])
                                  for r in development.timeline(con)}}
             return page("development.html", slot, view, seed=seed, trait_names=development.TRAITS,
@@ -277,6 +323,10 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             return groups
 
         return save_and_report(slot, change, "development_page")
+
+    @app.route("/s/<slot>/development/projects/off", methods=["POST"])
+    def projects_off(slot):
+        return save_and_report(slot, lambda con: [{"heading": "Engine projects", "changes": projects.turn_off(con)}], "development_page")
 
     @app.route("/s/<slot>/development/run", methods=["POST"])
     def development_run(slot):

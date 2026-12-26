@@ -16,7 +16,7 @@ import random
 import sqlite3
 
 from .edits import STAT_NAMES, SCORE_LIMIT, _check, _current_season, move_stat, score_per_point
-from .queries import team_names
+from .queries import game_date, team_names
 
 TRAITS = ("RnD", "Budget", "Consistency", "Risk")
 TRAIT_LABELS = {"RnD": "R&D strength", "Budget": "Budget", "Consistency": "Consistency", "Risk": "Risk-taking"}
@@ -48,13 +48,15 @@ BIG_JUMP_DURABILITY_LOSS = (50, 150)
 # Regulation eras. An era set for a season lasts until the next one set.
 ERAS = {
     "development": ("Development", "Steady gains; the field slowly closes up"),
-    "freeze": ("Engine freeze", "No power, fuel or range gains; reliability fixes only"),
+    "minor": ("Minor changes", "Small gains only, and engines carry over"),
+    "freeze": ("Engine freeze", "No performance gains; reliability fixes only"),
     "catchup": ("Catch-up allowance", "Manufacturers far behind the best get extra development"),
     "newregs": ("New regulations", "All-new engines: a reset with big swings, then fast development"),
 }
 DEFAULT_ERA = "development"
 TIMELINE_YEARS = 10                 # seasons shown and planned ahead
 NEW_REGS_GAIN_MULTIPLIER = 1.5      # development is quicker while new rules are young
+MINOR_GAIN_MULTIPLIER = 0.6         # minor changes leave less to find
 CATCH_UP_FROM = 100                 # score behind the best before catch-up starts
 CATCH_UP_FULL_AT = 500              # score behind for the full allowance
 CATCH_UP_MAX = 2.5                  # the most extra development: 2.5x
@@ -438,6 +440,8 @@ def plan_run(con: sqlite3.Connection, seed: int) -> list[dict]:
             performance = (part_type, stat) in PERFORMANCE_STATS
             if era == "newregs":
                 gain *= NEW_REGS_GAIN_MULTIPLIER
+            if era == "minor":
+                gain *= MINOR_GAIN_MULTIPLIER
             if era == "freeze" and performance:
                 gain = 0.0
             if era == "catchup" and performance:
@@ -522,10 +526,12 @@ def apply_run(con: sqlite3.Connection, seed: int) -> list[dict]:
     return groups + _apply_plan(con, plan)
 
 
-def _apply_plan(con: sqlite3.Connection, plan: list[dict]) -> list[dict]:
-    """Write a planned run to the manufacturers' own parts and log it."""
+def _apply_plan(con: sqlite3.Connection, plan: list[dict], on_day: int | None = None) -> list[dict]:
+    """Write a planned run to the manufacturers' own parts and log it (as of an earlier day, if given)."""
     ensure_tables(con)
     day, season = con.execute("SELECT Day, CurrentSeason FROM Player_State").fetchone()
+    if on_day is not None:
+        day, season = on_day, game_date(on_day).year
     run_id = (con.execute("SELECT MAX(RunID) FROM F1Mod_DevelopmentLog").fetchone()[0] or 0) + 1
     groups = []
     masters_of = {m: masters for m, _, masters in makers(con)}

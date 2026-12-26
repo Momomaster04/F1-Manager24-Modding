@@ -5,7 +5,8 @@ from pathlib import Path
 
 from ..safety import DEFAULT_SAVE_DIR
 from ..archive import Archive, watch
-from . import DEFAULT_ARCHIVE, DEFAULT_ARCHIVE_BACKUPS, DEFAULT_BACKUP_DIR, NOT_CAREERS, create_app
+from . import (CHOICES_FILE, DEFAULT_ARCHIVE, DEFAULT_ARCHIVE_BACKUPS, DEFAULT_BACKUP_DIR, NOT_CAREERS, apply_changes, autopilot, create_app,
+               list_saves)
 
 
 def main() -> None:
@@ -35,7 +36,11 @@ def main() -> None:
     if restored:
         print(f"  {restored}")
     threading.Thread(target=watch, args=(archive, Path(args.save_dir), NOT_CAREERS, threading.Event()), daemon=True).start()
-    create_app(args.save_dir, labels, args.backup_dir, archive=archive, notice=restored).run(host="127.0.0.1", port=args.port)
+    save_dir, backup_dir, summaries = Path(args.save_dir), Path(args.backup_dir), {}
+    choices = autopilot.Choices(backup_dir.parent / CHOICES_FILE)
+    threading.Thread(target=autopilot.watch, daemon=True, args=(
+        lambda: autopilot.run_once(choices, save_dir, backup_dir, list_saves(save_dir, summaries)[0], apply_changes, archive), threading.Event())).start()
+    create_app(args.save_dir, labels, args.backup_dir, archive=archive, notice=restored, choices=choices).run(host="127.0.0.1", port=args.port)
 
 
 if __name__ == "__main__":

@@ -202,7 +202,7 @@ class QueryTests(unittest.TestCase):
 
     def test_summary(self):
         self.assertEqual(queries.summary(self.con),
-                         {"season": 2025, "date": date(2025, 8, 4), "team_id": 5, "team": "Alpine"})
+                         {"season": 2025, "date": date(2025, 8, 4), "team_id": 5, "team": "Alpine", "career": queries.career_id(self.con)})
 
     def test_custom_team_name_is_read_from_its_loc_key(self):
         self.assertEqual(queries.team_names(self.con)[32], "Lamborghini Racing")

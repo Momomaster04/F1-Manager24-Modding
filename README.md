@@ -21,8 +21,8 @@ The game can't run new logic, so the tool works on the save file between session
 - Engine stat editing from the panel. A change reaches the works team and every customer team.
 - A development model: traits for each manufacturer (R&D strength, budget, consistency, risk-taking), gains with some luck, and diminishing returns so the field converges. Works teams get upgrades first, and a risky big jump can cost reliability.
 - Regulation eras: new regs reshuffle the order, development years bring steady gains, freezes allow reliability fixes only, and a catch-up allowance helps manufacturers far behind
-
-- An Engines page inside the game itself: a button opens every manufacturer's engine side by side, with live numbers from the panel
+- An Engines page inside the game itself, opened from the game's own bottom bar: every manufacturer's engine side by side, with live numbers from the panel
+- Engine projects, run from that page: develop the engine, ERS or gearbox over several races, choosing how hard to push. An engine cost cap limits every manufacturer, rivals run their own projects, and the rules for each season (freeze, minor changes, overhaul and more) are set in the game too. Choices wait until the game is closed, then go into the newest save with a backup and an undo
 
 **Read-only views:**
 - Season results for every career season: standings, a season grid, and every practice, qualifying, sprint and race session

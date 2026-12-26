@@ -29,6 +29,30 @@
   <p>{{ eras[data.era][1] }}.</p>
 </section>
 
+{% set p = data.projects %}
+{% if p.on or data.waiting or data.problems %}
+<section class="card">
+  <h2>Engine projects</h2>
+  <p class="muted">You choose these on the Engines page inside the game. They're put into the save once you close the game. Cost cap: {{ p.cap | money }} a season.</p>
+  {% if data.waiting %}<p><strong>Waiting for the game to close:</strong> {% for c in data.waiting %}{{ c.label }}{{ '; ' if not loop.last }}{% endfor %}</p>{% endif %}
+  {% for problem in data.problems %}<p class="error">Couldn't do this: {{ problem }}.</p>{% endfor %}
+  {% if p.on %}
+  <table class="data">
+    <thead><tr><th>Manufacturer</th><th>Working on</th><th>Latest</th><th class="num">Spent in {{ p.season }}</th></tr></thead>
+    <tbody>{% for m in p.everyone %}
+      <tr><td>{{ m.name }}{{ ' (you)' if m.yours }}</td><td>{{ m.running | join(', ') or '–' }}</td>
+        <td>{% for l in m.latest %}{{ l.key }} {{ '%+g' % l.change }}{{ ', ' if not loop.last }}{% else %}–{% endfor %}</td><td class="num">{{ m.spent | money }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  <form method="post" action="{{ url_for('projects_off', slot=slot) }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <p class="muted">Turning them off stops every running project and returns your money. Close the game first.</p>
+    <button type="submit" class="btn">Turn off engine projects</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
 {% if data.reset %}
 <section class="card">
   <h2>New regulations: all-new engines</h2>
@@ -79,7 +103,7 @@
 <form method="post" id="edit-form">
 <input type="hidden" name="token" value="{{ token }}">
 
-<h2>Regulation eras</h2>
+<h2 id="eras">Regulation eras</h2>
 <p class="muted">You're the FIA: choose the engine rules for each season. An era lasts until the next one you set.
   {% for key, (name, help) in eras.items() %}<strong>{{ name }}</strong>: {{ help | lower }}{{ '. ' if not loop.last else '.' }}{% endfor %}</p>
 <div class="two-col">

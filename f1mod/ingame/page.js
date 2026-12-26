@@ -11,7 +11,10 @@
     const C = { panel: "#1c1c29", row: "#272833", head: "#383c4b", item: "#2f3044", edge: "#4c4c65", cream: "#f8f4f0", dark: "#1d1d2a",
                 dim: "#b4b5c2", red: "#e8002d", up: "#00fff7", down: "#fe4767" };
     const SECTIONS = [["Performance", 0, 3], ["Durability", 3, 5]];  // which of the stats go under which heading
+    const TABS = ["OVERVIEW", "DEVELOPMENT", "RULES"];
+    const CAP_STEP = 5000000;
     let button = null, overlay = null, request = 0, tab = "OVERVIEW";
+    const picks = {};  // what's selected for each part, until it's started
 
     function box(parent, style, text) {
         const node = document.createElement("div");
@@ -64,7 +67,8 @@
 
     // ---- asking the panel ----
 
-    function load(done) {
+    // Asks for the numbers, or with a choice sends it first. Either way the answer is the whole page, up to date.
+    function ask(choice, done) {
         const mine = ++request;
         let over = false;
         const finish = (data, problem) => {
@@ -83,11 +87,21 @@
                 else finish(null, (data && data.error) || "The control panel's answer couldn't be read (status " + x.status + ").");
             };
             x.onerror = () => finish(null, off);
-            x.open("GET", PANEL + "?t=" + Date.now() + "&layout=" + layout());
-            x.send();
+            if (choice) {
+                x.open("POST", PANEL.replace("engines.json", "choose"));
+                x.setRequestHeader("Content-Type", "text/plain");
+                x.send(JSON.stringify(choice));
+            } else {
+                x.open("GET", PANEL + "?t=" + Date.now() + "&layout=" + layout());
+                x.send();
+            }
         } catch (e) {
             finish(null, off);
         }
+    }
+
+    function choose(choice) {
+        ask(choice, (data, problem) => { if (overlay) draw(data, problem); });
     }
 
     // ---- the page ----
@@ -141,32 +155,157 @@
             "Rank is among engine makers. " + (data.runs.length ? "+ and \u2212 show the last development run, " + data.runs[0].date + "." : ""));
     }
 
-    function development(parent, data) {
-        const card = panel(parent, true, {});
-        const title = row(card, { marginBottom: "1rem" });
-        slashes(title, "1.1rem", C.red);
-        heading(title, "Recent development", "1.5rem", C.cream);
-        if (!data.runs.length) {
-            box(card, { color: C.cream, fontSize: "1.1rem" }, "No engine development yet. Run it from the control panel's Development page.");
+    const money = (n) => (n < 0 ? "\u2212" : "") + "$" + (Math.abs(n) / 1e6).toFixed(1) + "M";
+    const statName = (key) => key === "Operational range" ? "Thermal resistance" : key;  // what the game calls it
+    const range = (g) => g[0] === g[1] ? "+" + g[1].toFixed(1) : "+" + Math.max(0, g[0]).toFixed(1) + " to +" + g[1].toFixed(1);
+    const label = (parent, text, style) => box(parent, Object.assign({ color: C.cream, fontSize: "1.05rem" }, style), text);
+
+    function press(parent, text, style, look, action) {
+        const node = box(parent, Object.assign({ height: "2.2rem", padding: "0 1rem", alignItems: "center", justifyContent: "center", borderRadius: "0.33rem",
+            fontSize: "1.05rem", whiteSpace: "nowrap", flexShrink: "0" }, style), text);
+        return clickable(node, look, look === LIT ? { backgroundColor: "#ffffff", color: C.dark } : { backgroundColor: "#4a4c68", color: C.cream }, action);
+    }
+
+    function meter(parent, share, colour, style) {
+        const track = box(parent, Object.assign({ height: "0.35rem", backgroundColor: "rgba(248, 244, 240, 0.12)" }, style));
+        box(track, { width: (Math.max(0, Math.min(1, share)) * 100).toFixed(1) + "%", height: "100%", backgroundColor: colour });
+    }
+
+    // What's chosen but not in the save yet, and anything that couldn't be done
+    function notices(parent, p) {
+        for (const problem of p.problems) {
+            const line = row(parent, { backgroundColor: C.panel, borderLeft: "0.3rem solid " + C.down, padding: "0.6rem 1rem", marginBottom: "0.6rem", borderRadius: "0.33rem", flexShrink: "0" });
+            label(line, "Couldn't do that: " + problem + ".");
+        }
+        if (!p.waiting.length) return;
+        const line = row(parent, { backgroundColor: C.panel, borderLeft: "0.3rem solid " + C.up, padding: "0.5rem 1rem 0.1rem 1rem", marginBottom: "0.8rem", borderRadius: "0.33rem", flexWrap: "wrap", flexShrink: "0" });
+        label(line, "Happens when you close the game:", { marginRight: "1rem", marginBottom: "0.4rem", color: C.dim });
+        for (const c of p.waiting) {
+            const chip = row(line, { height: "2rem", padding: "0 0.3rem 0 0.8rem", marginRight: "0.6rem", marginBottom: "0.4rem", borderRadius: "0.33rem", backgroundColor: C.item });
+            label(chip, c.label, { marginRight: "0.5rem" });
+            press(chip, "Undo", { height: "1.5rem", padding: "0 0.6rem", fontSize: "0.95rem" }, { backgroundColor: C.edge, color: C.cream }, () => choose({ kind: "forget", id: c.id }));
+        }
+    }
+
+    function running(card, part, colour) {
+        const j = part.project, stat = part.stats.filter((s) => s.stat === j.stat)[0];
+        label(card, statName(stat.key), { fontSize: "1.3rem", fontWeight: "bold", marginTop: "0.8rem" });
+        label(card, j.push + " push  \u00b7  " + money(j.cost), { color: C.dim, margin: "0.2rem 0 1rem 0" });
+        meter(card, j.done / j.needed, colour, { width: "100%", height: "0.5rem" });
+        const left = j.needed - j.done;
+        label(card, j.waiting ? "Starts when you close the game" : j.ready ? "Finished: goes on the car when you close the game" :
+            left + (left === 1 ? " race to go" : " races to go"), { marginTop: "0.6rem" });
+        box(card, { flex: "1 1 auto" });
+        if (j.waiting) press(card, "Undo", { marginTop: "1rem" }, IDLE, () => choose({ kind: "forget", id: j.waiting }));
+        else if (!j.ready) press(card, "Cancel, get " + money(j.refund) + " back", { marginTop: "1rem" }, IDLE, () => choose({ kind: "cancel", project: j.id }));
+    }
+
+    function chooser(card, part, p, data) {
+        const open = part.stats.filter((s) => !s.blocked);
+        const pick = picks[part.part] = picks[part.part] || { stat: null, push: "normal" };
+        if (!open.some((s) => s.stat === pick.stat)) pick.stat = open.length ? open[0].stat : null;
+        const names = row(card, { marginTop: "0.8rem", marginBottom: "0.6rem" });
+        for (const s of part.stats) {
+            const chosen = s.stat === pick.stat;
+            const node = column(names, { flex: "1 1 0", minWidth: "0", height: "3.4rem", marginRight: s === part.stats[part.stats.length - 1] ? "0" : "0.3rem", borderRadius: "0.33rem", alignItems: "center", justifyContent: "center" });
+            box(node, { fontSize: "0.95rem", whiteSpace: "nowrap" }, part.stats.length > 1 ? statName(s.key).split(" ")[0] : statName(s.key));
+            box(node, { fontSize: "1.1rem", fontWeight: "bold" }, s.value === null ? "\u2013" : s.value.toFixed(1));
+            if (s.blocked) { node.style.backgroundColor = C.row; node.style.color = "#85879c"; }
+            else clickable(node, chosen ? LIT : IDLE, chosen ? LIT : { backgroundColor: "#4a4c68", color: C.cream }, () => { pick.stat = s.stat; draw(data); });
+        }
+        if (pick.stat === null) {
+            label(card, part.stats[0].blocked + (part.stats.length > 1 ? "" : ", so there's nothing to develop"), { color: C.dim, marginTop: "0.6rem" });
             return;
         }
-        const labels = data.makers[0].stats.map((s) => s.label);
-        const cell = { flex: "1 1 0", minWidth: "0", marginRight: "1.5rem" };
-        const top = row(card, { backgroundColor: C.head, color: C.cream, fontSize: "1.05rem", height: "2.2rem", padding: "0 0.9rem", marginBottom: "0.17rem" });
-        box(top, { width: "9rem", flexShrink: "0" }, "Date");
-        for (const m of data.makers) box(top, cell, m.name);
-        for (const run of data.runs) {
-            const line = row(card, { alignItems: "flex-start", backgroundColor: C.row, padding: "0.7rem 0.9rem", marginBottom: "0.17rem", color: C.cream, fontSize: "1.05rem" });
-            box(line, { width: "9rem", flexShrink: "0" }, run.date);
-            for (const changes of run.makers) {
-                const list = column(line, cell), shown = labels.filter((k) => changes[k]);
-                if (!shown.length) box(list, { color: C.dim }, "No change");
-                for (const k of shown) {
-                    const entry = row(list, { justifyContent: "space-between", marginBottom: "0.2rem" });
-                    box(entry, {}, k);
-                    box(entry, { color: changes[k] > 0 ? C.up : C.down }, signed(changes[k]));
-                }
+        const stat = part.stats.filter((s) => s.stat === pick.stat)[0], left = p.cap - (p.everyone.filter((m) => m.yours)[0] || { spent: 0 }).spent;
+        for (const push of p.pushes) {
+            const chosen = push.key === pick.push, look = chosen ? LIT : { backgroundColor: C.row, color: C.cream };
+            const line = column(card, { marginBottom: "0.25rem", padding: "0.4rem 0.8rem", borderRadius: "0.33rem" });
+            const top = row(line, { justifyContent: "space-between" });
+            box(top, { fontSize: "1.1rem", fontWeight: "bold" }, push.label);
+            box(top, { fontSize: "1.1rem", fontWeight: "bold" }, range(stat.gain[push.key]));
+            const under = row(line, { justifyContent: "space-between", opacity: "0.75" });
+            box(under, { fontSize: "0.95rem" }, push.races + " races  \u00b7  " + money(part.cost[push.key]));
+            box(under, { fontSize: "0.95rem" }, !push.risk ? "No risk" : push.risk + (part.part === 0 ? "% risk to durability" : "% risk of no gain"));
+            clickable(line, look, chosen ? LIT : { backgroundColor: "#4a4c68", color: C.cream }, () => { pick.push = push.key; draw(data); });
+        }
+        box(card, { flex: "1 1 auto" });
+        if (part.cost[pick.push] > left) label(card, "Over the cost cap: " + money(Math.max(0, left)) + " left", { color: C.down, marginTop: "0.8rem" });
+        else press(card, "Start for " + money(part.cost[pick.push]), { marginTop: "0.8rem", height: "2.6rem", fontWeight: "bold" }, { backgroundColor: C.red, color: C.cream },
+            () => choose({ kind: "start", part: part.part, stat: pick.stat, push: pick.push }));
+    }
+
+    function development(parent, data) {
+        const p = data.programme, mine = p.everyone.filter((m) => m.yours)[0], colour = (data.makers.filter((m) => m.yours)[0] || { colour: C.red }).colour;
+        notices(parent, p);
+        if (!mine) {
+            const note = panel(parent, true, { marginBottom: "1rem" });
+            label(note, "You're a customer team, so your supplier develops this engine. You get its upgrades one race after its own team.", { fontSize: "1.15rem" });
+        } else {
+            const bar = panel(parent, false, { marginBottom: "0.9rem", flexShrink: "0" });
+            const top = row(bar, { justifyContent: "space-between", marginBottom: "0.5rem" });
+            label(top, "Engine cost cap " + p.season + ":  " + money(mine.spent) + " of " + money(p.cap) + " spent", { fontSize: "1.15rem" });
+            label(top, "Team balance  " + money(p.balance), { fontSize: "1.15rem", color: p.balance < 0 ? C.down : C.cream });
+            meter(bar, p.cap ? mine.spent / p.cap : 1, mine.spent > p.cap ? C.down : colour, { width: "100%" });
+            const cards = row(parent, { alignItems: "stretch", marginBottom: "0.9rem", flexShrink: "0" });
+            p.parts.forEach((part, i) => {
+                const card = panel(cards, false, { flex: "1 1 0", minWidth: "0", marginRight: i < p.parts.length - 1 ? "1.1rem" : "0" });
+                const title = row(card);
+                slashes(title, "1.1rem", colour);
+                heading(title, part.label, "1.4rem", C.cream);
+                if (part.project) running(card, part, colour); else chooser(card, part, p, data);
+            });
+        }
+        const table = panel(parent, false, { flexShrink: "0" });
+        const cols = ["9rem", "22rem", "auto", "12rem"];
+        const cell = (line, i, text, style) => label(line, text, Object.assign({ width: cols[i], flex: i === 2 ? "1 1 0" : "0 0 auto", minWidth: "0" }, style));
+        const top = row(table, { backgroundColor: C.head, height: "2rem", padding: "0 0.9rem", marginBottom: "0.17rem" });
+        ["Manufacturer", "Working on", "Latest results", "Spent in " + p.season].forEach((text, i) => cell(top, i, text, i === 3 ? { justifyContent: "flex-end" } : {}));
+        for (const m of p.everyone) {
+            const line = row(table, { backgroundColor: C.row, height: "2.2rem", padding: "0 0.9rem", marginBottom: "0.17rem" });
+            cell(line, 0, m.name, { fontWeight: "bold", color: m.yours ? C.up : C.cream });
+            cell(line, 1, m.running.map(statName).join(", ") || (m.yours ? "Nothing yet" : p.waiting.length ? "Starts when you close the game" : p.on ? "Nothing" : "Starts when you do"), { color: m.running.length ? C.cream : C.dim });
+            cell(line, 2, m.latest.slice(0, 2).map((l) => statName(l.key) + " " + (l.change ? signed(l.change) : "no gain") + " (" + l.date + ")").join(",  ") || "\u2013");
+            cell(line, 3, money(m.spent), { justifyContent: "flex-end" });
+        }
+    }
+
+    function rules(parent, data) {
+        const p = data.programme;
+        notices(parent, p);
+        const sides = row(parent, { alignItems: "stretch", flexShrink: "0" });
+        const left = panel(sides, false, { flex: "1 1 0", minWidth: "0", marginRight: "1.1rem" });
+        const title = row(left, { marginBottom: "0.9rem" });
+        slashes(title, "1.1rem", C.red);
+        heading(title, "Engine rules by season", "1.4rem", C.cream);
+        for (const r of p.rules) {
+            const line = row(left, { backgroundColor: C.row, padding: "0.5rem 0.9rem", marginBottom: "0.25rem" });
+            label(line, String(r.season), { width: "4.5rem", fontSize: "1.3rem", fontWeight: "bold", flexShrink: "0" });
+            for (const e of p.eras) {
+                const chosen = r.era === e.key;
+                if (r.current && e.key === "newregs" && !chosen) continue;  // an overhaul needs a new season
+                press(line, e.label, { marginRight: "0.4rem", padding: "0 0.8rem", fontSize: "1rem" }, chosen ? LIT : IDLE,
+                    () => { if (!chosen || !r.set) choose({ kind: "era", season: r.season, era: e.key }); });
             }
+            box(line, { flex: "1 1 auto" });
+            if (r.set && !r.current) press(line, "Clear", { fontSize: "0.95rem", padding: "0 0.7rem" }, { backgroundColor: C.edge, color: C.cream }, () => choose({ kind: "era", season: r.season, era: null }));
+            else label(line, r.era === null ? "Secret" : r.current ? "This season" : "Carries on", { color: C.dim, fontSize: "0.95rem" });
+        }
+        const right = column(sides, { width: "30rem", flexShrink: "0" });
+        const cap = panel(right, false, { marginBottom: "1.1rem" });
+        const capTitle = row(cap, { marginBottom: "0.8rem" });
+        slashes(capTitle, "1.1rem", C.red);
+        heading(capTitle, "Engine cost cap", "1.4rem", C.cream);
+        const set = row(cap, { justifyContent: "space-between" });
+        const move = (by) => () => choose({ kind: "cap", value: Math.max(p.cap_limits[0], Math.min(p.cap_limits[1], p.cap + by)) });
+        press(set, "\u2212 $5M", { width: "6rem" }, IDLE, move(-CAP_STEP));
+        label(set, money(p.cap), { fontSize: "1.7rem", fontWeight: "bold" });
+        press(set, "+ $5M", { width: "6rem" }, IDLE, move(CAP_STEP));
+        label(cap, "The most each manufacturer can spend on engine projects in a season. The others follow it too.", { color: C.dim, marginTop: "0.8rem" });
+        const help = panel(right, false, { flex: "1 1 auto" });
+        for (const e of p.eras) {
+            label(help, e.label, { fontWeight: "bold" });
+            label(help, e.help + ".", { color: C.dim, marginBottom: "0.7rem" });
         }
     }
 
@@ -189,14 +328,14 @@
         if (data) box(head, { color: C.dark, fontSize: "1.1rem", marginLeft: "1.5rem" }, [data.team, data.date, "Era: " + data.era, "from " + data.slot].join("  \u00b7  "));
 
         const tabs = row(overlay, { height: "2.3rem", margin: "1.3rem 0 0.6rem 0", flexShrink: "0", position: "relative" });
-        for (const name of ["OVERVIEW", "DEVELOPMENT"]) {
+        for (const name of TABS) {
             const node = box(tabs, { height: "100%", padding: "0 1.1rem", marginRight: "0.3rem", alignItems: "center", borderRadius: "0.22rem", fontSize: "1.1rem" }, name);
             node.setAttribute("data-f1mod", name.toLowerCase());
             clickable(node, name === tab ? LIT : IDLE, name === tab ? LIT : { backgroundColor: "#4a4c68", color: C.cream }, () => { tab = name; if (data) draw(data); });
         }
         const body = column(overlay, { flex: "1 1 0", minHeight: "0", overflowY: "auto", position: "relative" });
         body.setAttribute("data-f1mod", "body");
-        if (data) return tab === "OVERVIEW" ? overview(body, data) : development(body, data);
+        if (data) return ({ OVERVIEW: overview, DEVELOPMENT: development, RULES: rules })[tab](body, data);
         const note = panel(body, true, { width: "46rem" });
         box(note, { color: C.cream, fontSize: "1.2rem" }, problem || "Loading\u2026");
         if (problem) clickable(box(note, { alignSelf: "flex-start", marginTop: "1.2rem", padding: "0.6rem 1.6rem", borderRadius: "0.33rem", fontSize: "1.1rem" }, "Try again"),
@@ -205,7 +344,7 @@
 
     function refresh() {
         draw(null);
-        load((data, problem) => { if (overlay) draw(data, problem); });
+        ask(null, (data, problem) => { if (overlay) draw(data, problem); });
     }
 
     function show() {
@@ -264,7 +403,9 @@
             else kept.push(node);
             return;
         }
-        hidden.push([node, node.style.opacity, node.style.visibility]);
+        const r = rect(node), look = getComputedStyle(node);
+        if (!words && !seen(r)) return;  // an empty holder: nothing to see
+        hidden.push([node, node.style.opacity, node.style.visibility, look.visibility !== "hidden" && look.opacity !== "0"]);
         node.style.opacity = "0";
         node.style.visibility = "hidden";
     }
@@ -315,9 +456,21 @@
         return true;
     }
 
+    // The game's browser ignores an empty value, so a style that wasn't there before has to be removed by name
+    function put(node, name, value) {
+        if (value) node.style[name] = value; else node.style.removeProperty(name);
+    }
+
     function closeScene() {
         clearInterval(watching);
-        for (const [node, opacity, visibility] of hidden) { node.style.opacity = opacity; node.style.visibility = visibility; }
+        const back = hidden;
+        for (const [node, opacity, visibility] of back) { put(node, "opacity", opacity); put(node, "visibility", visibility); }
+        setTimeout(() => {  // make sure what was on screen really is again
+            if (backdrop) return;
+            const stuck = back.filter((h) => h[3] && inPage(h[0]) && (getComputedStyle(h[0]).visibility === "hidden" || getComputedStyle(h[0]).opacity === "0"));
+            for (const [node] of stuck) { node.style.opacity = "1"; node.style.visibility = "visible"; }
+            if (stuck.length) send({ stuck: stuck.map((h) => h[0].className) });
+        }, 150);
         for (const [node, was, now] of unlit) if (node.className === now) node.className = was;
         if (backdrop && backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
         hidden = [];
@@ -431,7 +584,7 @@
                 matchHeight(node, last);
             } else {
                 problem = "the tab didn't fit: " + [r, n, rect(bar)].map(place4).join(" / ");
-                for (const [up, width] of widened) up.style.width = width;
+                for (const [up, width] of widened) put(up, "width", width);
                 bar.removeChild(node);
                 navTab = navBar = null;
                 failures++;

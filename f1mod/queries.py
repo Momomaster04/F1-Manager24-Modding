@@ -119,7 +119,7 @@ def player_team(con: sqlite3.Connection, season: int) -> int | None:
 def summary(con: sqlite3.Connection) -> dict:
     day, season = con.execute("SELECT Day, CurrentSeason FROM Player_State").fetchone()
     team_id = con.execute("SELECT TeamID FROM Player").fetchone()[0]
-    return {"season": season, "date": game_date(day), "team_id": team_id,
+    return {"season": season, "date": game_date(day), "team_id": team_id, "career": career_id(con),
             "team": team_names(con)[team_id]}
 
 
