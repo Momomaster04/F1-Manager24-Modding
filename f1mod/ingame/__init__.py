@@ -15,7 +15,7 @@ import sqlite3
 import struct
 from pathlib import Path
 
-from .. import development, projects, queries, rules
+from .. import development, heritage, projects, queries, rules
 from ..edits import STAT_NAMES
 from ..safety import GameRunningError, game_running
 
@@ -63,7 +63,7 @@ def engine_page(con: sqlite3.Connection) -> dict:
         if data["season"] >= rules.FIRST_OVERHAUL:
             electric = projects.electric(con, m["id"])
             stats.insert(3, {"label": "Electric power", "value": round(electric / 10, 1), "bar": electric / 1000, "change": 0, "section": "Performance"})
-        makers.append({"name": m["name"], "colour": colours.get(m["works_team"], "#888888"), "works": m["works_team"],
+        makers.append({"name": m["name"], "heritage": heritage.rating(m["name"]), "record": heritage.record(m["name"]), "colour": colours.get(m["works_team"], "#888888"), "works": m["works_team"],
                        "supplies": [{"name": t, "colour": colours.get(t, "#888888")} for t in [m["works_team"], *m["customers"]]],
                        "yours": player in [m["works_team"], *m["customers"]], "stats": stats})
     return {"team": player, "season": data["season"], "era": rules.describe(*rules.rule(con, data["season"])),

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from . import heritage
 from .development import _has_table, get_traits
 from .edits import SCORE_LIMIT, _current_season
 from .queries import f1_teams
@@ -23,9 +24,10 @@ TOP_LEVEL = 5
 CHIEF = 1  # Staff_Enum_StaffType: TechnicalChief
 CHIEF_RANGE = (50, 100)
 UNKNOWN = 0.5  # for a save where something can't be found
-# What counts for performance and for reliability: facilities, the chief, expertise and the manufacturer's own R&D
-PERFORMANCE_MIX = (DESIGN, 0.30, 0.25, 0.30, 0.15)
-RELIABILITY_MIX = (FACTORY, 0.30, 0.25, 0.30, 0.15)
+# What counts for performance and for reliability. The team brings a facility and the chief; the engine maker is somewhere
+# else, and brings expertise, heritage and its own R&D
+PERFORMANCE_MIX = (DESIGN, 0.20, 0.15, 0.30, 0.20, 0.15)
+RELIABILITY_MIX = (FACTORY, 0.20, 0.15, 0.30, 0.20, 0.15)
 
 EXPERTISE_LIMIT = 1000
 EXPERTISE_START = (300, 0.3)  # to begin with: this, and this share of how good the part already is
@@ -102,12 +104,17 @@ def set_expertise(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], 
 
 # ---- how good a manufacturer is ----
 
+def maker_heritage(con: sqlite3.Connection, maker_id: int) -> int:
+    return heritage.rating(con.execute("SELECT Name FROM Parts_Enum_EngineManufacturers WHERE Value = ?", (maker_id,)).fetchone()[0])
+
+
 def ability(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], score: float, performance: bool) -> float:
     """How well a manufacturer works on a stat, from 0 to 1."""
     team_id = works_team(con, maker_id)
-    building, w_building, w_chief, w_expertise, w_own = PERFORMANCE_MIX if performance else RELIABILITY_MIX
+    building, w_building, w_chief, w_expertise, w_heritage, w_own = PERFORMANCE_MIX if performance else RELIABILITY_MIX
     return (w_building * facilities(con, team_id)[building]["strength"] + w_chief * _chief_strength(con, team_id)
-            + w_expertise * expertise(con, maker_id, key, score) / EXPERTISE_LIMIT + w_own * get_traits(con)[maker_id]["RnD"] / 10)
+            + w_expertise * expertise(con, maker_id, key, score) / EXPERTISE_LIMIT + w_heritage * maker_heritage(con, maker_id) / 100
+            + w_own * get_traits(con)[maker_id]["RnD"] / 10)
 
 
 def testing(con: sqlite3.Connection, maker_id: int) -> float:
@@ -128,6 +135,8 @@ def summary(con: sqlite3.Connection, maker_id: int) -> list[dict]:
         rows.append({"label": NAMES[kind], "value": "?" if b["level"] is None else f"level {b['level']}", "strength": round(b["strength"], 2), "helps": helps[kind]})
     skill = chief(con, team_id)[1]
     rows.append({"label": "Technical chief", "value": "?" if skill is None else f"{skill:.0f}", "strength": round(_chief_strength(con, team_id), 2), "helps": "bigger, steadier gains"})
+    mine = maker_heritage(con, maker_id)
+    rows.append({"label": "Heritage", "value": str(mine), "strength": mine / 100, "helps": "bigger gains, from the engine maker's racing history"})
     return rows
 
 
@@ -208,5 +217,5 @@ def on_the_car(con: sqlite3.Connection) -> dict[int, dict[str, float]]:
     result = {}
     for team_id, effects in _wanted(con).items():
         mean = lambda stat: sum(v for (_, s), v in effects.items() if s == stat) / sum(s == stat for _, s in effects) / 10
-        result[team_id] = {"top_speed": round(mean(DRAG) * KPH_PER_POINT, 1), "cooling": round(mean(COOLING), 1)}
+        result[team_id] = {"top_speed": round(mean(DRAG) * KPH_PER_POINT, 1) + 0.0, "cooling": round(mean(COOLING), 1) + 0.0}
     return result

@@ -115,10 +115,10 @@
             border: "0.11rem solid " + (framed ? "#898a91" : "rgba(137, 138, 145, 0.35)") });
     }
 
-    function statRow(parent, m, s, rank) {
+    function statRow(parent, m, s, rank, crowded) {
         const line = column(parent, { backgroundColor: C.row, marginBottom: "0.17rem", padding: "0 0.7rem", height: m.stats.length > 5 ? "2.7rem" : "3.1rem", justifyContent: "center" });
         const top = row(line, { justifyContent: "space-between" });
-        box(top, { color: C.cream, fontSize: "1.15rem" }, s.label);
+        box(top, { color: C.cream, fontSize: crowded ? "1rem" : "1.15rem", whiteSpace: "nowrap" }, s.label);
         const right = row(top);
         if (s.change) box(right, { color: s.change > 0 ? C.up : C.down, fontSize: "1.1rem", marginRight: "0.8rem" }, signed(s.change));
         box(right, { color: C.cream, fontSize: "1.3rem", fontWeight: "bold" }, s.value === null ? "\u2013" : s.value.toFixed(1));
@@ -136,13 +136,17 @@
             const title = row(card);
             slashes(title, "1.1rem", m.colour);
             heading(title, m.name, "1.5rem", C.cream);
-            box(card, { color: m.yours ? C.up : C.dim, fontSize: "1.05rem", margin: "0.3rem 0 0.9rem 0" }, m.yours ? "Your engine" : "Works team: " + m.works);
+            box(card, { color: m.yours ? C.up : C.dim, fontSize: "1.05rem", margin: "0.3rem 0 0.5rem 0", whiteSpace: "nowrap", overflow: "hidden" }, m.yours ? "Your engine" : "Works team: " + m.works);
+            const history = row(card);
+            label(history, "Heritage " + m.heritage, { marginRight: "0.7rem", whiteSpace: "nowrap" });
+            meter(history, m.heritage / 100, m.colour, { flex: "1 1 0" });
+            label(card, m.record, { color: C.dim, fontSize: "0.95rem", height: "2.3rem", margin: "0.2rem 0 0.5rem 0", overflow: "hidden", alignItems: "flex-start" });
             for (const name of SECTIONS) {
                 box(card, { backgroundColor: C.head, color: C.cream, fontSize: "1.05rem", height: "2.1rem", padding: "0 0.7rem", alignItems: "center",
                     marginTop: name === SECTIONS[0] ? "0" : "0.8rem", marginBottom: "0.17rem" }, name);
                 for (let n = 0; n < m.stats.length; n++) {
                     const s = m.stats[n];
-                    if (s.section === name) statRow(card, m, s, s.value === null ? 0 : 1 + data.makers.filter((o) => o.stats[n].value > s.value).length);
+                    if (s.section === name) statRow(card, m, s, s.value === null ? 0 : 1 + data.makers.filter((o) => o.stats[n].value > s.value).length, data.makers.length > 4);
                 }
             }
             box(card, { color: C.cream, fontSize: "1.05rem", textTransform: "uppercase", margin: "1.2rem 0 0.5rem 0" }, "Supplies");
@@ -295,7 +299,7 @@
         const top = row(table, { backgroundColor: C.head, height: "2rem", padding: "0 0.9rem", marginBottom: "0.17rem" });
         ["Manufacturer", "Working on", "Latest result", "Top speed", "Cooling", "Upgrades", p.overhaul ? p.overhaul + " research" : "", "Spent in " + p.season].forEach((text, i) => cell(top, i, text, i > 2 ? end : {}));
         for (const m of p.everyone) {
-            const line = row(table, { backgroundColor: C.row, height: "2.2rem", padding: "0 0.9rem", marginBottom: "0.17rem" });
+            const line = row(table, { backgroundColor: C.row, height: p.everyone.length > 4 ? "1.75rem" : "2.2rem", padding: "0 0.9rem", marginBottom: "0.17rem" });
             cell(line, 0, m.name, { fontWeight: "bold", color: m.yours ? C.up : C.cream });
             cell(line, 1, m.running.join(", ") || (m.yours ? "Nothing yet" : p.on && !p.waiting.length ? "Nothing" : "Starts when you close the game"), { color: m.running.length ? C.cream : C.dim, fontSize: "1rem" });
             const l = m.latest[0];

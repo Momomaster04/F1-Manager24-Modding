@@ -10,7 +10,7 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from f1mod import development, projects, rnd, rules, workshop
+from f1mod import development, heritage, projects, rnd, rules, workshop
 from f1mod.archive import Archive
 from f1mod.panel import apply_changes, autopilot, create_app, list_saves
 from f1mod.queries import career_id
@@ -385,6 +385,17 @@ class ProjectTests(unittest.TestCase):
         self.assertLess(cooling[0], cooling[1])
         workshop.undo_car(self.con)
         self.assertEqual({k: round(v, 6) for k, v in read().items()}, {4: 500, 5: 500})
+
+    def test_heritage_follows_the_real_record_and_helps_development(self):
+        order = [heritage.rating(n) for n in ("Ferrari", "Mercedes", "Honda", "Porsche", "Audi", "BMW", "Lamborghini", "Somebody new")]
+        self.assertEqual(order, sorted(order, reverse=True))
+        self.assertTrue(all(0 <= heritage.rating(n) <= 100 for n in heritage.RECORDS))
+        self.assertEqual(heritage.record("Porsche"), "26 F1 wins, 2 F1 titles, 19 Le Mans wins")
+        gains = []
+        for name in ("Lamborghini", "Ferrari"):
+            self.con.execute("UPDATE Parts_Enum_EngineManufacturers SET Name = ? WHERE Value = ?", (name, self.mine))
+            gains.append(projects._mean_gain(self.con, self.mine, POWER, "normal", "now", 2027)[0])
+        self.assertLess(gains[0] * 1.1, gains[1])
 
     def test_calling_an_overhaul_off_refunds_its_research(self):
         season = new_season(self.con)
