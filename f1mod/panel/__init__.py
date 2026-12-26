@@ -249,7 +249,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     @app.route("/s/<slot>/engines", methods=["GET", "POST"])
     def engines(slot):
         if request.method == "GET":
-            return page("engines.html", slot, queries.engines, stat_fields=ENGINE_FIELDS)
+            return page("engines.html", slot, queries.engines, stat_fields=ENGINE_FIELDS, ranges=edits.STAT_SCALE)
         form = request.form
 
         def change(con):

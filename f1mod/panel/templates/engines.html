@@ -25,7 +25,7 @@
 </section>
 {% endif %}
 
-<p class="muted">Change any engine's stats (0–100), then press Save at the bottom. The works team and every customer team with that engine get the new stats.</p>
+<p class="muted">Change any engine's stats, then press Save at the bottom. Each stat has its own lowest and highest, shown next to its name: a full bar is the best an engine can have, an empty one is the worst. The works team and every customer team with that engine get the new stats.</p>
 <form method="post" id="edit-form">
 <input type="hidden" name="token" value="{{ token }}">
 <div class="engine-grid">
@@ -37,11 +37,12 @@
     </header>
     {% for key, (part_type, stat), label in stat_fields %}
     {% set value = e[key] %}
+    {% set low, high = ranges[(part_type, stat)] %}
     <div class="stat editable-stat">
-      <span>{{ label }}</span>
-      <div class="bar"><div style="width: {{ value or 0 }}%"></div></div>
+      <span>{{ label }} <small class="muted">{{ low }} to {{ high }}</small></span>
+      <div class="bar"><div style="width: {{ [0, [100, ((value if value is not none else low) - low) / (high - low) * 100] | min] | max }}%"></div></div>
       {% if value is not none %}
-      <input type="number" step="any" min="0" max="100" name="stat-{{ e.id }}-{{ part_type }}-{{ stat }}"
+      <input type="number" step="any" min="{{ [low, value] | min }}" max="{{ [high, value] | max }}" data-low="{{ low }}" data-high="{{ high }}" name="stat-{{ e.id }}-{{ part_type }}-{{ stat }}"
              value="{{ '%g' % value }}" data-label="{{ e.name }} {{ label | lower }}">
       {% else %}<strong>–</strong>{% endif %}
     </div>
@@ -59,7 +60,8 @@
 <script>
 // Move each stat's bar as you type.
 document.querySelectorAll(".editable-stat input").forEach(input => input.addEventListener("input", () => {
-  const value = Math.max(0, Math.min(100, Number(input.value) || 0));
+  const low = Number(input.dataset.low), high = Number(input.dataset.high);
+  const value = Math.max(0, Math.min(100, ((Number(input.value) || 0) - low) / (high - low) * 100));
   input.closest(".stat").querySelector(".bar div").style.width = value + "%";
 }));
 </script>

@@ -594,6 +594,9 @@ class EditPageTests(unittest.TestCase):
         self.assertEqual(self.slot.read_bytes(), self.original)
 
     def test_engines_page_saves(self):
+        page = self.client.get("/s/save12/engines").get_data(as_text=True)
+        self.assertIn('Gearbox durability <small class="muted">50 to 70</small>', page)
+        self.assertRegex(page, r'min="50" max="70" data-low="50" data-high="70" name="stat-2-2-15"\s+value="70"')  # Renault's is the best there is
         result = self.submit("engines", **{"stat-2-0-10": "90"})
         self.assertIn("Saved to save12", result)
         self.assertIn("Power: 80 → 90 (1 customer team too)", result)
