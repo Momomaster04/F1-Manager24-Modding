@@ -142,10 +142,10 @@ def find_host(paks: Path) -> tuple[str, str, bytes, Path]:
     return found[-1]
 
 
-def build_mod(paks: Path) -> tuple[bytes, Path]:
-    """Our mod file, and the installed mod whose script it builds on."""
+def build_mod(paks: Path, record: bool = False) -> tuple[bytes, Path]:
+    """Our mod file, and the installed mod whose script it builds on. `record` adds the screen recorder."""
     mount, name, script, source = find_host(paks)
-    page = (Path(__file__).parent / "page.js").read_bytes()
+    page = b"\n".join((Path(__file__).parent / n).read_bytes() for n in (["page.js", "recorder.js"] if record else ["page.js"]))
     return build_pak(mount, [(name, script + b"\n" + MARK.encode() + b"\n" + page)]), source
 
 
@@ -169,11 +169,11 @@ def mods_folder(game: Path) -> Path:
     return game / "F1Manager24" / "Content" / "Paks" / "~mods"
 
 
-def install(game: Path, check_game: bool = True) -> tuple[Path, Path]:
+def install(game: Path, check_game: bool = True, record: bool = False) -> tuple[Path, Path]:
     """Add our page to the game, or update it. Returns (the file installed, the mod it builds on)."""
     if check_game and game_running():
         raise GameRunningError("F1 Manager 24 is running; close it first")
-    data, source = build_mod(mods_folder(game).parent)
+    data, source = build_mod(mods_folder(game).parent, record)
     target = mods_folder(game) / MOD_FILE
     target.parent.mkdir(exist_ok=True)
     part = target.with_suffix(".tmp")

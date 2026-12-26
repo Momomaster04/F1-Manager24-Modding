@@ -21,6 +21,7 @@ from .autopilot import Choices, preview
 
 NOT_CAREERS = {"player", "customisation", "scenario"}  # the game's settings files, not careers
 REPORT_LIMIT = 200_000  # bytes, for a report from our page inside the game
+SCREEN_LIMIT, MOST_SCREENS = 3_000_000, 200  # what the screen recorder may send, and how many screens are kept
 CHOICES_FILE = "engine-choices.json"
 CHOICE_LIMIT = 2_000  # bytes, for one choice made on our page inside the game
 EDITS_SHOWN = 100  # on the Changes page; older ones are still kept
@@ -216,6 +217,17 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         from_the_game(REPORT_LIMIT)
         backup_dir.parent.mkdir(parents=True, exist_ok=True)
         (backup_dir.parent / "ingame-report.txt").write_text(f"origin: {request.headers.get('Origin', '')}\n{request.get_data(as_text=True)}", encoding="utf-8")
+        return "", 204
+
+    @app.post("/ingame/screen")
+    def ingame_screen():
+        """How one of the game's screens is built, from the screen recorder. Kept on this PC only."""
+        from_the_game(SCREEN_LIMIT)
+        folder = backup_dir.parent / "screens"
+        folder.mkdir(parents=True, exist_ok=True)
+        count = len(list(folder.glob("*.json")))
+        if count < MOST_SCREENS:
+            (folder / f"{count + 1:03}.json").write_text(request.get_data(as_text=True), encoding="utf-8")
         return "", 204
 
     @app.route("/s/<slot>/changes")

@@ -113,6 +113,24 @@ class EnginePageTests(unittest.TestCase):
             self.assertEqual((reply.status_code, reply.json["slot"]), (200, "autosave"))
             self.assertEqual(reply.headers["Access-Control-Allow-Origin"], "*")
 
+    def test_the_screen_recorder_is_only_added_when_asked_for(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paks = Path(tmp)
+            (paks / "ui.pak").write_bytes(ingame.build_pak(MOUNT, [(ingame.HOST_SCRIPT, SCRIPT)]))
+            plain, recording = (ingame.build_mod(paks, record)[0] for record in (False, True))
+        self.assertNotIn(b"/ingame/screen", plain)
+        self.assertIn(b"/ingame/screen", recording)
+        self.assertIn(b"/ingame/engines.json", recording)
+
+    def test_recorded_screens_are_kept_one_by_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = create_app(Path(tmp), backup_dir=Path(tmp) / "work" / "backups", check_game=False).test_client()
+            for body in ('{"parts": ["a"]}', '{"parts": ["b"]}'):
+                self.assertEqual(client.post("/ingame/screen", data=body, headers={"Origin": "coui://ui"}).status_code, 204)
+            self.assertEqual(client.post("/ingame/screen", data="x", headers={"Origin": "https://example.com"}).status_code, 403)
+            kept = [p.read_text(encoding="utf-8") for p in sorted((Path(tmp) / "work" / "screens").iterdir())]
+        self.assertEqual(kept, ['{"parts": ["a"]}', '{"parts": ["b"]}'])
+
     def test_a_report_is_taken_from_the_game_but_not_from_websites(self):
         with tempfile.TemporaryDirectory() as tmp:
             client = create_app(tmp, backup_dir=Path(tmp) / "work" / "backups", check_game=False).test_client()

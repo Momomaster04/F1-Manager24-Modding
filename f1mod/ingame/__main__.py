@@ -10,11 +10,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="F1Mod's page inside the game")
     parser.add_argument("action", choices=["install", "remove"])
     parser.add_argument("--game-dir", type=Path, help="the game's folder (found through Steam if not given)")
+    parser.add_argument("--record", action="store_true", help="also note how the game's engine choice screens are built")
     args = parser.parse_args()
     try:
         game = args.game_dir or find_game()
         if args.action == "install":
-            target, source = install(game)
+            target, source = install(game, record=args.record)
             print(f"Installed {target}\n  built on {source.name}")
         else:
             print("Removed." if remove(game) else "It wasn't installed.")
