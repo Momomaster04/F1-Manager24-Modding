@@ -44,11 +44,11 @@
     <tbody>{% for m in p.everyone %}
       <tr><td>{{ m.name }}{{ ' (you)' if m.yours }}</td><td>{{ m.running | join(', ') or '–' }}</td>
         <td>{% for l in m.latest %}{{ l.key }} {{ '%+g' % l.change }}{{ l.unit }}{{ ', ' if not loop.last }}{% else %}–{% endfor %}</td>
-        <td class="num">{{ '%+g' % m.top_speed }}</td><td class="num">{{ '%+g' % m.cooling }}</td><td class="num">{{ '%g' % m.behind }}%</td><td class="num">{{ 'Frozen' if p.locked else m.used ~ ' of ' ~ m.allowed }}</td>{% if p.overhaul %}<td class="num">{{ m.research }}%</td>{% endif %}<td class="num">{{ m.spent | money }}</td></tr>
+        <td class="num">{{ '%+g' % m.top_speed }} kph</td><td class="num">{{ '%+g' % m.cooling }}%</td><td class="num">{{ '%g' % m.behind }}%</td><td class="num">{{ 'Frozen' if p.locked else m.used ~ ' of ' ~ m.allowed }}</td>{% if p.overhaul %}<td class="num">{{ m.research }}%</td>{% endif %}<td class="num">{{ m.spent | money }}</td></tr>
     {% endfor %}</tbody>
   </table>
   {% if p.behind_engine %}<p class="muted">Behind your engine: {% for b in p.behind_engine %}<strong>{{ b.label }}</strong> {{ b.value }} ({{ b.helps }}){{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
-  <p class="muted">Top speed (drag reduction) and cooling are what a car gains or loses because of its engine, compared with the average engine. Turning projects off takes it away again.</p>
+  <p class="muted">Top speed and cooling are what a car gains or loses because of its engine, compared with the average engine. Turning projects off takes it away again.</p>
   <form method="post" action="{{ url_for('projects_off', slot=slot) }}">
     <input type="hidden" name="token" value="{{ token }}">
     <p class="muted">Turning them off stops every running project, returns your money and brings back the manual controls. Close the game first.</p>

@@ -289,7 +289,7 @@
             }
         }
         const table = panel(parent, false, { flexShrink: "0" });
-        const cols = ["8rem", "auto", "auto", "6rem", "5.5rem", "6.5rem", "9rem", "9rem"];
+        const cols = ["8rem", "auto", "auto", "6.5rem", "5.5rem", "6.5rem", "9rem", "9rem"];
         const cell = (line, i, text, style) => label(line, text, Object.assign({ width: cols[i], flex: cols[i] === "auto" ? (i === 1 ? "1.3 1 0" : "1 1 0") : "0 0 auto", minWidth: "0", whiteSpace: "nowrap", overflow: "hidden" }, style));
         const end = { justifyContent: "flex-end" };
         const top = row(table, { backgroundColor: C.head, height: "2rem", padding: "0 0.9rem", marginBottom: "0.17rem" });
@@ -300,8 +300,8 @@
             cell(line, 1, m.running.join(", ") || (m.yours ? "Nothing yet" : p.on && !p.waiting.length ? "Nothing" : "Starts when you close the game"), { color: m.running.length ? C.cream : C.dim, fontSize: "1rem" });
             const l = m.latest[0];
             cell(line, 2, l ? l.key + " " + (l.change ? signed(l.change) + l.unit : "no gain") + ", " + l.date : "\u2013", { fontSize: "1rem" });
-            cell(line, 3, signed(m.top_speed), Object.assign({ color: m.top_speed < 0 ? C.down : C.up }, end));
-            cell(line, 4, signed(m.cooling), Object.assign({ color: m.cooling < 0 ? C.down : C.up }, end));
+            cell(line, 3, signed(m.top_speed) + " kph", Object.assign({ color: m.top_speed < 0 ? C.down : C.up }, end));
+            cell(line, 4, signed(m.cooling) + "%", Object.assign({ color: m.cooling < 0 ? C.down : C.up }, end));
             cell(line, 5, p.locked ? "Frozen" : m.used + " of " + m.allowed, end);
             cell(line, 6, m.research === null ? "" : m.research + "%", end);
             cell(line, 7, money(m.spent), end);

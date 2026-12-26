@@ -35,9 +35,12 @@ POWER, THERMAL, DRAG, COOLING = 10, 14, 4, 5  # Parts_Enum_Stats: Power, Operati
 BODY, SIDEPODS = 3, 6
 # What an engine does to the car: (engine stat, car stat, on these parts, score for each point of score above the field's average).
 # Power: Renault's real deficit was put at 15 to 30 hp, 2 to 3%, and it's 750 behind the others' average here, so 1000 is
-# about 3%. At top speed 3% more power is worth 3% less drag. Real cars differ by about 6% in drag, which is 100 here.
+# about 3%. Top speed goes with the cube root of power, so that's 1%, or 3.24 kph at the grid's 324 kph.
 # Heat: an engine that copes badly with it needs bigger openings, which cool less well for their size and add drag.
-EFFECTS = ((POWER, DRAG, (3, 5, 6, 7, 8), 0.05), (THERMAL, COOLING, (BODY, SIDEPODS), 0.06), (THERMAL, DRAG, (BODY, SIDEPODS), 0.03))
+# Measured on the game's own car analysis screen: 3.1 points off the drag reduction of every part cost 0.43 kph and
+# 0.002 G of acceleration.
+KPH_PER_POINT = 0.139
+EFFECTS = ((POWER, DRAG, (3, 5, 6, 7, 8), 0.233), (THERMAL, COOLING, (BODY, SIDEPODS), 0.06), (THERMAL, DRAG, (BODY, SIDEPODS), 0.1))
 
 
 def facilities(con: sqlite3.Connection, team_id: int) -> dict[int, dict]:
@@ -201,9 +204,9 @@ def undo_car(con: sqlite3.Connection) -> None:
 
 
 def on_the_car(con: sqlite3.Connection) -> dict[int, dict[str, float]]:
-    """{team: {top_speed, cooling}}: what its engine gives or costs the car on average, in the points the game shows."""
+    """{team: {top_speed, cooling}}: what its engine gives or costs the car, in kph and in points of cooling."""
     result = {}
     for team_id, effects in _wanted(con).items():
         mean = lambda stat: sum(v for (_, s), v in effects.items() if s == stat) / sum(s == stat for _, s in effects) / 10
-        result[team_id] = {"top_speed": round(mean(DRAG), 1), "cooling": round(mean(COOLING), 1)}
+        result[team_id] = {"top_speed": round(mean(DRAG) * KPH_PER_POINT, 1), "cooling": round(mean(COOLING), 1)}
     return result
