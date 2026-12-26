@@ -2,9 +2,11 @@
 {% block content %}
 <h1>Choose a save</h1>
 <p class="muted">Career saves in <code>{{ save_dir }}</code>, newest first.</p>
+{% if moved %}<section class="warning" style="margin-bottom: 24px"><p>{{ moved.error or moved.done }}</p></section>{% endif %}
 {% if saves %}
 <div class="save-list">
   {% for s in saves %}
+  <div class="save-slot">
   <a class="save-card" href="{{ url_for('engines', slot=s.slot) }}">
     <div class="save-card-top">
       <strong>{{ s.slot }}</strong>
@@ -13,10 +15,25 @@
     <div class="save-card-team">{{ s.team }}</div>
     <div class="muted">Season {{ s.season }} · {{ s.date.strftime('%d %b %Y') }}</div>
   </a>
+  <form method="post" action="{{ url_for('delete_save', slot=s.slot) }}" onsubmit='return confirm({{ ("Delete " ~ s.slot ~ " (" ~ s.team ~ ", season " ~ s.season ~ ")? The panel keeps it in its bin, so you can restore it.") | tojson }})'><input type="hidden" name="token" value="{{ token }}"><button class="btn" aria-label="Delete {{ s.slot }}">Delete</button></form>
+  </div>
   {% endfor %}
 </div>
 {% else %}
 <p class="empty">No career saves found in this folder.</p>
+{% endif %}
+{% if binned %}
+<h2 style="margin-top: 32px">Deleted saves</h2>
+<p class="muted">Kept in <code>{{ bin_dir }}</code>. The game can't see these.</p>
+<table>
+  <thead><tr><th>Save</th><th>Deleted</th><th></th></tr></thead>
+  <tbody>
+    {% for b in binned %}
+    <tr><td>{{ b.slot }}</td><td>{{ b.deleted.strftime('%d %b %Y, %H:%M') }}</td>
+      <td class="num"><form method="post" action="{{ url_for('restore_deleted') }}"><input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="name" value="{{ b.name }}"><button class="btn" aria-label="Restore {{ b.slot }}">Restore</button></form></td></tr>
+    {% endfor %}
+  </tbody>
+</table>
 {% endif %}
 {% if notice %}<section class="warning" style="margin-top: 24px"><p>{{ notice }}</p></section>{% endif %}
 {% if archive_backups %}

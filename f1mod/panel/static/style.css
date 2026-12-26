@@ -75,6 +75,9 @@ tr.highlight td { background: rgba(225, 6, 0, 0.15); }
 .save-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
 .save-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; transition: border-color 0.15s, transform 0.15s; }
 .save-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+.save-slot { display: flex; flex-direction: column; gap: 8px; }
+.save-slot .save-card { flex: 1; }
+.save-slot form { align-self: flex-end; }
 .save-card-top { display: flex; justify-content: space-between; align-items: center; }
 .save-card-team { font-size: 20px; font-weight: 600; margin: 6px 0 2px; }
 

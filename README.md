@@ -15,6 +15,7 @@ The game can't run new logic, so the tool works on the save file between session
 - A local control panel in the browser showing engines, regulations and money for any career save
 - Engine supplier changes from the panel with one-click save. The supplier record, the engine payments and the car's engine, ERS and gearbox stats change together, so they never disagree. The game closed check, a backup and a change report are automatic.
 
+- Deleting saves from the panel: a deleted save goes to a bin (`work/deleted-saves`) and can be restored with one click
 - Money and regulation editing from the panel, within the game's own limits: prize money, board payments, cost cap, wind tunnel and CFD hours, points and more
 
 **Built, still being tested in game:**

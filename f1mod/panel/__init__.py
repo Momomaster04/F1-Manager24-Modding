@@ -15,7 +15,7 @@ from .. import history as career
 from .. import results as race_results
 from ..archive import Archive
 from ..diff import diff_databases
-from ..safety import GameRunningError, game_running, install_save
+from ..safety import GameRunningError, bin_save, binned_saves, game_running, install_save, restore_save
 from ..savefile import Save
 from .autopilot import Choices, preview
 
@@ -95,6 +95,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     save_dir, backup_dir = Path(save_dir), Path(backup_dir)
     choices = choices or Choices(backup_dir.parent / CHOICES_FILE)
     labels = labels or {}
+    bin_dir = backup_dir.parent / "deleted-saves"
     summaries: dict = {}
     results: dict[str, dict] = {}
     form_token = secrets.token_urlsafe(16)  # stops other web pages from submitting changes
@@ -147,8 +148,35 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     @app.route("/")
     def index():
         saves, unreadable = list_saves(save_dir, summaries)
-        return render_template("saves.html", saves=saves, unreadable=unreadable, labels=labels,
+        return render_template("saves.html", saves=saves, unreadable=unreadable, labels=labels, token=form_token,
+                               binned=binned_saves(bin_dir), bin_dir=bin_dir, moved=results.pop(request.args.get("key", ""), None),
                                save_dir=save_dir, archive=archive, notice=notice, archive_backups=archive.backups() if archive else [])
+
+    def move_save(move: Callable[[], str]):
+        """Delete or restore a save, then say how it went on the front page."""
+        if request.form.get("token") != form_token:
+            abort(403)
+        key = secrets.token_urlsafe(8)
+        try:
+            with archive.lock if archive else nullcontext():  # don't move a save while it's being read
+                results[key] = {"done": move()}
+        except (GameRunningError, ValueError, OSError) as e:
+            results[key] = {"error": str(e)}
+        return redirect(url_for("index", key=key))
+
+    @app.post("/s/<slot>/delete")
+    def delete_save(slot):
+        if slot not in {s["slot"] for found in list_saves(save_dir, summaries) for s in found}:
+            abort(404)
+
+        def move():
+            bin_save(slot, save_dir, bin_dir, check_game)
+            return f"{slot} was deleted. It's in the bin below if you want it back."
+        return move_save(move)
+
+    @app.post("/bin/restore")
+    def restore_deleted():
+        return move_save(lambda: f"{restore_save(request.form.get('name', ''), save_dir, bin_dir, check_game)} is back in the game.")
 
     def from_the_game(limit: int) -> None:
         """Refuse websites: only the game's own menus (and this PC) may send us anything."""

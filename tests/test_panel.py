@@ -349,6 +349,57 @@ class SupplierEditTests(unittest.TestCase):
         self.assertFalse(teams["Williams"]["works"])
 
 
+class DeleteSaveTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.saves, self.bin = root / "SaveGames", root / "work" / "deleted-saves"
+        self.saves.mkdir()
+        self.slot = self.saves / "save12.sav"
+        self.original = make_career_save()
+        for name in ("save12", "save13", "player"):
+            (self.saves / f"{name}.sav").write_bytes(self.original)
+        self.client = create_app(self.saves, backup_dir=root / "work" / "backups").test_client()
+        self.token = self.client.get("/").get_data(as_text=True).split('name="token" value="')[1].split('"')[0]
+
+    def send(self, url, game=False, **form):
+        with mock.patch("f1mod.safety.game_running", return_value=game):
+            return self.client.post(url, data={"token": self.token, **form}, follow_redirects=True)
+
+    def test_a_deleted_save_can_be_restored_exactly_as_it_was(self):
+        os.utime(self.slot, (1_700_000_000, 1_700_000_000))  # the newest save counts as the one being played
+        page = self.send("/s/save12/delete").get_data(as_text=True)
+        self.assertIn("save12 was deleted", page)
+        self.assertNotIn("/s/save12/engines", page)
+        self.assertFalse(self.slot.exists())
+        self.assertTrue((self.saves / "save13.sav").exists())
+        [kept] = self.bin.iterdir()
+        self.assertEqual(kept.read_bytes(), self.original)
+        self.assertIn("save12 is back", self.send("/bin/restore", name=kept.name).get_data(as_text=True))
+        self.assertEqual((self.slot.read_bytes(), self.slot.stat().st_mtime), (self.original, 1_700_000_000))
+        self.assertEqual(list(self.bin.iterdir()), [])
+
+    def test_nothing_moves_while_the_game_runs(self):
+        self.assertIn("Close the game", self.send("/s/save12/delete", game=True).get_data(as_text=True))
+        self.assertTrue(self.slot.exists())
+        self.assertFalse(self.bin.exists())
+
+    def test_restoring_never_replaces_another_save(self):
+        self.send("/s/save12/delete")
+        [kept] = self.bin.iterdir()
+        self.slot.write_bytes(b"a new career")
+        self.assertIn("another save12", self.send("/bin/restore", name=kept.name).get_data(as_text=True))
+        self.assertEqual(self.slot.read_bytes(), b"a new career")
+        self.assertTrue(kept.exists())
+
+    def test_only_saves_can_be_moved_and_only_from_the_panel(self):
+        self.assertEqual(self.send("/s/player/delete").status_code, 404)  # the game's own settings
+        self.assertEqual(self.client.post("/s/save12/delete", data={"token": "wrong"}).status_code, 403)
+        self.assertIn("in the bin any more", self.send("/bin/restore", name="../SaveGames/save13.sav").get_data(as_text=True))
+        self.assertEqual({p.name for p in self.saves.iterdir()}, {"save12.sav", "save13.sav", "player.sav"})
+
+
 class SaveButtonTests(unittest.TestCase):
     def setUp(self):
         from f1mod import Save
