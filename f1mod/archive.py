@@ -254,7 +254,7 @@ class Archive:
         """Capture a save file if it has changed since last time. Returns whether anything was read."""
         with self.lock:
             stat = path.stat()
-            if self._seen.get(path.stem) == stat.st_mtime_ns or time.time() - stat.st_mtime < settle:
+            if self._seen.get(path.stem) == stat.st_mtime_ns or (settle and time.time() - stat.st_mtime < settle):
                 return False
             with Save.load(path).read() as con:
                 self.capture(path.stem, con)
