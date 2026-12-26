@@ -245,18 +245,21 @@
 
     const fullScreen = (node) => { const r = rect(node); return r.width >= window.innerWidth * 0.9 && r.height >= window.innerHeight * 0.9; };
 
-    // The full-screen layer that holds the bar; its neighbours are the game's other layers
+    // The full-screen layer that holds the bar
     function barLayer() {
         let node = navBar;
         while (node && node !== document.body && !fullScreen(node)) node = node.parentNode;
         return node && node !== document.body ? node : null;
     }
 
+    // The strip behind the bar, with the date and the money, is a layer of its own and stays
+    const isStrip = (node) => /(^|\s)MainNavigationBar_root(\s|$)/.test(String(node.className || ""));
+
     // Full-screen boxes with no words in them are the game's background, so they stay
     function hidePanels(node, kept) {
-        if (node === backdrop || node === overlay || node === button || hidden.some((h) => h[0] === node)) return;
+        if (node === backdrop || node === overlay || node === button || isStrip(node) || hidden.some((h) => h[0] === node)) return;
         const words = /\S/.test(node.textContent || "");
-        if (fullScreen(node)) {
+        if (fullScreen(node) || node.querySelector(".MainNavigationBar_root")) {
             if (words) for (const child of kids(node)) hidePanels(child, kept);
             else kept.push(node);
             return;
@@ -266,10 +269,20 @@
         node.style.visibility = "hidden";
     }
 
+    // The game groups its layers, so look beside the bar's layer and beside every group it sits in
     function hideScreen(layer) {
         const kept = [];
-        for (const other of kids(layer.parentNode)) if (other !== layer) hidePanels(other, kept);
+        for (let node = layer; node && node !== document.body; node = node.parentNode) {
+            for (const other of kids(node.parentNode)) if (other !== node && !/^(SCRIPT|STYLE|LINK)$/.test(other.tagName)) hidePanels(other, kept);
+        }
         return kept;
+    }
+
+    // The light sheet goes just under the strip, or under the bar if there is no strip
+    function sheetGoesBefore(layer) {
+        let node = document.querySelector(".MainNavigationBar_root");
+        while (node && node.parentNode && node.parentNode !== document.body && !fullScreen(node.parentNode)) node = node.parentNode;
+        return node && node.parentNode ? node : layer;
     }
 
     // Only one tab should look chosen, so the game's own one is unlit while our page is open
@@ -286,17 +299,18 @@
     function openScene() {
         const layer = barLayer();
         if (!layer) return false;
-        backdrop = box(null, { position: "absolute", left: "0", top: "0", width: "100%", height: "100%", pointerEvents: "none", zIndex: getComputedStyle(layer).zIndex || "auto",
+        const above = sheetGoesBefore(layer);
+        backdrop = box(null, { position: "absolute", left: "0", top: "0", width: "100%", height: "100%", pointerEvents: "none", zIndex: getComputedStyle(above).zIndex || "auto",
             backgroundImage: "linear-gradient(105deg, rgba(241, 243, 244, 0.9) 0%, rgba(228, 230, 233, 0.78) 45%, rgba(200, 203, 208, 0.3) 100%)" });
         backdrop.setAttribute("data-f1mod", "backdrop");
-        layer.parentNode.insertBefore(backdrop, layer);
+        above.parentNode.insertBefore(backdrop, above);
         const kept = hideScreen(layer);
         unlight(navBar);
         watching = setInterval(() => { try { hideScreen(layer); } catch (e) { /* the game is changing screen */ } }, 200);  // a screen that appears later
         if (!sceneReported) {
             sceneReported = true;
             const names = (nodes) => nodes.slice(0, 40).map((n) => n.className + " | " + place4(rect(n)));
-            send({ kept: names(kept), hidden: names(hidden.map((h) => h[0])), layers: names(kids(layer.parentNode)) });
+            send({ kept: names(kept), hidden: names(hidden.map((h) => h[0])), groups: names(kids(document.body)), sheetBefore: names([above]) });
         }
         return true;
     }
@@ -362,8 +376,8 @@
         // The same kind of box as its neighbour, so the game's own styles space it, but never copying a lit-up look
         const node = last.cloneNode(false);
         node.removeAttribute("id");
-        node.className = String(last.className || "").split(/\s+/).filter((c) => !/^(first|last)$|active|select|focus|toggled|hover|disabled|locked|down|notification/i.test(c)).join(" ");
-        const look = { display: "flex", boxSizing: "border-box", position: "relative", flex: "0 0 auto", width: size.width + "px", height: size.height + "px", alignItems: "center",
+        node.className = String(last.className || "").split(/\s+/).filter((c) => !/^first$|active|select|focus|toggled|hover|disabled|locked|down|notification/i.test(c)).concat("untoggled").join(" ");
+        const look = { display: "flex", boxSizing: "border-box", position: "relative", flex: "0 0 auto", alignSelf: "stretch", width: size.width + "px", alignItems: "center",
             justifyContent: "center", cursor: "pointer", pointerEvents: "auto", visibility: "hidden" };
         for (const key in look) node.style[key] = look[key];
         node.setAttribute("data-f1mod", "tab");
@@ -413,6 +427,8 @@
                 settled = everFound = true;
                 problem = "";
                 failures = 0;
+                last.style.borderTopRightRadius = last.style.borderBottomRightRadius = "0";  // it's no longer the end of the bar
+                matchHeight(node, last);
             } else {
                 problem = "the tab didn't fit: " + [r, n, rect(bar)].map(place4).join(" / ");
                 for (const [up, width] of widened) up.style.width = width;
@@ -422,6 +438,18 @@
             }
             updateButtons();
         }, 100);
+    }
+
+    // The game's tabs grow while the mouse is on the bar. Ours should grow with them from the game's own styles; if it
+    // is still a different height after a moment, copy its neighbour's.
+    function matchHeight(node, neighbour) {
+        let wrong = 0;
+        const timer = setInterval(() => {
+            if (!inPage(node)) return clearInterval(timer);
+            const want = rect(neighbour).height;
+            if (!want || Math.abs(rect(node).height - want) <= 1) { if (wrong < 4) wrong = 0; return; }
+            if (++wrong >= 4) node.style.height = want + "px";
+        }, 50);
     }
 
     // Used only if the bar can't be found
