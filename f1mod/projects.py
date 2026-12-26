@@ -1,8 +1,17 @@
 """Engine projects: develop one part at a time through the season, under an engine cost cap.
 
-A manufacturer can run one project on its engine, one on its ERS and one on its gearbox. A project costs money, takes
-a few races, then goes on the works team's car. Customer teams get it one race later. The player runs the projects of
+There are three engines to work on, and they can be worked on at the same time with the same money:
+  now   this season's engine. The gain goes on the car when the project finishes; customer teams get it a race later.
+  next  next season's engine. It gains more, but only arrives when the season changes.
+  regs  the all-new engine for an overhaul that has been announced. The research decides where it starts.
+Each of them can have one project on the engine, one on the ERS and one on the gearbox. The player runs the projects of
 the manufacturer they are the works team of; the others run their own, by the same rules and under the same cap.
+
+How many performance upgrades a manufacturer gets in a season depends on how far its engine is behind the best one,
+like Formula 1's ADUO rules. What can be worked on follows the calendar in `rules`.
+
+The game has no power stat for the ERS, only durability, so electric power is a rating of our own: when it moves, it
+moves the engine's power and fuel efficiency in the game with it.
 
 Everything lives in the save, in F1Mod_* tables. Time moves in steps: `advance` works through every race finished since
 the last time it ran, in order, so it doesn't matter how many races were played in between.
@@ -12,13 +21,19 @@ from __future__ import annotations
 import random
 import sqlite3
 
-from . import development
-from .development import (DEV_STATS, ERAS, FULL_GAIN_BELOW, MAX_GAIN_PER_RUN, NEW_REGS_GAIN_MULTIPLIER, MINOR_GAIN_MULTIPLIER,
-                         PERFORMANCE_STATS, _has_table, _setting, _stat, _to_shown, catch_up_multiplier, ensure_tables, era_for, get_traits, makers)
-from .edits import SCORE_LIMIT, STAT_NAMES, _check, _money, score_per_point
+from . import development, rules
+from .development import DEV_STATS, FULL_GAIN_BELOW, MAX_GAIN_PER_RUN, PERFORMANCE_STATS, _has_table, _setting, _stat, _to_shown, ensure_tables, get_traits, makers
+from .edits import SCORE_LIMIT, STAT_NAMES, _check, _money, match_editor, score_per_point
 from .queries import game_date
 
 PARTS = {0: "Engine", 1: "ERS", 2: "Gearbox"}
+POWER, FUEL, THERMAL, ERS_LIFE, GEARBOX_LIFE = DEV_STATS
+ELECTRIC = (1, 90)  # our own stat; the game's go up to 15
+STATS = [POWER, FUEL, THERMAL, ELECTRIC, ERS_LIFE, GEARBOX_LIFE]
+PERFORMANCE = [*PERFORMANCE_STATS, ELECTRIC]
+NAMES = {**STAT_NAMES, THERMAL: "Thermal resistance", ELECTRIC: "Electric power"}  # the game's own words
+ELECTRIC_START = 500  # score, shown as 50 out of 100
+ELECTRIC_TO = {POWER: 0.6, FUEL: 0.4}  # how much of a move in electric power reaches the engine's own stats
 # How hard to push: (label, races it takes, engine cost, size of the gain, chance it goes wrong)
 PUSHES = {
     "safe": ("Safe", 3, 5_000_000, 0.7, 0.0),
@@ -31,14 +46,36 @@ CANCEL_REFUND = 0.5  # once a race has gone by; before that it's all of it
 REAL_CAP = ((2026, 130_000_000), (0, 95_000_000))  # the real one for engine makers, from each season on
 CAP_LIMITS = (0, 500_000_000)
 ENGINE_PAYMENT = 0  # Finance_Enum_TransactionType: EnginePurchase, shown under Powertrain in the game's finances
-START, CANCEL, ERA, CAP = "start", "cancel", "era", "cap"  # the kinds of choice the player can make
 
+NOW, NEXT, REGS = "now", "next", "regs"
+NEXT_GAIN, REGS_GAIN = 1.3, 1.6  # waiting for a new season pays off
+FOCUS_GAIN, FIRST_YEAR_GAIN = 1.5, 1.5  # minor changes to an area, and the first season of a new engine
+RESEARCH_FULL = 600  # score of research after which there's nothing left to find for a new engine
+FOCUS_STATS = {"power": {POWER}, "ers": {ELECTRIC, ERS_LIFE}, "fuel": {FUEL}, "reliability": {ERS_LIFE, GEARBOX_LIFE}}
+# An overhaul: how much of the old order survives, and how strongly luck, R&D and research count, in and out of the focus
+OVERHAUL_KEEP, OVERHAUL_WEIGHT = {True: 0.15, False: 0.6}, {True: 1.6, False: 0.5}
+OVERHAUL_RESEARCH = {True: 1.0, False: 0.5}
+OVERHAUL_LUCK, OVERHAUL_RND, OVERHAUL_WEAR = 110, 20, (80, 220)
+
+# Upgrades: what an engine is worth, and how many upgrades a season that gives
+INDEX = {POWER: 0.5, FUEL: 0.25, THERMAL: 0.15, ERS_LIFE: 0.05, GEARBOX_LIFE: 0.05}
+UPGRADES = ((0.04, 5), (0.02, 4), (0.0, 3))  # (share behind the best engine, upgrades)
+CHECK_AFTER = (6, 12, 18)  # races, as in 2026
+START, CANCEL, RULE, ANNOUNCE, CAP = "start", "cancel", "rule", "announce", "cap"  # the kinds of choice the player can make
+
+
+# ---- storage ----
 
 def _tables(con: sqlite3.Connection) -> None:
     ensure_tables(con)
     con.execute("CREATE TABLE IF NOT EXISTS F1Mod_EngineProjects (ProjectID INTEGER PRIMARY KEY, ManufacturerID INTEGER, PartType INTEGER, "
                 "PartStat INTEGER, Push TEXT, Cost INTEGER, Season INTEGER, StartDay INTEGER, Races INTEGER, Seed INTEGER, Status TEXT, "
                 "EndDay INTEGER, Before REAL, After REAL, Note TEXT)")
+    con.execute("CREATE TABLE IF NOT EXISTS F1Mod_ProjectTargets (ProjectID INTEGER PRIMARY KEY, Target TEXT, Season INTEGER)")
+    con.execute("CREATE TABLE IF NOT EXISTS F1Mod_EngineResearch (Season INTEGER, ManufacturerID INTEGER, PartType INTEGER, PartStat INTEGER, "
+                "Points REAL, PRIMARY KEY (Season, ManufacturerID, PartType, PartStat))")
+    con.execute("CREATE TABLE IF NOT EXISTS F1Mod_ElectricPower (ManufacturerID INTEGER PRIMARY KEY, Score REAL)")
+    con.execute("CREATE TABLE IF NOT EXISTS F1Mod_EngineUpgrades (Season INTEGER, ManufacturerID INTEGER, Upgrades INTEGER, PRIMARY KEY (Season, ManufacturerID))")
 
 
 def _set(con: sqlite3.Connection, key: str, value) -> None:
@@ -49,9 +86,27 @@ def _today(con: sqlite3.Connection) -> int:
     return con.execute("SELECT Day FROM Player_State").fetchone()[0]
 
 
+def _season(con: sqlite3.Connection) -> int:
+    return con.execute("SELECT CurrentSeason FROM Player_State").fetchone()[0]
+
+
 def is_on(con: sqlite3.Connection) -> bool:
-    """Projects only run in careers where the player has used them."""
     return _setting(con, "EngineProjects") == "1"
+
+
+def starts_itself(con: sqlite3.Connection) -> bool:
+    """Careers that haven't reached 2026 yet follow the calendar without being asked. Later ones wait for a first choice."""
+    return _setting(con, "EngineProjects") is None and _season(con) < rules.FIRST_OVERHAUL
+
+
+def turn_on(con: sqlite3.Connection, day: int | None = None) -> None:
+    _tables(con)
+    if not is_on(con):
+        _set(con, "EngineProjects", 1)
+        _set(con, "EngineProjectsDay", min(day or _today(con), _today(con)))
+        _set(con, "EngineSeason", _season(con))
+        _set(con, "EngineRivalsStarted", "")
+        match_editor(con)
 
 
 def cap(con: sqlite3.Connection, season: int | None = None) -> int:
@@ -59,10 +114,6 @@ def cap(con: sqlite3.Connection, season: int | None = None) -> int:
     chosen = _setting(con, "EngineCostCap")
     season = season or game_date(_today(con)).year
     return int(chosen) if chosen else next(value for start, value in REAL_CAP if season >= start)
-
-
-def refund(con: sqlite3.Connection, project: dict) -> int:
-    return project["Cost"] if not races_done(con, project, _today(con)) else int(project["Cost"] * CANCEL_REFUND)
 
 
 def player_maker(con: sqlite3.Connection) -> int | None:
@@ -75,19 +126,22 @@ def cost(part_type: int, push: str) -> int:
     return int(PUSHES[push][2] * (1 if part_type == 0 else SMALL_PART_COST))
 
 
-def spent(con: sqlite3.Connection, maker_id: int, season: int) -> int:
-    """What a manufacturer has put into projects started in a season. Refunds are already taken off."""
-    if not _has_table(con, "F1Mod_EngineProjects"):
-        return 0
-    return con.execute("SELECT COALESCE(SUM(Cost), 0) FROM F1Mod_EngineProjects WHERE ManufacturerID = ? AND Season = ?", (maker_id, season)).fetchone()[0]
-
-
 def _rows(con: sqlite3.Connection, where: str = "1", values: tuple = ()) -> list[dict]:
     if not _has_table(con, "F1Mod_EngineProjects"):
         return []
     found = con.execute(f"SELECT * FROM F1Mod_EngineProjects WHERE {where} ORDER BY ProjectID", values)
     names = [c[0] for c in found.description]
-    return [dict(zip(names, r)) for r in found.fetchall()]
+    targets = {p: (t, s) for p, t, s in con.execute("SELECT * FROM F1Mod_ProjectTargets")} if _has_table(con, "F1Mod_ProjectTargets") else {}
+    rows = [dict(zip(names, r)) for r in found.fetchall()]
+    for r in rows:
+        r["Target"], r["For"] = targets.get(r["ProjectID"], (NOW, r["Season"]))
+        r["Key"] = (r["PartType"], r["PartStat"])
+    return rows
+
+
+def spent(con: sqlite3.Connection, maker_id: int, season: int) -> int:
+    """What a manufacturer has put into projects started in a season. Refunds are already taken off."""
+    return sum(p["Cost"] for p in _rows(con, "ManufacturerID = ? AND Season = ?", (maker_id, season)))
 
 
 def races_done(con: sqlite3.Connection, project: dict, until: int) -> int:
@@ -95,60 +149,186 @@ def races_done(con: sqlite3.Connection, project: dict, until: int) -> int:
     return min(count, project["Races"])
 
 
-# ---- how much a project gains ----
+def refund(con: sqlite3.Connection, project: dict) -> int:
+    return project["Cost"] if not races_done(con, project, _today(con)) else int(project["Cost"] * CANCEL_REFUND)
 
-def _mean_gain(con: sqlite3.Connection, maker_id: int, part_type: int, stat: int, push: str, era: str) -> tuple[float, float]:
-    """(average gain in score, how much luck moves it) for a project under an era."""
-    traits = get_traits(con)[maker_id]
-    score = _stat(con, dict((m, d) for m, _, d in makers(con))[maker_id][part_type], stat)[1]
-    room = max(0.0, min(1.0, (SCORE_LIMIT[1] - score) / (SCORE_LIMIT[1] - FULL_GAIN_BELOW)))
-    gain = MAX_GAIN_PER_RUN * traits["RnD"] / 10 * PUSHES[push][3] * room
-    if (part_type, stat) in PERFORMANCE_STATS:
-        if era == "freeze":
-            gain = 0.0
-        elif era == "catchup":
-            gain *= catch_up_multiplier(development._field_best(con)[(part_type, stat)] - score)
-    if era == "newregs":
-        gain *= NEW_REGS_GAIN_MULTIPLIER
-    elif era == "minor":
-        gain *= MINOR_GAIN_MULTIPLIER
+
+def _stop(con: sqlite3.Connection, project: dict, back: int, day: int, note: str | None = None) -> None:
+    con.execute("UPDATE F1Mod_EngineProjects SET Status = 'cancelled', Cost = Cost - ?, EndDay = ?, Note = ? WHERE ProjectID = ?", (back, day, note, project["ProjectID"]))
+
+
+# ---- the engines ----
+
+def _design(con: sqlite3.Connection, maker_id: int, part_type: int) -> int:
+    return dict((m, d) for m, _, d in makers(con))[maker_id][part_type]
+
+
+def electric(con: sqlite3.Connection, maker_id: int) -> float:
+    row = con.execute("SELECT Score FROM F1Mod_ElectricPower WHERE ManufacturerID = ?", (maker_id,)).fetchone() if _has_table(con, "F1Mod_ElectricPower") else None
+    return row[0] if row else ELECTRIC_START
+
+
+def reading(con: sqlite3.Connection, maker_id: int, key: tuple[int, int]) -> tuple[float, float] | None:
+    """(shown value, score) of one of the stats, ours or the game's."""
+    if key == ELECTRIC:
+        score = electric(con, maker_id)
+        return round(score / 10, 1), score
+    return _stat(con, _design(con, maker_id, key[0]), key[1])
+
+
+def _shown(key: tuple[int, int], shown: float, score: float, new_score: float) -> float:
+    if key == ELECTRIC:
+        return round(max(SCORE_LIMIT[0], min(SCORE_LIMIT[1], new_score)) / 10, 1)
+    return _to_shown(*key, shown, score, new_score)
+
+
+def _change(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], new_score: float, note: str = "") -> dict | None:
+    """A change for the development log. Nothing is written yet."""
+    current = reading(con, maker_id, key)
+    if current is None:
+        return None
+    return {"part_type": key[0], "stat": key[1], "label": NAMES[key], "before": current[0], "after": _shown(key, *current, new_score), "note": note}
+
+
+def _electric_moves(con: sqlite3.Connection, maker_id: int, new_score: float) -> list[dict]:
+    """Set the electric power rating, and give the changes it makes to the engine's own stats."""
+    old, new = electric(con, maker_id), max(SCORE_LIMIT[0], min(SCORE_LIMIT[1], new_score))
+    con.execute("INSERT OR REPLACE INTO F1Mod_ElectricPower VALUES (?, ?)", (maker_id, new))
+    moves = [_change(con, maker_id, key, reading(con, maker_id, key)[1] + (new - old) * share, "from electric power") for key, share in ELECTRIC_TO.items()]
+    return [m for m in moves if m["after"] != m["before"]]
+
+
+def index(con: sqlite3.Connection, maker_id: int) -> float:
+    """What an engine is worth as one number, on the scale the game shows power on (80 to 100)."""
+    return 80 + sum(share * (reading(con, maker_id, key) or (0, 0))[1] for key, share in INDEX.items()) / 50
+
+
+# ---- upgrades ----
+
+def behind(con: sqlite3.Connection) -> dict[int, float]:
+    """How far each manufacturer's engine is behind the best one, as a share."""
+    worth = {m: index(con, m) for m, _, _ in makers(con)}
+    best = max(worth.values())
+    return {m: 1 - w / best for m, w in worth.items()}
+
+
+def _earned(con: sqlite3.Connection, season: int) -> dict[int, int]:
+    extra = 1 if rules.rule(con, season)[0] == rules.MINOR else 0
+    return {m: next(n for at_least, n in UPGRADES if gap >= at_least - 1e-9) + extra for m, gap in behind(con).items()}
+
+
+def _check_upgrades(con: sqlite3.Connection, season: int) -> None:
+    """Give each manufacturer its upgrades. A later check can add to them but never takes any away."""
+    for maker_id, count in _earned(con, season).items():
+        con.execute("INSERT INTO F1Mod_EngineUpgrades VALUES (?, ?, ?) ON CONFLICT (Season, ManufacturerID) DO UPDATE SET Upgrades = MAX(Upgrades, excluded.Upgrades)",
+                    (season, maker_id, count))
+
+
+def upgrades(con: sqlite3.Connection, maker_id: int, season: int) -> tuple[int, int]:
+    """(used, allowed) performance upgrades to this season's and next season's engine."""
+    row = con.execute("SELECT Upgrades FROM F1Mod_EngineUpgrades WHERE Season = ? AND ManufacturerID = ?", (season, maker_id)).fetchone() \
+        if _has_table(con, "F1Mod_EngineUpgrades") else None
+    used = sum(p["Target"] != REGS and p["Key"] in PERFORMANCE and p["Status"] != "cancelled" for p in _rows(con, "ManufacturerID = ? AND Season = ?", (maker_id, season)))
+    return used, row[0] if row else _earned(con, season)[maker_id]
+
+
+# ---- what can be worked on ----
+
+def research(con: sqlite3.Connection, maker_id: int, season: int, key: tuple[int, int]) -> float:
+    row = con.execute("SELECT Points FROM F1Mod_EngineResearch WHERE Season = ? AND ManufacturerID = ? AND PartType = ? AND PartStat = ?",
+                      (season, maker_id, *key)).fetchone() if _has_table(con, "F1Mod_EngineResearch") else None
+    return row[0] if row else 0.0
+
+
+def _add_research(con: sqlite3.Connection, maker_id: int, season: int, key: tuple[int, int], points: float) -> None:
+    con.execute("INSERT OR REPLACE INTO F1Mod_EngineResearch VALUES (?, ?, ?, ?, ?)", (season, maker_id, *key, research(con, maker_id, season, key) + points))
+
+
+def target_season(con: sqlite3.Connection, target: str, season: int) -> int | None:
+    return {NOW: season, NEXT: season + 1, REGS: rules.next_overhaul(con, season)}[target]
+
+
+def closed(con: sqlite3.Connection, target: str, season: int) -> str:
+    """Why an engine can't be worked on at all, or an empty string."""
+    if target == REGS:
+        if target_season(con, REGS, season) is None:
+            return "No overhaul has been announced. Research starts once one is"
+        return ""
+    name = rules.rule(con, target_season(con, target, season))[0]
+    if name == rules.LOCKED:
+        return f"Engines are frozen in {target_season(con, target, season)}"
+    if target == NEXT and name == rules.OVERHAUL:
+        return f"{season + 1} brings new engines, so this one ends here. Work on the {season + 1} engine instead"
+    return ""
+
+
+def blocked(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], target: str, season: int) -> str:
+    """Why a stat can't be worked on, or an empty string."""
+    why = closed(con, target, season)
+    if why:
+        return why
+    if target == REGS:
+        return "Fully researched" if research(con, maker_id, target_season(con, REGS, season), key) > RESEARCH_FULL * 0.95 else ""
+    if key in PERFORMANCE and rules.rule(con, target_season(con, target, season))[0] == rules.FREEZE:
+        return "Frozen: reliability only"
+    current = reading(con, maker_id, key)
+    if current is None:
+        return "Not on this engine"
+    coming = research(con, maker_id, season + 1, key) if target == NEXT else 0
+    return "At its maximum" if SCORE_LIMIT[1] - current[1] - coming < 5 else ""
+
+
+def _mean_gain(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], push: str, target: str, season: int) -> tuple[float, float]:
+    """(average gain in score, how much luck moves it) for a project."""
+    traits, season_for = get_traits(con)[maker_id], target_season(con, target, season)
+    gain = MAX_GAIN_PER_RUN * traits["RnD"] / 10 * PUSHES[push][3]
+    if target == REGS:
+        gain *= REGS_GAIN * max(0.0, 1 - research(con, maker_id, season_for, key) / RESEARCH_FULL)
+    else:
+        score = reading(con, maker_id, key)[1] + (research(con, maker_id, season_for, key) if target == NEXT else 0)
+        gain *= max(0.0, min(1.0, (SCORE_LIMIT[1] - score) / (SCORE_LIMIT[1] - FULL_GAIN_BELOW)))
+        name, focus = rules.rule(con, season_for)
+        gain *= NEXT_GAIN if target == NEXT else 1
+        if name == rules.OVERHAUL:
+            gain *= FIRST_YEAR_GAIN
+        if name == rules.MINOR and key in FOCUS_STATS[focus]:
+            gain *= FOCUS_GAIN
     return gain, (11 - traits["Consistency"]) * 0.06
 
 
-def expected(con: sqlite3.Connection, maker_id: int, part_type: int, stat: int, push: str, era: str) -> list[float]:
-    """The likely gain, from a poor result to a good one, in the points the game shows."""
-    gain, luck = _mean_gain(con, maker_id, part_type, stat, push, era)
-    shown, score = _stat(con, dict((m, d) for m, _, d in makers(con))[maker_id][part_type], stat)
-    return [round(_to_shown(part_type, stat, shown, score, score + gain * max(0.0, 1 + side * 1.3 * luck)) - shown, 1) for side in (-1, 1)]
-
-
-def blocked(con: sqlite3.Connection, maker_id: int, part_type: int, stat: int, era: str) -> str:
-    """Why a stat can't be worked on, or an empty string."""
-    if era == "freeze" and (part_type, stat) in PERFORMANCE_STATS:
-        return "Frozen this season"
-    current = _stat(con, dict((m, d) for m, _, d in makers(con))[maker_id][part_type], stat)
-    if current is None:
-        return "Not on this engine"
-    return "At its maximum" if SCORE_LIMIT[1] - current[1] < 0.1 * score_per_point(part_type, stat) else ""
+def expected(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], push: str, target: str, season: int) -> list[float]:
+    """The likely gain, from a poor result to a good one: in the points shown, or for a new engine in % researched."""
+    gain, luck = _mean_gain(con, maker_id, key, push, target, season)
+    ends = [gain * max(0.0, 1 + side * 1.3 * luck) for side in (-1, 1)]
+    if target == REGS:
+        return [round(e / RESEARCH_FULL * 100, 1) for e in ends]
+    shown, score = reading(con, maker_id, key)
+    return [round(_shown(key, shown, score, score + e) - shown, 1) for e in ends]
 
 
 # ---- the player's choices ----
 
-def _start(con: sqlite3.Connection, maker_id: int, part_type: int, stat: int, push: str, day: int, seed: int) -> dict:
-    if (part_type, stat) not in DEV_STATS or push not in PUSHES:
-        raise ValueError("that isn't a part you can develop")
+def _start(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], push: str, target: str, day: int, seed: int) -> dict:
+    if key not in STATS or push not in PUSHES or target not in (NOW, NEXT, REGS):
+        raise ValueError("that isn't something you can develop")
     season = game_date(day).year
-    reason = blocked(con, maker_id, part_type, stat, era_for(con, season))
+    reason = blocked(con, maker_id, key, target, season)
     if reason:
-        raise ValueError(f"{STAT_NAMES[(part_type, stat)]} can't be developed: {reason.lower()}")
-    if _rows(con, "ManufacturerID = ? AND PartType = ? AND Status = 'running'", (maker_id, part_type)):
-        raise ValueError(f"there's already {'an ERS' if part_type == 1 else 'an engine' if part_type == 0 else 'a gearbox'} project running")
-    price, left = cost(part_type, push), cap(con, season) - spent(con, maker_id, season)
+        raise ValueError(f"{NAMES[key]} can't be developed ({reason})")
+    if any(p["Target"] == target for p in _rows(con, "ManufacturerID = ? AND PartType = ? AND Status = 'running'", (maker_id, key[0]))):
+        raise ValueError(f"the {PARTS[key[0]] if key[0] == 1 else PARTS[key[0]].lower()} is already being worked on")
+    if target != REGS and key in PERFORMANCE:
+        used, allowed = upgrades(con, maker_id, season)
+        if used >= allowed:
+            raise ValueError(f"all {allowed} performance upgrades for {season} are used")
+    price, left = cost(key[0], push), cap(con, season) - spent(con, maker_id, season)
     if price > left:
         raise ValueError(f"that costs {_money(price)}, but only {_money(max(0, left))} is left under the engine cost cap")
     con.execute("INSERT INTO F1Mod_EngineProjects (ManufacturerID, PartType, PartStat, Push, Cost, Season, StartDay, Races, Seed, Status) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running')", (maker_id, part_type, stat, push, price, season, day, PUSHES[push][1], seed))
-    return _rows(con, "ProjectID = last_insert_rowid()")[0]
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running')", (maker_id, *key, push, price, season, day, PUSHES[push][1], seed))
+    number = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+    con.execute("INSERT OR REPLACE INTO F1Mod_ProjectTargets VALUES (?, ?, ?)", (number, target, target_season(con, target, season)))
+    return _rows(con, "ProjectID = ?", (number,))[0]
 
 
 def _pay(con: sqlite3.Connection, amount: int) -> list[str]:
@@ -163,22 +343,20 @@ def _pay(con: sqlite3.Connection, amount: int) -> list[str]:
 
 
 def _name(project: dict) -> str:
-    return f"{STAT_NAMES[(project['PartType'], project['PartStat'])]} ({PUSHES[project['Push']][0].lower()})"
+    return f"{NAMES[project['Key']]}{'' if project['Target'] == NOW else ' for ' + str(project['For'])} ({PUSHES[project['Push']][0].lower()})"
 
 
 def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[str], list[str]]:
     """Carry out what the player chose, in order. Returns (what was done, what couldn't be and why)."""
-    _tables(con)
-    if not is_on(con):
-        _set(con, "EngineProjects", 1)
-        _set(con, "EngineProjectsDay", min([c.get("day", _today(con)) for c in choices] + [_today(con)]))
+    turn_on(con, min([c.get("day", _today(con)) for c in choices] + [_today(con)]))
     mine, done, problems, bill = player_maker(con), [], [], 0
     for c in choices:
+        day = min(c.get("day", _today(con)), _today(con))
         try:
             if c["kind"] == START:
                 if mine is None:
                     raise ValueError("only a works team can develop its engine")
-                project = _start(con, mine, c["part"], c["stat"], c["push"], min(c["day"], _today(con)), c["seed"])
+                project = _start(con, mine, (c["part"], c["stat"]), c["push"], c.get("target", NOW), day, c["seed"])
                 bill += project["Cost"]
                 done.append(f"Started: {_name(project)}, {project['Races']} races, {_money(project['Cost'])}")
             elif c["kind"] == CANCEL:
@@ -186,13 +364,18 @@ def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[st
                 if not found:
                     raise ValueError("that project isn't running any more")
                 back = refund(con, found[0])
-                con.execute("UPDATE F1Mod_EngineProjects SET Status = 'cancelled', Cost = Cost - ?, EndDay = ? WHERE ProjectID = ?", (back, _today(con), c["project"]))
+                _stop(con, found[0], back, _today(con))
                 bill -= back
                 done.append(f"Cancelled: {_name(found[0])}, {_money(back)} back")
-            elif c["kind"] == ERA:
-                if c["era"] == "newregs" and c["season"] <= game_date(_today(con)).year:
-                    raise ValueError("an overhaul can only start with a new season")
-                done += development.set_era(con, c["season"], c["era"])
+            elif c["kind"] == RULE:
+                done += rules.set_rule(con, c["season"], c["rule"], c.get("focus"), day)
+            elif c["kind"] == ANNOUNCE:
+                done += rules.announce(con, c["season"], c.get("focus"), day)
+                if c.get("focus") is None:
+                    for p in _rows(con, "Status = 'running'"):
+                        if p["Target"] == REGS and p["For"] == c["season"]:
+                            _stop(con, p, p["Cost"], day, "the overhaul was called off")
+                            bill -= p["Cost"] if p["ManufacturerID"] == mine else 0
             elif c["kind"] == CAP:
                 _check("The engine cost cap", c["value"], *CAP_LIMITS)
                 if int(c["value"]) != cap(con):
@@ -209,31 +392,26 @@ def turn_off(con: sqlite3.Connection) -> list[str]:
     """Stop every project. The engines keep what they've gained; the player gets back what running projects cost."""
     if not is_on(con):
         return []
-    mine = player_maker(con)
-    running = _rows(con, "Status = 'running'")
-    back = sum(p["Cost"] for p in running if p["ManufacturerID"] == mine)
-    con.execute("UPDATE F1Mod_EngineProjects SET Status = 'cancelled', Cost = 0, EndDay = ? WHERE Status = 'running'", (_today(con),))
+    mine, running = player_maker(con), _rows(con, "Status = 'running'")
+    for p in running:
+        _stop(con, p, p["Cost"], _today(con))
     _set(con, "EngineProjects", 0)
-    _set(con, "EngineRivalsStarted", "")
-    return [f"Engine projects are off. {len(running)} running project{'s' if len(running) != 1 else ''} stopped."] + _pay(con, -back)
-
-
-def _era(era: str) -> str:
-    return "Overhaul" if era == "newregs" else ERAS[era][0]
-
-
-def _plain(key: tuple[int, int]) -> str:
-    return {(0, 14): "thermal resistance", (1, 15): "ERS durability"}.get(key) or STAT_NAMES[key].lower()  # the game's own words
+    return [f"Engine projects are off. {len(running)} running project{'s' if len(running) != 1 else ''} stopped."] + \
+        _pay(con, -sum(p["Cost"] for p in running if p["ManufacturerID"] == mine))
 
 
 def describe(choice: dict) -> str:
     """A waiting choice in a few words."""
     if choice["kind"] == START:
-        return f"Start {_plain((choice['part'], choice['stat']))}, {PUSHES[choice['push']][0].lower()}, {_money(cost(choice['part'], choice['push']))}"
+        name = NAMES[(choice["part"], choice["stat"])]
+        return f"{name}{'' if choice['target'] == NOW else ' (next season)' if choice['target'] == NEXT else ' (new engine)'}, " \
+               f"{PUSHES[choice['push']][0].lower()}, {_money(cost(choice['part'], choice['push']))}"
     if choice["kind"] == CANCEL:
         return "Cancel a project"
-    if choice["kind"] == ERA:
-        return f"{choice['season']} rules: {_era(choice['era']).lower() if choice['era'] else 'carry on'}"
+    if choice["kind"] == RULE:
+        return f"{choice['season']} rules: {rules.describe(choice['rule'], choice['focus'])}"
+    if choice["kind"] == ANNOUNCE:
+        return f"{choice['season']} overhaul: {rules.FOCUS[choice['focus']] if choice['focus'] else 'call it off'}"
     return f"Cost cap: {_money(choice['value'])}"
 
 
@@ -244,17 +422,21 @@ def read_choice(con: sqlite3.Connection, raw: dict, seed: int) -> dict:
             raise ValueError(f"{key} is missing")
         return raw[key]
 
-    kind = raw.get("kind")
+    kind, focus = raw.get("kind"), raw.get("focus")
+    if focus is not None and focus not in rules.FOCUS:
+        raise ValueError("that isn't something the rules can focus on")
     if kind == START:
-        choice = {"part": whole("part"), "stat": whole("stat"), "push": raw.get("push"), "seed": seed}
-        if (choice["part"], choice["stat"]) not in DEV_STATS or choice["push"] not in PUSHES:
-            raise ValueError("that isn't a part you can develop")
+        choice = {"part": whole("part"), "stat": whole("stat"), "push": raw.get("push"), "target": raw.get("target", NOW), "seed": seed}
+        if (choice["part"], choice["stat"]) not in STATS or choice["push"] not in PUSHES or choice["target"] not in (NOW, NEXT, REGS):
+            raise ValueError("that isn't something you can develop")
     elif kind == CANCEL:
         choice = {"project": whole("project")}
-    elif kind == ERA:
-        choice = {"season": whole("season"), "era": raw.get("era")}
-        if choice["era"] is not None and choice["era"] not in ERAS:
-            raise ValueError("unknown engine rules")
+    elif kind == RULE:
+        choice = {"season": whole("season"), "rule": raw.get("rule"), "focus": focus}
+        if choice["rule"] not in rules.RULES:
+            raise ValueError("those aren't rules you can choose")
+    elif kind == ANNOUNCE:
+        choice = {"season": whole("season"), "focus": focus}
     elif kind == CAP:
         choice = {"value": whole("value")}
     else:
@@ -265,99 +447,221 @@ def read_choice(con: sqlite3.Connection, raw: dict, seed: int) -> dict:
 
 # ---- time passing ----
 
-def _steps(con: sqlite3.Connection) -> list[int]:
-    """The race days not worked through yet."""
+def _steps(con: sqlite3.Connection) -> list[tuple[int, int]]:
+    """(day, season) of the races not worked through yet."""
     last = int(_setting(con, "EngineProjectsDay") or _today(con))
-    return [d for d, in con.execute("SELECT Day FROM Races WHERE State = 2 AND Day > ? AND Day <= ? ORDER BY Day", (last, _today(con)))]
+    return con.execute("SELECT Day, SeasonID FROM Races WHERE State = 2 AND Day > ? AND Day <= ? ORDER BY Day", (last, _today(con))).fetchall()
+
+
+def _reached(con: sqlite3.Connection) -> int:
+    """The season `advance` has got to. Saves from before that was noted down go by the last day it worked through."""
+    return int(_setting(con, "EngineSeason") or game_date(int(_setting(con, "EngineProjectsDay") or _today(con))).year)
 
 
 def due(con: sqlite3.Connection) -> bool:
     """Whether `advance` has anything to do."""
-    return is_on(con) and (bool(_steps(con)) or development.reset_due(con) or not _setting(con, "EngineRivalsStarted"))
+    return starts_itself(con) or is_on(con) and (bool(_steps(con)) or not _setting(con, "EngineRivalsStarted") or _reached(con) < _season(con)
+                                          or bool(_frozen(con, _season(con))))
 
 
-def _finish(con: sqlite3.Connection, project: dict, era: str, day: int) -> list[dict]:
-    """Work out a finished project's result: the changes for the development log."""
-    part_type, stat, maker_id = project["PartType"], project["PartStat"], project["ManufacturerID"]
-    masters = dict((m, d) for m, _, d in makers(con))[maker_id]
+def _frozen(con: sqlite3.Connection, season: int) -> list[dict]:
+    """Running projects that the rules no longer allow."""
+    return [p for p in _rows(con, "Status = 'running'") if p["Target"] != REGS
+            and blocked(con, p["ManufacturerID"], p["Key"], p["Target"], season).startswith(("Frozen", "Engines are frozen"))]
+
+
+def _stop_frozen(con: sqlite3.Connection, season: int, day: int) -> tuple[list[dict], int]:
+    mine, names, groups, back = player_maker(con), {m: n for m, n, _ in makers(con)}, [], 0
+    for p in _frozen(con, season):
+        _stop(con, p, p["Cost"], day, "stopped by the freeze")
+        back += p["Cost"] if p["ManufacturerID"] == mine else 0
+        groups.append({"heading": names[p["ManufacturerID"]], "changes": [f"{_name(p)} stopped by the engine freeze, money returned"]})
+    return groups, back
+
+
+def _finish(con: sqlite3.Connection, project: dict, season: int, day: int, share: float = 1.0) -> list[dict]:
+    """Work out a finished project's result. Returns the changes to this season's engine, if any."""
+    key, maker_id, target = project["Key"], project["ManufacturerID"], project["Target"]
     rng = random.Random(project["Seed"])
-    gain, luck = _mean_gain(con, maker_id, part_type, stat, project["Push"], era)
-    gain *= max(0.0, rng.gauss(1.0, luck))
-    wrong = rng.random() < PUSHES[project["Push"]][4]
-    shown, score = _stat(con, masters[part_type], stat)
-    note, extra = "", []
-    if wrong and part_type != 0:
+    gain, luck = _mean_gain(con, maker_id, key, project["Push"], target, season)
+    gain *= max(0.0, rng.gauss(1.0, luck)) * share
+    wrong, hits_durability = rng.random() < PUSHES[project["Push"]][4], target == NOW and key[0] == 0
+    note, changes = "", []
+    if wrong and not hits_durability:
         gain, note = 0.0, "didn't work"
-    after = _to_shown(part_type, stat, shown, score, score + gain)
-    if wrong and part_type == 0:
-        hit, hit_stat = rng.choice(development.DURABILITY_STATS)
-        before, hit_score = _stat(con, masters[hit], hit_stat)
-        worse = _to_shown(hit, hit_stat, before, hit_score, hit_score - rng.uniform(*DURABILITY_LOSS))
-        if worse != before:
-            note = f"cost {STAT_NAMES[(hit, hit_stat)]}"
-            extra.append({"part_type": hit, "stat": hit_stat, "label": STAT_NAMES[(hit, hit_stat)], "before": before, "after": worse, "note": f"cost of {STAT_NAMES[(part_type, stat)]}"})
+    if target == NOW:
+        before, score = reading(con, maker_id, key)
+        after = _shown(key, before, score, score + gain)
+        changes = _electric_moves(con, maker_id, score + gain) if key == ELECTRIC else [_change(con, maker_id, key, score + gain, note)]
+        if wrong and hits_durability:
+            hit = rng.choice([ERS_LIFE, GEARBOX_LIFE])
+            worse = _change(con, maker_id, hit, reading(con, maker_id, hit)[1] - rng.uniform(*DURABILITY_LOSS), f"cost of {NAMES[key]}")
+            if worse["after"] != worse["before"]:
+                note = changes[0]["note"] = f"cost {NAMES[hit]}"
+                changes.append(worse)
+    else:
+        scale = 100 / RESEARCH_FULL if target == REGS else 1 / (10 if key == ELECTRIC else score_per_point(*key))
+        before = research(con, maker_id, project["For"], key) * scale
+        _add_research(con, maker_id, project["For"], key, gain)
+        after = before + gain * scale
     con.execute("UPDATE F1Mod_EngineProjects SET Status = 'done', EndDay = ?, Before = ?, After = ?, Note = ? WHERE ProjectID = ?",
-                (day, shown, after, note, project["ProjectID"]))
-    return [{"part_type": part_type, "stat": stat, "label": STAT_NAMES[(part_type, stat)], "before": shown, "after": after, "note": note}, *extra]
+                (day, round(before, 2), round(after, 2), note, project["ProjectID"]))
+    return changes
 
 
-def _rival_starts(con: sqlite3.Connection, maker_id: int, day: int, rng: random.Random) -> None:
+def _overhaul_plan(con: sqlite3.Connection, season: int, focus: str, rng: random.Random) -> list[dict]:
+    """Everyone's new engine. Most of the change is in the focus, and there research matters most."""
+    everyone, traits = makers(con), get_traits(con)
+    average = {k: sum(reading(con, m, k)[1] for m, _, _ in everyone) / len(everyone) for k in STATS}
+    known = {k: sum(research(con, m, season, k) for m, _, _ in everyone) / len(everyone) for k in STATS}
+    new: dict[int, dict] = {}
+    for maker_id, _, _ in everyone:
+        t, scores = traits[maker_id], {}
+        for key in STATS:
+            inside = key in FOCUS_STATS[focus]
+            weight, old = OVERHAUL_WEIGHT[inside], reading(con, maker_id, key)[1]
+            score = average[key] + OVERHAUL_KEEP[inside] * (old - average[key]) + rng.gauss(0, OVERHAUL_LUCK * weight)
+            score += (research(con, maker_id, season, key) - known[key]) * OVERHAUL_RESEARCH[inside] + (t["RnD"] - 5.5) * OVERHAUL_RND * weight
+            if key not in PERFORMANCE:  # new engines break more, and most where the rules changed most
+                score -= rng.uniform(*OVERHAUL_WEAR) * weight
+            scores[key] = score
+        new[maker_id] = scores
+    level = sum(s[ELECTRIC] for s in new.values()) / len(new)
+    plan = []
+    for maker_id, name, _ in everyone:
+        scores = new[maker_id]
+        for key, share in ELECTRIC_TO.items():
+            scores[key] += (scores[ELECTRIC] - level) * share
+        con.execute("INSERT OR REPLACE INTO F1Mod_ElectricPower VALUES (?, ?)", (maker_id, max(SCORE_LIMIT[0], min(SCORE_LIMIT[1], scores[ELECTRIC]))))
+        plan.append({"maker_id": maker_id, "name": name, "changes": [_change(con, maker_id, k, scores[k], "new regulations") for k in DEV_STATS]})
+    return plan
+
+
+def _new_season(con: sqlite3.Connection, season: int, day: int, rng: random.Random) -> tuple[list[dict], int]:
+    """What happens to the engines when a season starts. Returns (summary groups, money back to the player)."""
+    name, focus = rules.rule(con, season)
+    mine, groups, back, everyone = player_maker(con), [], 0, makers(con)
+    running = _rows(con, "Status = 'running'")
+    if name == rules.OVERHAUL:
+        for p in running:
+            if p["Target"] == REGS and p["For"] == season:  # what's been done so far still counts
+                _finish(con, p, season - 1, day, races_done(con, p, day) / p["Races"])
+            elif p["Target"] != REGS:
+                _stop(con, p, p["Cost"], day, "the old engine is finished with")
+                back += p["Cost"] if p["ManufacturerID"] == mine else 0
+        groups += development._apply_plan(con, _overhaul_plan(con, season, focus, rng), day)
+        groups.append({"heading": f"{season} overhaul", "changes": [f"Every manufacturer has a new engine. The focus was {rules.FOCUS[focus]}"]})
+    else:
+        for p in running:
+            if p["Target"] == NEXT and p["For"] == season:  # not ready in time: the work done so far goes on the car
+                _finish(con, p, season - 1, day, races_done(con, p, day) / p["Races"])
+        for maker_id, maker, _ in everyone:
+            changes = []
+            for key in (ELECTRIC, *DEV_STATS):  # first, because it moves power and fuel
+                points = research(con, maker_id, season, key)
+                if not points:
+                    continue
+                score = reading(con, maker_id, key)[1] + points
+                changes += _electric_moves(con, maker_id, score) if key == ELECTRIC else [_change(con, maker_id, key, score, "worked on last season")]
+                if key == ELECTRIC and changes:
+                    groups += development._apply_plan(con, [{"maker_id": maker_id, "name": maker, "changes": changes}], day)
+                    changes = []
+            if changes:
+                groups += development._apply_plan(con, [{"maker_id": maker_id, "name": maker, "changes": changes}], day)
+    for maker_id, _, masters in everyone:
+        for team_id, _ in development._customers(con, maker_id):
+            development._copy_to_customer(con, masters, team_id)
+    con.execute("DELETE FROM F1Mod_EngineResearch WHERE Season <= ?", (season,))
+    _check_upgrades(con, season)
+    _set(con, "EngineSeason", season)
+    return groups, back
+
+
+def _rival_starts(con: sqlite3.Connection, maker_id: int, day: int, season: int, rng: random.Random) -> None:
     """A rival starts a project on every free part it can afford, spreading its money over the season."""
-    traits, season = get_traits(con)[maker_id], game_date(day).year
-    era = era_for(con, season)
+    traits = get_traits(con)[maker_id]
     done, total = con.execute("SELECT SUM(Day <= ?), COUNT(*) FROM Races WHERE SeasonID = ?", (day, season)).fetchone()
-    budget = cap(con, season) * (0.5 + 0.05 * traits["Budget"])
-    allowed = budget * min(1.0, ((done or 0) / total if total else 0) + 0.3)
-    busy = {p["PartType"] for p in _rows(con, "ManufacturerID = ? AND Status = 'running'", (maker_id,))}
-    for part_type in PARTS:
-        choices = [s for p, s in DEV_STATS if p == part_type and not blocked(con, maker_id, p, s, era)]
-        if part_type in busy or not choices:
+    progress = (done or 0) / total if total else 0
+    allowed = cap(con, season) * (0.5 + 0.05 * traits["Budget"]) * min(1.0, progress + 0.3)
+    busy = {(p["Target"], p["PartType"]) for p in _rows(con, "ManufacturerID = ? AND Status = 'running'", (maker_id,))}
+    overhaul = target_season(con, REGS, season)
+    first = REGS if overhaul and rng.random() < (0.75 if overhaul == season + 1 else 0.5) else NOW  # the closer it is, the more it matters
+    for target in dict.fromkeys((first, NOW, REGS, NEXT)):
+        if closed(con, target, season) or (target == NEXT and progress < 0.5):
             continue
-        design = dict((m, d) for m, _, d in makers(con))[maker_id][part_type]
-        stat = rng.choices(choices, [SCORE_LIMIT[1] - _stat(con, design, s)[1] for s in choices])[0]  # mostly what it's worst at
-        push = rng.choices(list(PUSHES), [11 - traits["Risk"], 8, traits["Risk"]])[0]
-        for option in dict.fromkeys((push, "normal", "safe")):
-            if spent(con, maker_id, season) + cost(part_type, option) <= allowed:
-                _start(con, maker_id, part_type, stat, option, day, rng.randrange(2**31))
-                break
+        for part_type in PARTS:
+            keys = [k for k in STATS if k[0] == part_type and not blocked(con, maker_id, k, target, season)]
+            if target != REGS:
+                used, limit = upgrades(con, maker_id, season)
+                keys = [k for k in keys if k not in PERFORMANCE or used < limit]
+            if (target, part_type) in busy or not keys:
+                continue
+            if target == REGS:
+                focus = FOCUS_STATS[rules.rule(con, overhaul)[1]]
+                weights = [(4 if k in focus else 1) * (RESEARCH_FULL * 1.05 - research(con, maker_id, overhaul, k)) for k in keys]
+            else:
+                weights = [max(1, SCORE_LIMIT[1] - reading(con, maker_id, k)[1]) for k in keys]  # mostly what it's worst at
+            key = rng.choices(keys, weights)[0]
+            push = rng.choices(list(PUSHES), [11 - traits["Risk"], 8, traits["Risk"]])[0]
+            for option in dict.fromkeys((push, "normal", "safe")):
+                if spent(con, maker_id, season) + cost(part_type, option) <= allowed:
+                    _start(con, maker_id, key, option, target, day, rng.randrange(2**31))
+                    break
 
 
 def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
-    """Work through every race since last time: upgrades arrive, projects finish and rivals start new ones."""
+    """Work through every race since last time: upgrades arrive, projects finish, rivals start new ones and seasons change."""
+    if starts_itself(con):
+        turn_on(con)
     if not is_on(con):
         return []
     _tables(con)
-    rng, mine, groups, arrived, bill = random.Random(seed), player_maker(con), [], {}, 0
+    rng, mine, arrived, bill = random.Random(seed), player_maker(con), {}, 0
     names = {m: n for m, n, _ in makers(con)}
-    if development.reset_due(con):
-        for p in _rows(con, "Status = 'running'"):  # work on the old engine is worth nothing now
-            con.execute("UPDATE F1Mod_EngineProjects SET Status = 'cancelled', Cost = 0, EndDay = ? WHERE ProjectID = ?", (_today(con), p["ProjectID"]))
-            bill -= p["Cost"] if p["ManufacturerID"] == mine else 0
-        groups += development.apply_reset(con, rng.randrange(2**31))
-        _set(con, "EngineRivalsStarted", "")
     first = not _setting(con, "EngineRivalsStarted")
     start = int(_setting(con, "EngineProjectsDay") or _today(con))
-    for day in ([start] if first else []) + _steps(con):
-        era = era_for(con, game_date(day).year)
-        if day > start or not first:
-            for maker_id, name, masters in makers(con):  # customers get what their supplier had before this race
+    current = _reached(con)
+    if first:
+        _check_upgrades(con, current)
+    groups, back = _stop_frozen(con, current, start)
+    bill -= back
+    steps = _steps(con)
+    for day, season in ([(start, current)] if first else []) + steps:
+        while current < season:
+            current += 1
+            more, back = _new_season(con, current, day, rng)
+            groups, bill = groups + more, bill - back
+        name = rules.rule(con, season)[0]
+        if day > start:
+            for maker_id, maker, masters in makers(con):  # customers get what their supplier had before this race
                 for team_id, team in development._customers(con, maker_id):
-                    if development._copy_to_customer(con, masters, team_id):
-                        arrived[team] = name
+                    if name != rules.LOCKED and development._copy_to_customer(con, masters, team_id):
+                        arrived[team] = maker
+            if con.execute("SELECT COUNT(*) FROM Races WHERE State = 2 AND SeasonID = ? AND Day <= ?", (season, day)).fetchone()[0] in CHECK_AFTER:
+                _check_upgrades(con, season)
+        more, back = _stop_frozen(con, season, day)
+        groups, bill = groups + more, bill - back
         for p in _rows(con, "Status = 'running'"):
             maker_id = p["ManufacturerID"]
-            if era == "freeze" and (p["PartType"], p["PartStat"]) in PERFORMANCE_STATS:
-                con.execute("UPDATE F1Mod_EngineProjects SET Status = 'cancelled', Cost = 0, EndDay = ?, Note = 'stopped by the freeze' WHERE ProjectID = ?", (day, p["ProjectID"]))
-                bill -= p["Cost"] if maker_id == mine else 0
-                groups.append({"heading": names[maker_id], "changes": [f"{_name(p)} stopped by the engine freeze, money returned"]})
-            elif races_done(con, p, day) >= p["Races"]:
-                changes = _finish(con, p, era, day)
-                groups += development._apply_plan(con, [{"maker_id": maker_id, "name": names[maker_id], "changes": changes}], day)
+            if races_done(con, p, day) >= p["Races"]:
+                changes = _finish(con, p, season, day)
+                if changes:
+                    groups += development._apply_plan(con, [{"maker_id": maker_id, "name": names[maker_id], "changes": changes}], day)
+                elif maker_id == mine:
+                    groups.append({"heading": names[maker_id], "changes": [f"Finished: {_name(p)}"]})
         for maker_id in names:
             if maker_id != mine:
-                _rival_starts(con, maker_id, day, rng)
+                _rival_starts(con, maker_id, day, season, rng)
+    while current < _season(con):
+        current += 1
+        more, back = _new_season(con, current, _today(con), rng)
+        groups, bill = groups + more, bill - back
+    more, back = _stop_frozen(con, current, _today(con))
+    groups, bill = groups + more, bill - back
+    _set(con, "EngineSeason", current)
+    match_editor(con)
     _set(con, "EngineRivalsStarted", 1)
-    _set(con, "EngineProjectsDay", max([start, *_steps(con)]))
+    _set(con, "EngineProjectsDay", max([start, *(d for d, _ in steps)]))
     if arrived:
         groups.append({"heading": "Customer teams", "changes": [f"{team} now has {name}'s latest engine" for team, name in arrived.items()]})
     paid = _pay(con, bill)
@@ -366,39 +670,47 @@ def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
 
 # ---- what the pages show ----
 
-def view(con: sqlite3.Connection) -> dict:
-    today, season = _today(con), con.execute("SELECT CurrentSeason FROM Player_State").fetchone()[0]
-    mine, era = player_maker(con), era_for(con, season)
-    team = con.execute("SELECT TeamID FROM Player").fetchone()[0]
-    balance = con.execute("SELECT Balance FROM Finance_TeamBalance WHERE TeamID = ?", (team,)).fetchone()
-    parts = []
-    for part_type, label in PARTS.items() if mine is not None else ():
-        running = _rows(con, "ManufacturerID = ? AND PartType = ? AND Status = 'running'", (mine, part_type))
-        stats = []
-        for p, s in DEV_STATS:
-            if p != part_type:
-                continue
-            why = blocked(con, mine, p, s, era)
-            current = _stat(con, dict((m, d) for m, _, d in makers(con))[mine][p], s)
-            stats.append({"stat": s, "key": STAT_NAMES[(p, s)], "value": round(current[0], 1) if current else None, "blocked": why,
-                          "gain": {} if why else {push: expected(con, mine, p, s, push, era) for push in PUSHES}})
-        project = None
-        if running:
-            p = running[0]
+def _part_view(con: sqlite3.Connection, mine: int, part_type: int, target: str, season: int, today: int) -> dict:
+    stats, project = [], None
+    for key in STATS:
+        if key[0] != part_type:
+            continue
+        why, current = blocked(con, mine, key, target, season), reading(con, mine, key)
+        value = current[0] if current else None
+        if target == REGS and not why.startswith("No overhaul"):
+            value = research(con, mine, target_season(con, REGS, season), key) / RESEARCH_FULL * 100
+        stats.append({"stat": key[1], "key": NAMES[key], "value": None if value is None else round(value, 1), "blocked": why, "upgrade": target != REGS and key in PERFORMANCE,
+                      "gain": {} if why else {push: expected(con, mine, key, push, target, season) for push in PUSHES}})
+    for p in _rows(con, "ManufacturerID = ? AND PartType = ? AND Status = 'running'", (mine, part_type)):
+        if p["Target"] == target:
             done = races_done(con, p, today)
             project = {"id": p["ProjectID"], "stat": p["PartStat"], "push": PUSHES[p["Push"]][0], "done": done, "needed": p["Races"], "cost": p["Cost"],
                        "refund": refund(con, p), "ready": done >= p["Races"]}
-        parts.append({"part": part_type, "label": label, "stats": stats, "project": project, "cost": {push: cost(part_type, push) for push in PUSHES}})
+    return {"part": part_type, "label": PARTS[part_type], "stats": stats, "project": project, "cost": {push: cost(part_type, push) for push in PUSHES}}
+
+
+def view(con: sqlite3.Connection) -> dict:
+    today, season, mine = _today(con), _season(con), player_maker(con)
+    team = con.execute("SELECT TeamID FROM Player").fetchone()[0]
+    balance = con.execute("SELECT Balance FROM Finance_TeamBalance WHERE TeamID = ?", (team,)).fetchone()
+    overhaul, gaps = target_season(con, REGS, season), behind(con)
+    labels = {NOW: f"{season} engine", NEXT: f"{season + 1} engine", REGS: f"{overhaul} new engine" if overhaul else "New engine"}
+    targets = [{"key": t, "label": labels[t], "closed": closed(con, t, season),
+                "parts": [_part_view(con, mine, p, t, season, today) for p in PARTS] if mine is not None and not closed(con, t, season) else []} for t in (NOW, NEXT, REGS)
+               if t != NEXT or overhaul != season + 1]
     everyone = []
     for maker_id, name, _ in makers(con):
         rows = _rows(con, "ManufacturerID = ?", (maker_id,))
         finished = sorted((p for p in rows if p["Status"] == "done"), key=lambda p: (p["EndDay"], p["ProjectID"]))[-3:][::-1]
-        everyone.append({"name": name, "yours": maker_id == mine, "spent": spent(con, maker_id, season),
-                         "running": [STAT_NAMES[(p["PartType"], p["PartStat"])] for p in rows if p["Status"] == "running"],
-                         "latest": [{"key": STAT_NAMES[(p["PartType"], p["PartStat"])], "change": round(p["After"] - p["Before"], 1), "note": p["Note"] or "",
-                                     "date": f"{game_date(p['EndDay']):%d %b}".lstrip("0")} for p in finished]})
-    rules = [{"season": r["season"], "era": None if r["era_secret"] else r["era"], "label": "Secret" if r["era_secret"] else _era(r["era"]),
-              "set": bool(r["set"]), "current": r["season"] == season} for r in development.timeline(con)[:6]]
-    return {"on": is_on(con), "season": season, "cap": cap(con), "cap_real": not _setting(con, "EngineCostCap"), "cap_next": cap(con, season + 1), "cap_limits": CAP_LIMITS, "balance": balance[0] if balance else None, "parts": parts, "everyone": everyone,
+        used, allowed = upgrades(con, maker_id, season)
+        everyone.append({"name": name, "yours": maker_id == mine, "spent": spent(con, maker_id, season), "used": used, "allowed": allowed,
+                         "index": round(index(con, maker_id), 1), "behind": round(gaps[maker_id] * 100, 1),
+                         "research": round(sum(research(con, maker_id, overhaul, k) for k in STATS) / len(STATS) / RESEARCH_FULL * 100) if overhaul else None,
+                         "running": [NAMES[p["Key"]] + ("" if p["Target"] == NOW else f" ({p['For']})") for p in rows if p["Status"] == "running"],
+                         "latest": [{"key": NAMES[p["Key"]] + ("" if p["Target"] == NOW else f" ({p['For']})"), "change": round(p["After"] - p["Before"], 1),
+                                     "unit": "%" if p["Target"] == REGS else "", "note": p["Note"] or "", "date": f"{game_date(p['EndDay']):%d %b}".lstrip("0")} for p in finished]})
+    return {"on": is_on(con), "automatic": is_on(con) or starts_itself(con), "season": season, "cap": cap(con), "cap_real": not _setting(con, "EngineCostCap"), "cap_next": cap(con, season + 1), "cap_limits": CAP_LIMITS,
+            "balance": balance[0] if balance else None, "targets": targets, "everyone": everyone, "overhaul": overhaul, "locked": rules.rule(con, season)[0] == rules.LOCKED,
             "pushes": [{"key": k, "label": v[0], "races": v[1], "risk": round(v[4] * 100)} for k, v in PUSHES.items()],
-            "rules": rules, "eras": [{"key": k, "label": _era(k), "help": ERAS[k][1]} for k in ("freeze", "minor", "development", "catchup", "newregs")]}
+            "calendar": rules.calendar(con, today), "rules": [{"key": k, "label": rules.RULES[k][0], "help": rules.RULES[k][1]} for k in (rules.SAME, rules.MINOR, rules.FREEZE, rules.OVERHAUL)],
+            "focus": [{"key": k, "label": v} for k, v in rules.FOCUS.items()]}

@@ -201,6 +201,26 @@ def move_stat(con: sqlite3.Connection, design: int, part_type: int, stat: int, n
                 (new, old_score + score_per_point(part_type, stat) * (new - old_unit), design, stat))
 
 
+def match_editor(con: sqlite3.Connection, team_id: int | None = None) -> None:
+    """Keep f1dbeditor.com's own copy of the engines the same as the real ones.
+
+    A save made with that editor holds a trigger that, on the first day of every season, overwrites every car's engine
+    with the copy in Custom_Engines_Stats. Left alone, it would undo a season of development. It reads the ERS from the
+    design after the gearbox's, so the two are stored the other way round. Engines added with the editor are left alone.
+    Pass a team to also move it to its current supplier in the editor's list.
+    """
+    tables = {n for (n,) in con.execute("SELECT name FROM sqlite_master WHERE name IN ('Custom_Engines_Stats', 'Custom_Engine_Allocations')")}
+    if "Custom_Engines_Stats" in tables:
+        for engine, ers, gearbox in con.execute("SELECT EngineDesignID, ErsDesignID, GearboxDesignID FROM Parts_Enum_EngineManufacturers").fetchall():
+            for master, copy in ((engine, engine), (ers, engine + 2), (gearbox, engine + 1)):
+                con.execute("UPDATE Custom_Engines_Stats SET unitValue = s.UnitValue, Value = s.Value FROM Parts_Designs_StatValues s "
+                            "WHERE Custom_Engines_Stats.engineId = ? AND Custom_Engines_Stats.designId = ? AND s.DesignID = ? AND s.PartStat = Custom_Engines_Stats.partStat", (engine, copy, master))
+    if team_id is not None and "Custom_Engine_Allocations" in tables:
+        con.execute("UPDATE Custom_Engine_Allocations SET engineId = m.EngineDesignID FROM Parts_TeamHistory h JOIN Parts_Enum_EngineManufacturers m "
+                    "ON m.Value = h.EngineManufacturer WHERE h.TeamID = ? AND h.SeasonID = ? AND Custom_Engine_Allocations.teamId = h.TeamID",
+                    (team_id, _current_season(con)))
+
+
 def set_engine_stats(con: sqlite3.Connection, maker_id: int, stats: dict[tuple[int, int], float]) -> list[str]:
     """Change an engine manufacturer's stats, for the works team and every customer team.
 
@@ -244,6 +264,8 @@ def set_engine_stats(con: sqlite3.Connection, maker_id: int, stats: dict[tuple[i
                             "AND PartStat = ?", (*new_value, row[0], stat))
                 copies += 1
         summary.append(f"{label}: {old[0]:g} → {shown:g} ({copies} customer team{'s' if copies != 1 else ''} too)")
+    if summary:
+        match_editor(con)
     return summary
 
 
@@ -290,6 +312,7 @@ def set_supplier(con: sqlite3.Connection, team_id: int, maker_id: int) -> list[s
         summary = [f"{season} supplier stays {maker_name}"]
     else:
         summary = [f"{season} supplier: {old[0] if old else 'none'} → {maker_name}"]
+    match_editor(con, team_id)
 
     paid = con.execute("UPDATE Parts_EnginePurchase_MonthlyPayments SET EngineManufacturerID = ? WHERE TeamID = ?",
                        (maker_id, team_id)).rowcount

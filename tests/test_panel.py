@@ -592,6 +592,7 @@ class EditPageTests(unittest.TestCase):
                                    "AND PartStat = 10"), 95)  # Ferrari untouched
 
     def test_development_run_saves_what_the_preview_showed(self):
+        self.manual()
         page = self.client.get("/s/save12/development").get_data(as_text=True)
         self.assertIn("3 races finished this season", page)
         values = form_values(page)
@@ -610,7 +611,26 @@ class EditPageTests(unittest.TestCase):
             self.assertEqual(development.races_since_last_run(con)[0], 0)
         self.assertIn("Run 1", self.client.get("/s/save12/development").get_data(as_text=True))
 
+    def manual(self):
+        """Engine projects turned off, which is when development and eras are run from the panel."""
+        save = self.Save.load(self.slot)
+        with save.edit() as con:
+            con.execute("CREATE TABLE IF NOT EXISTS F1Mod_Settings (Key TEXT PRIMARY KEY, Value TEXT)")
+            con.execute("INSERT OR REPLACE INTO F1Mod_Settings VALUES ('EngineProjects', '0')")
+        self.slot.unlink()  # saves are never overwritten
+        save.write(self.slot)
+
+    def test_the_manual_controls_make_way_for_the_rules_calendar(self):
+        page = self.client.get("/s/save12/development").get_data(as_text=True)
+        self.assertIn("Engine rules by season", page)
+        self.assertNotIn("development/run", page)
+        self.manual()
+        page = self.client.get("/s/save12/development").get_data(as_text=True)
+        self.assertNotIn("Engine rules by season", page)
+        self.assertIn("development/run", page)
+
     def test_era_edit_and_reset_from_the_page(self):
+        self.manual()
         out = self.submit("development", **{"era-2025": "newregs"})
         self.assertIn("2025: carry on → New regulations", out)
         page = self.client.get("/s/save12/development").get_data(as_text=True)
@@ -623,6 +643,7 @@ class EditPageTests(unittest.TestCase):
         self.assertIn("development/run", self.client.get("/s/save12/development").get_data(as_text=True))
 
     def test_new_regs_options_from_the_page(self):
+        self.manual()
         out = self.submit("development", **{"era-2027": "newregs", "regs-2027-focus": "efficiency",
                                             "regs-2027-favoured": "2", "regs-2027-prepared": ["1"]})
         self.assertIn("2027 new regulations focus: Balanced → Efficiency", out)

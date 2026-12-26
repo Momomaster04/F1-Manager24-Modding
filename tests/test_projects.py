@@ -6,10 +6,11 @@ import tempfile
 import time
 import unittest
 import zlib
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from f1mod import development, projects
+from f1mod import development, projects, rules
 from f1mod.archive import Archive
 from f1mod.panel import apply_changes, autopilot, create_app, list_saves
 from f1mod.queries import career_id
@@ -19,12 +20,20 @@ from test_panel import open_db
 POWER, ERS, GEARBOX = (0, 10), (1, 15), (2, 15)
 
 
-def career(races: int = 12) -> sqlite3.Connection:
-    """The test career, run by Renault's works team, with races to come this season."""
+def serial(year: int, month: int, day: int) -> int:
+    """A date the way the game counts days."""
+    return (date(year, month, day) - date(2025, 8, 4)).days + 45873
+
+
+def career(races: int = 12, season: int = 2027) -> sqlite3.Connection:
+    """The test career in March of a season, run by Renault's works team, with races to come."""
     con = open_db()
     con.executescript("DROP TABLE IF EXISTS Finance_Transactions; CREATE TABLE IF NOT EXISTS Save_Weekend (ID INTEGER); DELETE FROM Races; CREATE TABLE Finance_Transactions "
                       "(TeamID INTEGER, Day INTEGER, Value INTEGER, TransactionType INTEGER, Reference INTEGER, AffectsCostCap INTEGER);")
-    day, season = con.execute("SELECT Day, CurrentSeason FROM Player_State").fetchone()
+    day, old = serial(season, 3, 1), con.execute("SELECT CurrentSeason FROM Player_State").fetchone()[0]
+    con.execute("UPDATE Player_State SET Day = ?, CurrentSeason = ?", (day, season))
+    if season != old:
+        con.execute("INSERT INTO Parts_TeamHistory (SeasonID, TeamID, EngineManufacturer) SELECT ?, TeamID, EngineManufacturer FROM Parts_TeamHistory WHERE SeasonID = ?", (season, old))
     works = con.execute("SELECT TeamID FROM Parts_Enum_EngineManufacturers WHERE Name = 'Renault'").fetchone()[0]
     con.execute("UPDATE Player SET TeamID = ?", (works,))
     con.execute("DELETE FROM Finance_TeamBalance WHERE TeamID = ?", (works,))
@@ -41,8 +50,15 @@ def race(con: sqlite3.Connection, count: int = 1) -> None:
         con.execute("UPDATE Player_State SET Day = ?", (day + 1,))
 
 
-def start(part=0, stat=10, push="safe", day=0, seed=1) -> dict:
-    return {"kind": "start", "part": part, "stat": stat, "push": push, "day": day or 10**6, "seed": seed}
+def new_season(con: sqlite3.Connection) -> int:
+    season = con.execute("SELECT CurrentSeason FROM Player_State").fetchone()[0] + 1
+    con.execute("UPDATE Player_State SET CurrentSeason = ?, Day = ?", (season, serial(season, 1, 5)))
+    con.execute("INSERT INTO Parts_TeamHistory (SeasonID, TeamID, EngineManufacturer) SELECT ?, TeamID, EngineManufacturer FROM Parts_TeamHistory WHERE SeasonID = ?", (season, season - 1))
+    return season
+
+
+def start(part=0, stat=10, push="safe", day=0, seed=1, target="now") -> dict:
+    return {"kind": "start", "target": target, "part": part, "stat": stat, "push": push, "day": day or 10**6, "seed": seed}
 
 
 class ProjectTests(unittest.TestCase):
@@ -54,6 +70,12 @@ class ProjectTests(unittest.TestCase):
     def stat(self, key, maker=None):
         design = dict((m, d) for m, _, d in development.makers(self.con))[maker or self.mine][key[0]]
         return development._stat(self.con, design, key[1])[0]
+
+    def part(self, number, target="now"):
+        return next(t for t in projects.view(self.con)["targets"] if t["key"] == target)["parts"][number]
+
+    def engines(self):
+        return {(m, k): projects.reading(self.con, m, k) for m, _, _ in development.makers(self.con) for k in projects.STATS}
 
     def balance(self):
         return projects.view(self.con)["balance"]
@@ -69,7 +91,7 @@ class ProjectTests(unittest.TestCase):
         race(self.con)
         projects.advance(self.con, 1)
         self.assertGreater(self.stat(POWER), before)
-        self.assertEqual(projects.view(self.con)["parts"][0]["project"], None)
+        self.assertEqual(self.part(0)["project"], None)
 
     def test_races_played_in_one_go_or_one_by_one_finish_the_same_project(self):
         other = career()
@@ -85,7 +107,7 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(self.con.execute(row, (self.mine,)).fetchall(), other.execute(row, (self.mine,)).fetchall())
 
     def test_results_stay_within_what_the_page_promised_most_of_the_time(self):
-        low, high = projects.expected(self.con, self.mine, *POWER, "safe", "development")
+        low, high = projects.expected(self.con, self.mine, POWER, "safe", "now", 2027)
         inside, before = 0, self.stat(POWER)
         for seed in range(100):
             self.con.execute("SAVEPOINT t")
@@ -141,38 +163,134 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(self.balance(), 47_500_000)
         self.assertEqual(projects.spent(self.con, self.mine, projects.view(self.con)["season"]), 2_500_000)
 
-    def test_a_freeze_stops_performance_work_and_returns_the_money(self):
-        projects.apply_choices(self.con, [start(), start(part=1, stat=15)])
-        season = projects.view(self.con)["season"]
-        projects.apply_choices(self.con, [{"kind": "era", "season": season, "era": "freeze"}])
-        self.assertEqual(projects.apply_choices(self.con, [start(part=0, stat=6)])[0], [])
-        race(self.con)
-        projects.advance(self.con, 1)
-        view = projects.view(self.con)
-        self.assertIsNone(view["parts"][0]["project"])
-        self.assertIsNotNone(view["parts"][1]["project"])
-        self.assertEqual(self.balance(), 50_000_000 - projects.cost(1, "safe"))
+    def test_engines_cant_change_before_2026_but_the_new_one_can_be_researched(self):
+        con = self.con = career(24, 2024)
+        self.addCleanup(con.close)
+        self.assertTrue(projects.due(con))  # new careers follow the calendar without being asked
+        projects.advance(con, 1)
+        before = self.engines()
+        for target in ("now", "next"):
+            self.assertIn("frozen", projects.apply_choices(con, [start(target=target)])[1][0])
+        self.assertEqual(projects.apply_choices(con, [start(target="regs"), start(part=1, stat=90, target="regs")])[1], [])
+        for _ in range(24):
+            race(con)
+            projects.advance(con, 2)
+        self.assertEqual(self.engines(), before)
+        self.assertGreater(projects.research(con, self.mine, 2026, POWER), 0)
 
-    def test_minor_changes_mean_smaller_gains(self):
-        normal, minor = (projects._mean_gain(self.con, self.mine, *POWER, "normal", era)[0] for era in ("development", "minor"))
-        self.assertAlmostEqual(minor, normal * 0.6)
-
-    def test_an_overhaul_waits_for_a_new_season_then_gives_everyone_a_new_engine(self):
-        season = projects.view(self.con)["season"]
-        self.assertEqual(len(projects.apply_choices(self.con, [{"kind": "era", "season": season, "era": "newregs"}])[1]), 1)
-        projects.apply_choices(self.con, [start(), {"kind": "era", "season": season + 1, "era": "newregs"}])
-        self.con.execute("UPDATE Player_State SET CurrentSeason = CurrentSeason + 1, Day = Day + 365")
-        self.con.execute("INSERT INTO Parts_TeamHistory SELECT SeasonID + 1, TeamID, EngineManufacturer FROM Parts_TeamHistory WHERE SeasonID = ?", (season,))
+    def test_projects_running_from_before_the_freeze_are_stopped_and_refunded(self):
+        with mock.patch.object(rules, "FIRST_OVERHAUL", 2020):
+            projects.apply_choices(self.con, [start()])
+        self.con.execute("UPDATE Player_State SET CurrentSeason = 2025, Day = ?", (serial(2025, 8, 4),))
+        self.con.execute("UPDATE F1Mod_Settings SET Value = '2025' WHERE Key = 'EngineSeason'")
+        self.con.execute("UPDATE F1Mod_Settings SET Value = ? WHERE Key = 'EngineProjectsDay'", (serial(2025, 8, 4),))
+        self.assertTrue(projects.due(self.con))
         projects.advance(self.con, 1)
-        self.assertFalse(development.reset_due(self.con))
-        self.assertEqual(self.balance(), 50_000_000)  # work on the old engine is refunded
-        self.assertEqual(self.con.execute("SELECT DISTINCT Note FROM F1Mod_DevelopmentLog").fetchall(), [("new regulations",)])
+        self.assertEqual(self.balance(), 50_000_000)
+        self.assertEqual(projects.advance(self.con, 1), [])
+
+    def test_a_freeze_allows_reliability_only(self):
+        projects.apply_choices(self.con, [start(), {"kind": "rule", "season": 2028, "rule": "freeze", "day": 10**6}])
+        new_season(self.con)
+        projects.advance(self.con, 1)
+        self.assertEqual(self.balance(), 50_000_000)
+        self.assertIn("Frozen", projects.apply_choices(self.con, [start()])[1][0])
+        self.assertEqual(projects.apply_choices(self.con, [start(part=1, stat=15)])[1], [])
+
+    def test_work_on_next_seasons_engine_arrives_with_the_season(self):
+        projects.apply_choices(self.con, [start(target="next"), start(part=2, stat=15, target="next", push="aggressive")])
+        before = self.stat(POWER)
+        race(self.con, 3)
+        projects.advance(self.con, 1)
+        self.assertEqual(self.stat(POWER), before)
+        new_season(self.con)
+        projects.advance(self.con, 1)
+        self.assertGreater(self.stat(POWER), before)
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM F1Mod_EngineProjects WHERE ManufacturerID = ? AND Status = 'running'", (self.mine,)).fetchone(), (0,))
+
+    def test_minor_changes_help_their_own_area_and_give_an_extra_upgrade(self):
+        gain = lambda key: projects._mean_gain(self.con, self.mine, key, "normal", "next", 2027)[0]
+        before = [gain(POWER), gain((0, 14))]
+        projects.apply_choices(self.con, [{"kind": "rule", "season": 2028, "rule": "minor", "focus": "power", "day": 10**6}])
+        self.assertAlmostEqual(gain(POWER), before[0] * projects.FOCUS_GAIN)
+        self.assertAlmostEqual(gain((0, 14)), before[1])
+        allowed = projects._earned(self.con, 2027)
+        self.assertEqual(projects._earned(self.con, 2028), {m: n + 1 for m, n in allowed.items()})
+
+    def test_further_behind_means_more_upgrades_and_they_run_out(self):
+        gaps, allowed = projects.behind(self.con), projects._earned(self.con, 2027)
+        self.assertEqual(allowed[min(gaps, key=gaps.get)], 3)
+        self.assertEqual(sorted(allowed, key=gaps.get), sorted(allowed, key=lambda m: (allowed[m], gaps[m])))
+        projects.apply_choices(self.con, [start()])
+        self.con.execute("INSERT OR REPLACE INTO F1Mod_EngineUpgrades VALUES (2027, ?, 1)", (self.mine,))
+        self.assertIn("upgrades", projects.apply_choices(self.con, [start(part=1, stat=90)])[1][0])
+        self.assertEqual(projects.apply_choices(self.con, [start(part=1, stat=15)])[1], [])  # reliability isn't limited
+
+    def test_electric_power_moves_the_engines_own_power(self):
+        projects.apply_choices(self.con, [start(part=1, stat=90)])
+        before = self.stat(POWER)
+        race(self.con, 3)
+        projects.advance(self.con, 1)
+        self.assertGreater(projects.electric(self.con, self.mine), projects.ELECTRIC_START)
+        self.assertGreater(self.stat(POWER), before)
+
+    def test_an_announced_overhaul_gives_everyone_a_new_engine_and_research_pays_off(self):
+        season = new_season(self.con)
+        self.assertIn("No overhaul", projects.apply_choices(self.con, [start(target="regs")])[1][0])
+        self.assertEqual(projects.apply_choices(self.con, [{"kind": "announce", "season": season + 2, "focus": "power", "day": 10**6}, start(target="regs")])[1], [])
+        average = lambda points: sum(self.overhauled(seed, points) for seed in range(30)) / 30
+        self.assertGreater(average(500), average(0) + 3)
+
+    def overhauled(self, seed, points):
+        self.con.execute("SAVEPOINT t")
+        projects._add_research(self.con, self.mine, 2030, POWER, points)
+        for _ in range(2):
+            new_season(self.con)
+        projects.advance(self.con, seed)
+        value = self.stat(POWER)
+        self.con.execute("ROLLBACK TO t")
+        return value
+
+    def test_a_save_from_before_seasons_were_noted_down_still_gets_its_overhaul(self):
+        con = self.con = career(0, 2025)
+        self.addCleanup(con.close)
+        projects.advance(con, 1)
+        con.execute("DELETE FROM F1Mod_Settings WHERE Key = 'EngineSeason'")
+        before = self.engines()
+        new_season(con)
+        self.assertTrue(projects.due(con))
+        projects.advance(con, 1)
+        self.assertNotEqual(self.engines(), before)
+        self.assertFalse(projects.due(con))
+
+    def test_calling_an_overhaul_off_refunds_its_research(self):
+        season = new_season(self.con)
+        announce = {"kind": "announce", "season": season + 2, "focus": "ers", "day": 10**6}
+        projects.apply_choices(self.con, [announce, start(target="regs")])
+        self.assertEqual(self.balance(), 45_000_000)
+        projects.apply_choices(self.con, [{**announce, "focus": None}])
+        self.assertEqual(self.balance(), 50_000_000)
+
+    def test_the_save_editors_yearly_copy_doesnt_undo_development(self):
+        self.con.executescript("""DROP TABLE IF EXISTS Custom_Engines_Stats; CREATE TABLE Custom_Engines_Stats (engineId INTEGER, designId INTEGER, partStat INTEGER, unitValue REAL, Value REAL);
+            INSERT INTO Custom_Engines_Stats SELECT m.EngineDesignID, s.DesignID, s.PartStat, s.UnitValue, s.Value FROM Parts_Enum_EngineManufacturers m
+            JOIN Parts_Designs_StatValues s ON s.DesignID IN (m.EngineDesignID, m.EngineDesignID + 1, m.EngineDesignID + 2);
+            INSERT INTO Custom_Engines_Stats VALUES (17, 17, 10, 67, 5);""")
+        projects.apply_choices(self.con, [start(), start(part=1, stat=15), start(part=2, stat=15)])
+        race(self.con, 3)
+        projects.advance(self.con, 1)
+        for _, _, (engine, ers, gearbox) in ((m, n, d.values()) for m, n, d in development.makers(self.con)):
+            for master, copy in ((engine, engine), (ers, engine + 2), (gearbox, engine + 1)):  # the editor reads these two the other way round
+                kept = dict(self.con.execute("SELECT partStat, unitValue FROM Custom_Engines_Stats WHERE engineId = ? AND designId = ?", (engine, copy)))
+                real = dict(self.con.execute("SELECT PartStat, UnitValue FROM Parts_Designs_StatValues WHERE DesignID = ?", (master,)))
+                self.assertEqual(kept, {k: real[k] for k in kept})
+        self.assertEqual(self.con.execute("SELECT unitValue FROM Custom_Engines_Stats WHERE engineId = 17").fetchone(), (67,))
 
     def test_customers_of_a_supplier_cant_develop(self):
         works = {t for t, in self.con.execute("SELECT TeamID FROM Parts_Enum_EngineManufacturers")}
         other = next(t for t, in self.con.execute("SELECT TeamID FROM Teams WHERE Formula = 1") if t not in works)
         self.con.execute("UPDATE Player SET TeamID = ?", (other,))
-        self.assertEqual(projects.view(self.con)["parts"], [])
+        self.assertEqual([t["parts"] for t in projects.view(self.con)["targets"]], [[], [], []])
         self.assertIn("works team", projects.apply_choices(self.con, [start()])[1][0])
 
     def test_nothing_happens_in_careers_that_dont_use_them(self):
@@ -192,6 +310,39 @@ class ProjectTests(unittest.TestCase):
         self.assertFalse(projects.due(self.con))
         projects.apply_choices(self.con, [start()])
         self.assertTrue(projects.due(self.con))
+
+
+class RulesTests(unittest.TestCase):
+    def setUp(self):
+        self.con = career(0)
+        self.addCleanup(self.con.close)
+
+    def test_the_first_years_are_fixed(self):
+        self.assertEqual([rules.rule(self.con, s) for s in (2024, 2025, 2026, 2027)], [("locked", None), ("locked", None), ("overhaul", "ers"), ("same", None)])
+        for season, today in ((2025, serial(2024, 4, 1)), (2026, serial(2025, 4, 1))):
+            with self.assertRaisesRegex(ValueError, "already settled"):
+                rules.set_rule(self.con, season, "freeze", None, today)
+
+    def test_overhauls_need_two_years_notice_and_four_years_between(self):
+        for season, today in ((2029, serial(2027, 4, 1)), (2030, serial(2028, 5, 1)), (2031, serial(2028, 4, 1)), (2029, serial(2028, 4, 1))):
+            with self.assertRaises(ValueError):
+                rules.announce(self.con, season, "power", today)
+        self.assertEqual(rules.earliest_overhaul(self.con, serial(2028, 4, 30)), 2030)
+        self.assertEqual(rules.earliest_overhaul(self.con, serial(2028, 5, 1)), 2031)  # missed 2028, so 2029 is the next chance
+        rules.announce(self.con, 2031, "fuel", serial(2029, 4, 30))
+        self.assertEqual(rules.next_overhaul(self.con, 2029), 2031)
+        self.assertEqual(rules.earliest_overhaul(self.con, serial(2029, 6, 1)), 2035)
+        with self.assertRaisesRegex(ValueError, "already settled"):
+            rules.set_rule(self.con, 2031, "freeze", None, serial(2030, 3, 1))
+
+    def test_next_seasons_rules_are_chosen_by_the_end_of_april(self):
+        self.assertEqual(rules.set_rule(self.con, 2028, "minor", "fuel", serial(2027, 4, 30)), ["2028 engine rules: No change → Minor changes (Fuel efficiency)"])
+        for season, name, focus, today in ((2028, "freeze", None, serial(2027, 5, 1)), (2029, "freeze", None, serial(2027, 4, 1)), (2028, "minor", None, serial(2027, 4, 1)),
+                                           (2028, "overhaul", "power", serial(2027, 4, 1))):
+            with self.assertRaises(ValueError):
+                rules.set_rule(self.con, season, name, focus, today)
+        rules.set_rule(self.con, 2028, "same", None, serial(2027, 4, 2))
+        self.assertEqual(rules.rule(self.con, 2028), ("same", None))
 
 
 def as_save(con: sqlite3.Connection) -> bytes:
@@ -234,7 +385,7 @@ class AutopilotTests(unittest.TestCase):
     def test_a_choice_shows_at_once_but_waits_for_the_game_to_close(self):
         file = (self.saves / "autosave.sav").read_bytes()
         reply = self.choose(kind="start", part=0, stat=10, push="normal").get_json()["programme"]
-        self.assertTrue(reply["parts"][0]["project"]["waiting"])
+        self.assertTrue(reply["targets"][0]["parts"][0]["project"]["waiting"])
         self.assertEqual((reply["balance"], len(reply["waiting"])), (40_000_000, 1))
         with mock.patch.object(autopilot, "game_running", return_value=True):
             self.assertEqual(self.run_once(check_game=True), [])
@@ -274,7 +425,7 @@ class AutopilotTests(unittest.TestCase):
         race(self.con, 3)
         self.write("autosave")
         self.assertEqual(self.run_once(), ["autosave"])
-        self.assertIsNone(self.programme()["parts"][0]["project"])
+        self.assertIsNone(self.programme()["targets"][0]["parts"][0]["project"])
 
     def test_it_can_be_undone_and_isnt_redone_by_itself(self):
         self.choose(kind="start", part=0, stat=10, push="normal")
@@ -297,7 +448,7 @@ class AutopilotTests(unittest.TestCase):
     def test_impossible_choices_are_explained_and_not_kept(self):
         self.choose(kind="cap", value=1_000_000)
         for bad in ({"kind": "start", "part": 0, "stat": 10, "push": "normal"}, {"kind": "start", "part": 7, "stat": 1, "push": "safe"}, {"kind": "cap"},
-                    {"kind": "cap", "value": True}, {"kind": "cap", "value": -5}, {"kind": "era", "season": 2050, "era": "freeze"}, {"kind": "zzz"}):
+                    {"kind": "cap", "value": True}, {"kind": "cap", "value": -5}, {"kind": "rule", "season": 2050, "rule": "freeze"}, {"kind": "zzz"}):
             reply = self.choose(**bad)
             self.assertEqual((reply.status_code, len(reply.get_json()["programme"]["problems"])), (200, 1), bad)
         self.assertEqual(len(self.choices.waiting(self.career)), 1)

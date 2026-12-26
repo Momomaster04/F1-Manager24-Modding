@@ -77,7 +77,7 @@ class EnginePageTests(unittest.TestCase):
         names = [n for n, in con.execute("SELECT Name FROM Parts_Enum_EngineManufacturers ORDER BY Value")]
         self.assertEqual([m["name"] for m in data["makers"]], names)
         self.assertEqual(sum(m["yours"] for m in data["makers"]), 1)
-        self.assertEqual((data["era"], data["runs"]), ("Development", []))
+        self.assertEqual((data["era"], data["runs"]), ("Frozen", []))
         teams = [t["name"] for m in data["makers"] for t in m["supplies"]]
         self.assertEqual(len(teams), len(set(teams)))
         for m in data["makers"]:

@@ -20,9 +20,10 @@ The game can't run new logic, so the tool works on the save file between session
 **Built, still being tested in game:**
 - Engine stat editing from the panel. A change reaches the works team and every customer team.
 - A development model: traits for each manufacturer (R&D strength, budget, consistency, risk-taking), gains with some luck, and diminishing returns so the field converges. Works teams get upgrades first, and a risky big jump can cost reliability.
-- Regulation eras: new regs reshuffle the order, development years bring steady gains, freezes allow reliability fixes only, and a catch-up allowance helps manufacturers far behind
+- Manual regulation eras, for careers with engine projects turned off: new regs reshuffle the order, development years bring steady gains, freezes allow reliability fixes only, and a catch-up allowance helps manufacturers far behind
 - An Engines page inside the game itself, opened from the game's own bottom bar: every manufacturer's engine side by side, with live numbers from the panel
-- Engine projects, run from that page: develop the engine, ERS or gearbox over several races, choosing how hard to push. An engine cost cap limits every manufacturer, rivals run their own projects, and the rules for each season (freeze, minor changes, overhaul and more) are set in the game too. Choices wait until the game is closed, then go into the newest save with a backup and an undo
+- Engine projects, run from that page: develop this season's engine, next season's, or an all-new one for a coming overhaul, choosing how hard to push. An engine cost cap limits every manufacturer, engines further behind get more upgrades (like the real ADUO rules), and rivals run their own projects. Choices wait until the game is closed, then go into the newest save with a backup and an undo
+- An engine rules calendar: frozen in 2024 and 2025, an ERS overhaul in 2026, then no change, minor changes or a freeze each year, chosen by the end of April. Overhauls need four years between them and two years' notice, and each one has a focus
 
 **Read-only views:**
 - Season results for every career season: standings, a season grid, and every practice, qualifying, sprint and race session

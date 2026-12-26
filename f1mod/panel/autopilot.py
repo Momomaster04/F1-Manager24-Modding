@@ -5,7 +5,7 @@ instead. When the game has closed, they go into that career's newest save, along
 have earned: projects that finish, upgrades for customers and what the rivals do.
 
 A save is only touched if it's the newest of a career with choices waiting, or the newest save of all in a career that
-already uses engine projects. Each save is backed up first and the change is listed on the Changes page, like any edit.
+uses engine projects (every career that hasn't reached 2026 does). Each save is backed up first and the change is listed on the Changes page, like any edit.
 """
 from __future__ import annotations
 
@@ -63,8 +63,8 @@ class Choices:
 
     def add(self, career: str, choice: dict) -> None:
         """Add a choice. A new one about the same thing replaces the old one."""
-        about = {projects.START: "part", projects.ERA: "season", projects.CANCEL: "project"}.get(choice["kind"])
-        same = lambda c: c["kind"] == choice["kind"] and (about is None or c[about] == choice[about])
+        about = {projects.START: ("target", "part"), projects.RULE: ("season",), projects.ANNOUNCE: ("season",), projects.CANCEL: ("project",)}.get(choice["kind"], ())
+        same = lambda c: c["kind"] == choice["kind"] and all(c[k] == choice[k] for k in about)
         with self.lock:
             data = self._load()
             waiting = [c for c in data["careers"].get(career, []) if not same(c)]
@@ -110,9 +110,10 @@ def preview(save: Save, waiting: list[dict]) -> dict:
         before = {p["ProjectID"] for p in projects._rows(con)}
         _, problems = projects.apply_choices(con, waiting)
         data = projects.view(con)
-    for part in data["parts"]:
-        if part["project"] and part["project"]["id"] not in before:
-            part["project"]["waiting"] = next((c["id"] for c in waiting if c["kind"] == projects.START and c["part"] == part["part"]), True)
+    for target in data["targets"]:
+        for part in target["parts"]:
+            if part["project"] and part["project"]["id"] not in before:
+                part["project"]["waiting"] = next((c["id"] for c in waiting if c["kind"] == projects.START and (c["target"], c["part"]) == (target["key"], part["part"])), True)
     return {**data, "waiting": [{"id": c["id"], "label": c["label"]} for c in waiting], "problems": problems}
 
 

@@ -23,37 +23,48 @@
   The works team races with each upgrade straight away; customer teams get it at the next run.
 </p>
 
+{% set p = data.projects %}
+{% if not p.automatic %}
 <section class="card era-banner era-{{ data.era }}">
   <span class="muted">{{ data.timeline[0].season }} regulations</span>
   <h2>{{ eras[data.era][0] }}</h2>
   <p>{{ eras[data.era][1] }}.</p>
 </section>
+{% endif %}
 
-{% set p = data.projects %}
-{% if p.on or data.waiting or data.problems %}
+{% if p.automatic or data.waiting or data.problems %}
 <section class="card">
   <h2>Engine projects</h2>
-  <p class="muted">You choose these on the Engines page inside the game. They're put into the save once you close the game. Cost cap: {{ p.cap | money }} a season.</p>
+  <p class="muted">You choose projects and rules on the Engines page inside the game. They're put into the save once you close the game. Cost cap: {{ p.cap | money }} a season.</p>
   {% if data.waiting %}<p><strong>Waiting for the game to close:</strong> {% for c in data.waiting %}{{ c.label }}{{ '; ' if not loop.last }}{% endfor %}</p>{% endif %}
   {% for problem in data.problems %}<p class="error">Couldn't do this: {{ problem }}.</p>{% endfor %}
   {% if p.on %}
   <table class="data">
-    <thead><tr><th>Manufacturer</th><th>Working on</th><th>Latest</th><th class="num">Spent in {{ p.season }}</th></tr></thead>
+    <thead><tr><th>Manufacturer</th><th>Working on</th><th>Latest</th><th class="num">Behind the best</th><th class="num">Upgrades</th>{% if p.overhaul %}<th class="num">{{ p.overhaul }} research</th>{% endif %}<th class="num">Spent in {{ p.season }}</th></tr></thead>
     <tbody>{% for m in p.everyone %}
       <tr><td>{{ m.name }}{{ ' (you)' if m.yours }}</td><td>{{ m.running | join(', ') or '–' }}</td>
-        <td>{% for l in m.latest %}{{ l.key }} {{ '%+g' % l.change }}{{ ', ' if not loop.last }}{% else %}–{% endfor %}</td><td class="num">{{ m.spent | money }}</td></tr>
+        <td>{% for l in m.latest %}{{ l.key }} {{ '%+g' % l.change }}{{ l.unit }}{{ ', ' if not loop.last }}{% else %}–{% endfor %}</td>
+        <td class="num">{{ '%g' % m.behind }}%</td><td class="num">{{ 'Frozen' if p.locked else m.used ~ ' of ' ~ m.allowed }}</td>{% if p.overhaul %}<td class="num">{{ m.research }}%</td>{% endif %}<td class="num">{{ m.spent | money }}</td></tr>
     {% endfor %}</tbody>
   </table>
   <form method="post" action="{{ url_for('projects_off', slot=slot) }}">
     <input type="hidden" name="token" value="{{ token }}">
-    <p class="muted">Turning them off stops every running project and returns your money. Close the game first.</p>
+    <p class="muted">Turning them off stops every running project, returns your money and brings back the manual controls. Close the game first.</p>
     <button type="submit" class="btn">Turn off engine projects</button>
   </form>
   {% endif %}
 </section>
 {% endif %}
 
-{% if data.reset %}
+{% if p.automatic %}
+<h2>Engine rules by season</h2>
+<table class="data">
+  <thead><tr><th>Season</th><th>Rules</th><th></th></tr></thead>
+  <tbody>{% for r in p.calendar %}
+    <tr><td>{{ r.season }}</td><td>{{ r.label }}{% if r.focus_label %}: {{ r.focus_label }}{% endif %}</td><td class="muted">{{ r.state }}</td></tr>
+  {% endfor %}</tbody>
+</table>
+{% elif data.reset %}
 <section class="card">
   <h2>New regulations: all-new engines</h2>
   {% set o = data.regs[data.timeline[0].season] %}
@@ -103,6 +114,7 @@
 <form method="post" id="edit-form">
 <input type="hidden" name="token" value="{{ token }}">
 
+{% if not p.automatic %}
 <h2 id="eras">Regulation eras</h2>
 <p class="muted">You're the FIA: choose the engine rules for each season. An era lasts until the next one you set.
   {% for key, (name, help) in eras.items() %}<strong>{{ name }}</strong>: {{ help | lower }}{{ '. ' if not loop.last else '.' }}{% endfor %}</p>
@@ -189,6 +201,7 @@ document.querySelectorAll("select[name^='era-']").forEach(select => {
   select.form.addEventListener("reset", () => setTimeout(update));
 });
 </script>
+{% endif %}
 
 <h2>Manufacturer traits</h2>
 <p class="muted">1–10. {% for t in trait_names %}<strong>{{ trait_labels[t] }}</strong>: {{ trait_help[t] | lower }}{{ '. ' if not loop.last else '.' }}{% endfor %}</p>

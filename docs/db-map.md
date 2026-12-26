@@ -77,14 +77,14 @@ Current engine ratings (`UnitValue`):
 - `Player.TeamID`: the player's team (5 = Alpine).
 - `Parts_PowertrainRaceHistoryData`: engine, ERS and gearbox parts used per race.
 
-## DB Editor tables (third party, not read by the game)
+## DB Editor tables (third party)
 
-Added by the f1dbeditor.com tool. The game itself doesn't appear to use them.
+Added by the f1dbeditor.com tool. The game has no code for them, but the editor also adds a **trigger** to the save, `trg_sync_engine_stats_on_first_full_season_day`. The game runs it without knowing: on the first day of every season it overwrites each car's engine, ERS and gearbox stats with `Custom_Engines_Stats`, for the engine named in `Custom_Engine_Allocations`. It would undo a season of development, so `edits.match_editor` keeps the copy the same as the real engines.
 
 | Table | Contents |
 |---|---|
 | `Custom_Engines_List` | editor's names, keyed by engine DesignID (1 Ferrari, 4 "Red Bull", 7 Mercedes, 10 Renault) |
-| `Custom_Engines_Stats` | copy of the master stats `(engineId, designId, partStat, unitValue, Value)`. Ferrari's ERS and gearbox durability are swapped compared with the game |
+| `Custom_Engines_Stats` | copy of the master stats `(engineId, designId, partStat, unitValue, Value)`. The trigger reads the ERS from design + 2 and the gearbox from design + 1, the other way round from the game |
 | `Custom_Engine_Allocations` | `(teamId, engineId)`: the supplier the editor wants for each team |
 | `Custom_Engine_Progression` | empty. Meant for per-race power tracking |
 | `Custom_Engine_Regulation_State` | `lastSeasonApplied` = 2025 |

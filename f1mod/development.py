@@ -15,7 +15,7 @@ from __future__ import annotations
 import random
 import sqlite3
 
-from .edits import STAT_NAMES, SCORE_LIMIT, _check, _current_season, move_stat, score_per_point
+from .edits import STAT_NAMES, SCORE_LIMIT, _check, _current_season, match_editor, move_stat, score_per_point
 from .queries import game_date, team_names
 
 TRAITS = ("RnD", "Budget", "Consistency", "Risk")
@@ -556,6 +556,7 @@ def _apply_plan(con: sqlite3.Connection, plan: list[dict], on_day: int | None = 
     for maker_id, traits in get_traits(con).items():  # keep the traits that produced this run
         con.execute("INSERT OR IGNORE INTO F1Mod_EngineTraits VALUES (?, ?, ?, ?, ?)",
                     (maker_id, *(traits[t] for t in TRAITS)))
+    match_editor(con)
     return groups
 
 

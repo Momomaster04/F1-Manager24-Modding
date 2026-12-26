@@ -15,7 +15,7 @@ import sqlite3
 import struct
 from pathlib import Path
 
-from .. import development, queries
+from .. import development, projects, queries, rules
 from ..edits import STAT_NAMES
 from ..safety import GameRunningError, game_running
 
@@ -59,10 +59,14 @@ def engine_page(con: sqlite3.Connection) -> dict:
             bar = None if scale is None or value is None else max(0, min(1, (value - scale[0]) / (scale[1] - scale[0])))
             stats.append({"label": label, "value": None if value is None else round(value, 1), "bar": bar,
                           "change": latest.get(label, 0)})
+        stats = [{**s, "section": "Performance" if i < 3 else "Durability"} for i, s in enumerate(stats)]
+        if data["season"] >= rules.FIRST_OVERHAUL:
+            electric = projects.electric(con, m["id"])
+            stats.insert(3, {"label": "Electric power", "value": round(electric / 10, 1), "bar": electric / 1000, "change": 0, "section": "Performance"})
         makers.append({"name": m["name"], "colour": colours.get(m["works_team"], "#888888"), "works": m["works_team"],
                        "supplies": [{"name": t, "colour": colours.get(t, "#888888")} for t in [m["works_team"], *m["customers"]]],
                        "yours": player in [m["works_team"], *m["customers"]], "stats": stats})
-    return {"team": player, "season": data["season"], "era": development.ERAS[development.current_era(con)][0],
+    return {"team": player, "season": data["season"], "era": rules.describe(*rules.rule(con, data["season"])),
             "makers": makers,
             "runs": [{"date": f"{queries.game_date(r['day']):%d %b %Y}".lstrip("0"),
                       "makers": [changes(r, m["name"]) for m in data["manufacturers"]]} for r in runs]}
