@@ -29,7 +29,7 @@ u32 db_size[3]           size of each SQLite database once decompressed
 | 4 | Mercedes | 4 Mercedes | 7 / 8 / 9 | 22,000,000 |
 
 It also has columns `StartOfSeasonUpfrontCost`, `StartOfSeasonMonthlyCost` and `StartOfSeasonMonthlyCostNumMonths` (10).
-There are only four rows. Whether a fifth row works in game is **(unverified)**.
+There are only four rows. The game loads a fifth and keeps it in its own saves. Whether extra rows survive a season change is **(unverified)**, so `lineup.repair` can put them back.
 
 ### `Parts_Designs`: one row per part design
 
@@ -37,6 +37,7 @@ There are only four rows. Whether a fifth row works in game is **(unverified)**.
 - DesignIDs 1–12 are the four manufacturers' **master** designs (`ValidFrom` 2022, `TeamID` = works team).
 - **Customer teams have their own copies** (for example 485–487 for McLaren), created on season day 1 (`DayCreated` 45658, `ValidFrom` 2025), with stats identical to their supplier's master.
 - Works teams use the master designs directly.
+- At a season change the game deletes every customer copy and makes new ones, but keeps the masters. Those have `DayCreated` and `DayCompleted` -1, `ValidFrom` 2022 and `PartKnowledge` 1, and have rows in `Parts_Designs_StaffEffects` and `Parts_Designs_BuildingEffects`, which copies don't. New makers' designs are given the same.
 
 ### `Parts_Designs_StatValues`: the stats
 
@@ -113,5 +114,5 @@ The same is true in all three snapshots.
 
 - Confirm the rollover behaviour by comparing a save from just before and just after a season change.
 - Does editing `UnitValue` alone work, or must `Value` be kept in sync?
-- Does a fifth manufacturer row work, or must an existing slot be reused?
+- Do extra manufacturer rows survive a season change?
 - Should repacking change only database 1, or all three?

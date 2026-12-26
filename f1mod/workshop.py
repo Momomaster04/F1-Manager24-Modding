@@ -13,7 +13,7 @@ from __future__ import annotations
 import sqlite3
 
 from . import heritage
-from .development import _has_table, get_traits
+from .development import _has_table, builders, get_traits
 from .edits import SCORE_LIMIT, _current_season
 from .queries import f1_teams
 
@@ -75,7 +75,13 @@ def _chief_strength(con: sqlite3.Connection, team_id: int) -> float:
 
 
 def works_team(con: sqlite3.Connection, maker_id: int) -> int:
-    return con.execute("SELECT TeamID FROM Parts_Enum_EngineManufacturers WHERE Value = ?", (maker_id,)).fetchone()[0]
+    return _maker(con, maker_id)[1]
+
+
+def _maker(con: sqlite3.Connection, maker_id: int) -> tuple[str, int]:
+    """(name, works team), also for a maker that's still building its first engine."""
+    row = con.execute("SELECT Name, TeamID FROM Parts_Enum_EngineManufacturers WHERE Value = ?", (maker_id,)).fetchone()
+    return row or next((name, team_id) for number, name, team_id, _ in builders(con) if number == maker_id)
 
 
 # ---- expertise ----
@@ -105,7 +111,7 @@ def set_expertise(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], 
 # ---- how good a manufacturer is ----
 
 def maker_heritage(con: sqlite3.Connection, maker_id: int) -> int:
-    return heritage.rating(con.execute("SELECT Name FROM Parts_Enum_EngineManufacturers WHERE Value = ?", (maker_id,)).fetchone()[0])
+    return heritage.rating(_maker(con, maker_id)[0])
 
 
 def ability(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], score: float, performance: bool) -> float:

@@ -111,13 +111,23 @@ def makers(con: sqlite3.Connection) -> list[tuple[int, str, dict[int, int]]]:
         "FROM Parts_Enum_EngineManufacturers ORDER BY Value")]
 
 
+def builders(con: sqlite3.Connection, season: int | None = None) -> list[tuple[int, str, int, int]]:
+    """(id, name, works team, first season of work) for makers still building their first engine, or just those at work by a season.
+
+    They aren't in the game's list yet. See lineup.py."""
+    if not _has_table(con, "F1Mod_NewMakers"):
+        return []
+    return con.execute("SELECT MakerID, Name, TeamID, StartSeason FROM F1Mod_NewMakers WHERE State = 'building' AND StartSeason <= ? ORDER BY MakerID DESC",
+                       (9999 if season is None else season,)).fetchall()
+
+
 def get_traits(con: sqlite3.Connection) -> dict[int, dict[str, int]]:
     """Each manufacturer's traits: the saved ones, or the defaults if none are saved yet."""
     saved = {}
     if _has_table(con, "F1Mod_EngineTraits"):
         saved = {r[0]: dict(zip(TRAITS, r[1:])) for r in con.execute(
             "SELECT ManufacturerID, RnD, Budget, Consistency, Risk FROM F1Mod_EngineTraits")}
-    return {m: saved.get(m, DEFAULT_TRAITS.get(m, dict.fromkeys(TRAITS, 5))) for m, _, _ in makers(con)}
+    return {m: saved.get(m, DEFAULT_TRAITS.get(m, dict.fromkeys(TRAITS, 5))) for m in [*(r[0] for r in makers(con)), *(r[0] for r in builders(con))]}
 
 
 def set_traits(con: sqlite3.Connection, maker_id: int, values: dict[str, int]) -> list[str]:

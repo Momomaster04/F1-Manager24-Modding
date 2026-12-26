@@ -108,21 +108,24 @@
     // ---- the page ----
 
     // A dark panel like the game's. The one that is yours gets the frame the game puts round a selected panel.
-    function panel(parent, framed, style) {
+    function panel(parent, framed, style, padding) {
         const outer = column(parent, Object.assign({ borderRadius: "0.7rem", padding: "0.22rem", backgroundColor: C.panel,
             border: "0.22rem solid " + (framed ? C.cream : "rgba(28, 28, 41, 0)") }, style));
-        return column(outer, { flex: "1 1 auto", borderRadius: "0.45rem", padding: "1.2rem",
+        return column(outer, { flex: "1 1 auto", borderRadius: "0.45rem", padding: padding || "1.2rem",
             border: "0.11rem solid " + (framed ? "#898a91" : "rgba(137, 138, 145, 0.35)") });
     }
 
-    function statRow(parent, m, s, rank, crowded) {
-        const line = column(parent, { backgroundColor: C.row, marginBottom: "0.17rem", padding: "0 0.7rem", height: m.stats.length > 5 ? "2.7rem" : "3.1rem", justifyContent: "center" });
+    // `makers` is how many cards share the screen: the more there are, the smaller the writing
+    function statRow(parent, m, s, rank, makers) {
+        const tight = makers > 5;
+        const line = column(parent, { backgroundColor: C.row, marginBottom: "0.17rem", padding: tight ? "0 0.5rem" : "0 0.7rem", height: m.stats.length > 5 ? "2.7rem" : "3.1rem", justifyContent: "center" });
         const top = row(line, { justifyContent: "space-between" });
-        box(top, { color: C.cream, fontSize: crowded ? "1rem" : "1.15rem", whiteSpace: "nowrap" }, s.label);
+        box(top, { color: C.cream, fontSize: tight ? "0.92rem" : makers > 4 ? "1rem" : "1.15rem", whiteSpace: "nowrap" },
+            tight && s.section === "Durability" ? s.label.replace(" durability", "") : s.label);  // it says so in the title above
         const right = row(top);
-        if (s.change) box(right, { color: s.change > 0 ? C.up : C.down, fontSize: "1.1rem", marginRight: "0.8rem" }, signed(s.change));
-        box(right, { color: C.cream, fontSize: "1.3rem", fontWeight: "bold" }, s.value === null ? "\u2013" : s.value.toFixed(1));
-        box(right, { color: C.dim, fontSize: "1.05rem", width: "2.8rem", justifyContent: "flex-end" }, rank ? place(rank) : "");
+        if (s.change) box(right, { color: s.change > 0 ? C.up : C.down, fontSize: tight ? "0.92rem" : "1.1rem", marginRight: tight ? "0.4rem" : "0.8rem" }, signed(s.change));
+        box(right, { color: C.cream, fontSize: tight ? "1.15rem" : "1.3rem", fontWeight: "bold" }, s.value === null ? "\u2013" : s.value.toFixed(1));
+        box(right, { color: C.dim, fontSize: tight ? "0.92rem" : "1.05rem", width: tight ? "2.1rem" : "2.8rem", justifyContent: "flex-end" }, rank ? place(rank) : "");
         if (s.bar !== null) {
             const track = box(line, { width: "100%", height: "0.2rem", marginTop: "0.25rem", backgroundColor: "rgba(248, 244, 240, 0.12)" });
             box(track, { width: (s.bar * 100).toFixed(1) + "%", height: "100%", backgroundColor: m.colour });
@@ -130,12 +133,12 @@
     }
 
     function overview(parent, data) {
-        const cards = row(parent, { alignItems: "stretch" });
+        const cards = row(parent, { alignItems: "stretch" }), many = data.makers.length, tight = many > 5;
         data.makers.forEach((m, i) => {
-            const card = panel(cards, m.yours, { flex: "1 1 0", minWidth: "0", marginRight: i < data.makers.length - 1 ? "1.1rem" : "0" });
+            const card = panel(cards, m.yours, { flex: "1 1 0", minWidth: "0", marginRight: i < many - 1 ? (tight ? "0.6rem" : "1.1rem") : "0" }, tight ? "1.2rem 0.6rem" : "1.2rem");
             const title = row(card);
             slashes(title, "1.1rem", m.colour);
-            heading(title, m.name, "1.5rem", C.cream);
+            heading(title, m.name, tight ? "1.3rem" : "1.5rem", C.cream);
             box(card, { color: m.yours ? C.up : C.dim, fontSize: "1.05rem", margin: "0.3rem 0 0.5rem 0", whiteSpace: "nowrap", overflow: "hidden" }, m.yours ? "Your engine" : "Works team: " + m.works);
             const history = row(card);
             label(history, "Heritage " + m.heritage, { marginRight: "0.7rem", whiteSpace: "nowrap" });
@@ -146,7 +149,7 @@
                     marginTop: name === SECTIONS[0] ? "0" : "0.8rem", marginBottom: "0.17rem" }, name);
                 for (let n = 0; n < m.stats.length; n++) {
                     const s = m.stats[n];
-                    if (s.section === name) statRow(card, m, s, s.value === null ? 0 : 1 + data.makers.filter((o) => o.stats[n].value > s.value).length, data.makers.length > 4);
+                    if (s.section === name) statRow(card, m, s, s.value === null ? 0 : 1 + data.makers.filter((o) => o.stats[n].value > s.value).length, many);
                 }
             }
             box(card, { color: C.cream, fontSize: "1.05rem", textTransform: "uppercase", margin: "1.2rem 0 0.5rem 0" }, "Supplies");

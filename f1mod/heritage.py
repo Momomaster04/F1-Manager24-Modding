@@ -31,6 +31,7 @@ RECORDS = {
     "Cadillac": (0, 0, 0, 0.7),
     "Lamborghini": (0, 0, 0, 0.4),
 }
+RECORDS["Red Bull Ford"] = RECORDS["Ford"]  # Red Bull have never built an engine themselves
 F1, LE_MANS, OTHER = 0.6, 0.2, 0.2
 MOST_WINS, MOST_TITLES, MOST_LE_MANS = 254, 16, 19
 NEWCOMER = 5  # a maker with no racing history

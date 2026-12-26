@@ -29,8 +29,8 @@ from __future__ import annotations
 import random
 import sqlite3
 
-from . import development, rules, workshop
-from .development import DEV_STATS, FULL_GAIN_BELOW, MAX_GAIN_PER_RUN, PERFORMANCE_STATS, _has_table, _setting, _stat, _to_shown, ensure_tables, get_traits, makers
+from . import development, lineup, rules, workshop
+from .development import DEV_STATS, FULL_GAIN_BELOW, MAX_GAIN_PER_RUN, PERFORMANCE_STATS, _has_table, _setting, _stat, _to_shown, builders, ensure_tables, get_traits, makers
 from .edits import SCORE_LIMIT, STAT_NAMES, _check, _money, match_editor, score_per_point
 from .queries import game_date
 
@@ -130,6 +130,8 @@ def starts_itself(con: sqlite3.Connection) -> bool:
 def turn_on(con: sqlite3.Connection, day: int | None = None) -> None:
     _tables(con)
     if not is_on(con):
+        if _setting(con, "EngineProjects") is None:  # the first time this career is seen
+            lineup.plan(con)
         _set(con, "EngineProjects", 1)
         _set(con, "EngineProjectsDay", min(day or _today(con), _today(con)))
         _set(con, "EngineSeason", _season(con))
@@ -217,8 +219,9 @@ def _stop(con: sqlite3.Connection, project: dict, back: int, day: int, note: str
 
 # ---- the engines ----
 
-def _design(con: sqlite3.Connection, maker_id: int, part_type: int) -> int:
-    return dict((m, d) for m, _, d in makers(con))[maker_id][part_type]
+def _design(con: sqlite3.Connection, maker_id: int, part_type: int) -> int | None:
+    """A maker's own design, or None if it's still building its first engine."""
+    return dict((m, d) for m, _, d in makers(con)).get(maker_id, {}).get(part_type)
 
 
 def electric(con: sqlite3.Connection, maker_id: int) -> float:
@@ -231,7 +234,8 @@ def reading(con: sqlite3.Connection, maker_id: int, key: tuple[int, int]) -> tup
     if key == ELECTRIC:
         score = electric(con, maker_id)
         return round(score / 10, 1), score
-    return _stat(con, _design(con, maker_id, key[0]), key[1])
+    design = _design(con, maker_id, key[0])
+    return None if design is None else _stat(con, design, key[1])
 
 
 def _shown(key: tuple[int, int], shown: float, score: float, new_score: float) -> float:
@@ -301,8 +305,13 @@ def risk(con: sqlite3.Connection, maker_id: int, push: str) -> float:
     return PUSHES[push][4] * (FAIL_SCALE[0] - FAIL_SCALE[1] * workshop.testing(con, maker_id))
 
 
+def _score(con: sqlite3.Connection, maker_id: int, key: tuple[int, int]) -> float:
+    """A stat's score, or 0 for a maker without an engine yet."""
+    return (reading(con, maker_id, key) or (0, 0))[1]
+
+
 def _learn(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], push: str) -> None:
-    known = workshop.expertise(con, maker_id, key, reading(con, maker_id, key)[1])
+    known = workshop.expertise(con, maker_id, key, _score(con, maker_id, key))
     workshop.set_expertise(con, maker_id, key, known + LEARNED * PUSHES[push][3])
 
 
@@ -580,7 +589,7 @@ def _reached(con: sqlite3.Connection) -> int:
 
 def due(con: sqlite3.Connection) -> bool:
     """Whether `advance` has anything to do."""
-    return starts_itself(con) or is_on(con) and (bool(_steps(con)) or not _setting(con, "EngineRivalsStarted") or _reached(con) < _season(con)
+    return starts_itself(con) or is_on(con) and (bool(lineup.lost(con)) or bool(_steps(con)) or not _setting(con, "EngineRivalsStarted") or _reached(con) < _season(con)
                                           or bool(_frozen(con, _season(con))) or workshop.car_due(con))
 
 
@@ -671,7 +680,8 @@ def _overhaul_plan(con: sqlite3.Connection, season: int, focus: str, rng: random
 def _new_season(con: sqlite3.Connection, season: int, day: int, rng: random.Random) -> tuple[list[dict], int]:
     """What happens to the engines when a season starts. Returns (summary groups, money back to the player)."""
     name, focus = rules.rule(con, season)
-    mine, groups, back, everyone = player_maker(con), [], 0, makers(con)
+    groups = lineup.debut(con, season)
+    mine, back, everyone = player_maker(con), 0, makers(con)
     running = _rows(con, "Status = 'running'")
     for p in [p for p in running if p["Target"] != NOW and p["For"] == season and not races_done(con, p, day)]:
         _stop(con, p, p["Cost"], day, "the season changed before it got going")
@@ -770,21 +780,23 @@ def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
     if not is_on(con):
         return []
     _tables(con)
+    put_back = lineup.repair(con)
     rng, mine, arrived, bill = random.Random(seed), player_maker(con), {}, 0
-    names = {m: n for m, n, _ in makers(con)}
     first = not _setting(con, "EngineRivalsStarted")
     start = int(_setting(con, "EngineProjectsDay") or _today(con))
     current = _reached(con)
     if first:
         _check_upgrades(con, current)
     groups, back = _stop_frozen(con, current, start)
-    bill -= back
+    groups, bill = put_back + groups, bill - back
     steps = _steps(con)
     for day, season in ([(start, current)] if first else []) + steps:
         while current < season:
             current += 1
             more, back = _new_season(con, current, day, rng)
             groups, bill = groups + more, bill - back
+        mine = player_maker(con)  # a new season can bring new makers
+        names = {m: n for m, n, _ in makers(con)} | {m: n for m, n, _, _ in builders(con, season)}
         name = rules.rule(con, season)[0]
         if day > start:
             for maker_id, maker, masters in makers(con):  # customers get what their supplier had before this race
@@ -818,6 +830,7 @@ def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
     match_editor(con)
     if workshop.match_car(con):
         groups.append({"heading": "Engines and cars", "changes": ["Every car's top speed and cooling now match its engine"]})
+    lineup.keep(con)
     _set(con, "EngineRivalsStarted", 1)
     _set(con, "EngineProjectsDay", max([start, *(d for d, _ in steps)]))
     if arrived:

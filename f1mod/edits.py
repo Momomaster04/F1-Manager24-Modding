@@ -206,13 +206,18 @@ def match_editor(con: sqlite3.Connection, team_id: int | None = None) -> None:
 
     A save made with that editor holds a trigger that, on the first day of every season, overwrites every car's engine
     with the copy in Custom_Engines_Stats. Left alone, it would undo a season of development. It reads the ERS from the
-    design after the gearbox's, so the two are stored the other way round. Engines added with the editor are left alone.
+    design after the gearbox's, so the two are stored the other way round. Engines added with the editor are left alone,
+    and makers the editor doesn't know get their own copy.
     Pass a team to also move it to its current supplier in the editor's list.
     """
     tables = {n for (n,) in con.execute("SELECT name FROM sqlite_master WHERE name IN ('Custom_Engines_Stats', 'Custom_Engine_Allocations')")}
     if "Custom_Engines_Stats" in tables:
         for engine, ers, gearbox in con.execute("SELECT EngineDesignID, ErsDesignID, GearboxDesignID FROM Parts_Enum_EngineManufacturers").fetchall():
+            known = con.execute("SELECT 1 FROM Custom_Engines_Stats WHERE engineId = ?", (engine,)).fetchone()
             for master, copy in ((engine, engine), (ers, engine + 2), (gearbox, engine + 1)):
+                if not known:
+                    con.execute("INSERT INTO Custom_Engines_Stats (engineId, designId, partStat, unitValue, Value) "
+                                "SELECT ?, ?, PartStat, UnitValue, Value FROM Parts_Designs_StatValues WHERE DesignID = ?", (engine, copy, master))
                 con.execute("UPDATE Custom_Engines_Stats SET unitValue = s.UnitValue, Value = s.Value FROM Parts_Designs_StatValues s "
                             "WHERE Custom_Engines_Stats.engineId = ? AND Custom_Engines_Stats.designId = ? AND s.DesignID = ? AND s.PartStat = Custom_Engines_Stats.partStat", (engine, copy, master))
     if team_id is not None and "Custom_Engine_Allocations" in tables:
