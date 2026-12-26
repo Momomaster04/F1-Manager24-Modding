@@ -406,6 +406,20 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     def cars_page(slot):
         return page("cars.html", slot, lambda con: cars.overview(con, request.args.get("part", type=int)))
 
+    @app.route("/s/<slot>/teams/cars/balance", methods=["GET", "POST"])
+    def balance_page(slot):
+        if request.method == "GET":
+            return page("balance.html", slot, cars.balance_view)
+        form = request.form
+
+        def change(con):
+            adjust = {t["id"]: parse_number(form[f"adjust-{t['id']}"], f"{t['name']} boost or penalty", whole=False)
+                      for t in cars.balance_view(con)["teams"] if form.get(f"adjust-{t['id']}", "").strip()}
+            lines = cars.balance(con, parse_number(form.get("closer", "0"), "Bring the grid closer"), adjust, "lasting" in form)
+            return [{"heading": "Grid balance", "changes": lines}] if lines else []
+
+        return save_and_report(slot, change, "balance_page")
+
     @app.route("/s/<slot>/teams/<int:team_id>/car", methods=["GET", "POST"])
     def car_page(slot, team_id):
         if request.method == "GET":

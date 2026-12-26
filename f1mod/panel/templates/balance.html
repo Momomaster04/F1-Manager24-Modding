@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Balance the grid · FIA Control{% endblock %}
+{% block content %}
+<p><a class="link" href="{{ url_for('cars_page', slot=slot) }}">Back to cars</a></p>
+<h1>Balance the grid</h1>
+<form method="post" id="edit-form">
+<input type="hidden" name="token" value="{{ token }}">
+<section class="card">
+  <div class="balance-options">
+    <label class="field"><span>Bring the grid closer</span>
+      <select name="closer" id="closer" data-label="Bring the grid closer">{% for k in data.steps %}<option value="{{ k }}" {{ 'selected' if k == 0 }}>{% if k %}{{ k }}%{% else %}No{% endif %}</option>{% endfor %}</select></label>
+    <label class="check"><input type="checkbox" name="lasting" value="1" checked> Make it last: also change what each team has learned, so its next upgrades this season build on this</label>
+  </div>
+  <p class="muted">Closer moves every stat of every car towards the grid's average: 50% halves the gaps, and 100% makes all the cars equal. A boost or penalty is then added to all of that team's stats. Engines, drivers and durability aren't touched.</p>
+  <p>From best to worst: <strong id="gap-now"></strong> now, <strong id="gap-after"></strong> after</p>
+  <div class="scroll"><table class="balance">
+    <thead><tr><th>Team</th><th class="num">Car now</th><th class="num">Boost or penalty</th><th class="num">Car after</th><th class="num">Change</th><th class="num">Place</th></tr></thead>
+    <tbody>
+      {% for t in data.teams %}
+      <tr class="{{ 'highlight' if t.id == data.player_team }}" data-now="{{ t.score }}">
+        <td><span class="team"><i style="background: {{ t.colour }}"></i>{{ t.name }}</span></td><td class="num">{{ '%.1f' % t.score }}</td>
+        <td class="num"><input type="number" step="0.1" min="-{{ data.limit }}" max="{{ data.limit }}" required name="adjust-{{ t.id }}" value="0" data-label="{{ t.name }} boost or penalty" aria-label="{{ t.name }} boost or penalty"></td>
+        <td class="num"><strong class="after"></strong></td><td class="num change"></td><td class="num place"></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% include "_savebox.html" %}
+</form>
+<script>
+// Preview: the same sums the save uses, on each car's overall score.
+(function () {
+  const form = document.getElementById("edit-form"), rows = [...form.querySelectorAll("tbody tr")];
+  const now = rows.map(r => Number(r.dataset.now)), average = now.reduce((a, b) => a + b, 0) / now.length;
+  const gap = list => (Math.max(...list) - Math.min(...list)).toFixed(1);
+  const place = (list, i) => 1 + list.filter(v => v > list[i] + 1e-6).length;
+  const refresh = () => {
+    const closer = Number(document.getElementById("closer").value) / 100;
+    const after = rows.map((r, i) => Math.max(10, Math.min(100, now[i] + closer * (average - now[i]) + Number(r.querySelector("input").value))));
+    rows.forEach((r, i) => {
+      const change = after[i] - now[i], before = place(now, i), then = place(after, i);
+      r.querySelector(".after").textContent = after[i].toFixed(1);
+      r.querySelector(".change").textContent = Math.abs(change) < 0.05 ? "–" : (change > 0 ? "+" : "−") + Math.abs(change).toFixed(1);
+      r.querySelector(".change").className = "num change " + (Math.abs(change) < 0.05 ? "" : change > 0 ? "gain" : "loss");
+      r.querySelector(".place").textContent = before === then ? before : `${before} → ${then}`;
+    });
+    document.getElementById("gap-now").textContent = gap(now);
+    document.getElementById("gap-after").textContent = gap(after);
+  };
+  form.addEventListener("input", refresh);
+  form.addEventListener("change", refresh);
+  form.addEventListener("reset", () => setTimeout(refresh));
+  refresh();
+})();
+</script>
+{% endblock %}

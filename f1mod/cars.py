@@ -18,6 +18,8 @@ SHORT = {7: "Low speed", 8: "Med speed", 9: "High speed", 4: "Drag", 3: "DRS", 0
 DOWNFORCE_G = {7: (3, 5), 8: (5, 7), 9: (7, 8)}
 DURABILITY_RANGE = {3: (3800, 6500), 4: (1250, 4000), 5: (1650, 4600), 6: (2750, 5500), 7: (2100, 5000), 8: (1700, 4100)}  # by part
 LIMITS = ((10, 100), (0, 100))  # performance stats, durability
+CLOSER_STEPS = (0, 10, 25, 50, 75, 100)  # percent
+BIGGEST_ADJUSTMENT = 10  # points out of 100, on every stat
 
 
 def _mean(values: list[float]) -> float | None:
@@ -105,6 +107,13 @@ def car(con: sqlite3.Connection, team_id: int) -> dict | None:
             "split": any(c["cars"] for c in columns), "limits": LIMITS, "durability": DURABILITY}
 
 
+def _write(con: sqlite3.Connection, design: int, stat: int, score: float, scale: tuple[int, int]) -> None:
+    """Store a score (0-100) in both of the save's forms."""
+    unit = round(scale[0] + (scale[1] - scale[0]) * score / 100, 2)
+    con.execute("UPDATE Parts_Designs_StatValues SET Value = ?, UnitValue = ? WHERE DesignID = ? AND PartStat = ?",
+                (score * 10, unit, design, stat))
+
+
 def set_stats(con: sqlite3.Connection, team_id: int, scores: dict[tuple[int, int], float]) -> list[str]:
     """Change stats of the designs on a team's cars: {(design, stat): score out of 100}. Checks everything first."""
     data = car(con, team_id)
@@ -128,8 +137,71 @@ def set_stats(con: sqlite3.Connection, team_id: int, scores: dict[tuple[int, int
         changes.append((design, stat, score, f"{label}: {old:.{digits}f} → {score:.{digits}f}", column["stats"][stat]["scale"] or (0, 100)))
     if changes:
         no_race_weekend(con)
-    for design, stat, score, _, (at_zero, at_hundred) in changes:
-        unit = round(at_zero + (at_hundred - at_zero) * score / 100, 2)
-        con.execute("UPDATE Parts_Designs_StatValues SET Value = ?, UnitValue = ? WHERE DesignID = ? AND PartStat = ?",
-                    (score * 10, unit, design, stat))
+    for design, stat, score, _, scale in changes:
+        _write(con, design, stat, score, scale)
     return [line for *_, line, _ in changes]
+
+
+def _car_scores(con: sqlite3.Connection) -> dict[int, float]:
+    return {t["id"]: t["cells"]["all"]["value"] for t in overview(con)["by_part"]}
+
+
+def balance_view(con: sqlite3.Connection) -> dict:
+    data = overview(con)
+    return {"view": "balance", "steps": CLOSER_STEPS, "limit": BIGGEST_ADJUSTMENT, "player_team": data["player_team"],
+            "teams": [{**{k: t[k] for k in ("id", "name", "colour")}, "score": t["cells"]["all"]["value"]} for t in data["by_part"]]}
+
+
+def balance(con: sqlite3.Connection, closer: int = 0, adjust: dict[int, float] | None = None, lasting: bool = True) -> list[str]:
+    """Pull every stat `closer` percent towards the grid's average for that part, then add each team's adjustment.
+
+    A new design's stats start from Parts_TeamExpertise (checked on every design in the game's own careers), and a
+    design still being worked on already has them. `lasting` moves both by the same amount as the fitted part.
+    """
+    adjust = {t: a for t, a in (adjust or {}).items() if a}
+    before = _car_scores(con)
+    if closer not in CLOSER_STEPS:
+        raise ValueError("no such step for bringing the grid closer")
+    names = team_names(con)
+    for team, points in adjust.items():
+        if team not in before:
+            raise ValueError("that team has no car in the save")
+        if not -BIGGEST_ADJUSTMENT <= points <= BIGGEST_ADJUSTMENT:
+            raise ValueError(f"{names[team].strip()}'s boost or penalty must be between -{BIGGEST_ADJUSTMENT} and {BIGGEST_ADJUSTMENT} (got {points:g})")
+    if not closer and not adjust:
+        return []
+    no_race_weekend(con)
+
+    fitted: dict[tuple[int, int], dict[int, list[tuple[int, float]]]] = {}  # {(part, stat): {team: [(design, score) per car]}}
+    for team, part, design, stat, value in con.execute(
+            "SELECT l.TeamID, l.PartType, l.DesignID, s.PartStat, s.Value FROM Parts_CarLoadout l "
+            "JOIN Parts_Designs_StatValues s ON s.DesignID = l.DesignID WHERE l.PartType BETWEEN 3 AND 8 AND s.PartStat != ?", (DURABILITY,)):
+        if team in before:
+            fitted.setdefault((part, stat), {}).setdefault(team, []).append((design, value / 10))
+    season = con.execute("SELECT CurrentSeason FROM Player_State").fetchone()[0]
+    low, high = LIMITS[0]
+    for (part, stat), teams in fitted.items():
+        scale = _scale(part, stat) or (0, 100)
+        means = {team: _mean([score for _, score in cars]) for team, cars in teams.items()}
+        average = _mean(list(means.values()))
+        for team, cars in teams.items():
+            move = closer / 100 * (average - means[team]) + adjust.get(team, 0)
+            if not move:
+                continue
+            designs = dict(cars)
+            if lasting:
+                con.execute("UPDATE Parts_TeamExpertise SET Expertise = MAX(0, MIN(1000, Expertise + ?)) "
+                            "WHERE TeamID = ? AND PartType = ? AND PartStat = ?", (move * 10, team, part, stat))
+                unfinished = con.execute(
+                    "SELECT d.DesignID, s.Value / 10 FROM Parts_Designs d JOIN Parts_Designs_StatValues s ON s.DesignID = d.DesignID "
+                    "WHERE d.TeamID = ? AND d.PartType = ? AND d.ValidFrom = ? AND d.DayCompleted <= 0 AND s.PartStat = ?",
+                    (team, part, season, stat)).fetchall()
+                for design, score in unfinished:
+                    designs[design] = score
+                    con.execute("UPDATE Parts_Designs_StatValues SET ExpertiseEffect = MAX(0, MIN(1, ExpertiseEffect + ?)) "
+                                "WHERE DesignID = ? AND PartStat = ?", (move / 100, design, stat))
+            for design, score in designs.items():
+                _write(con, design, stat, max(low, min(high, score + move)), scale)
+    after = _car_scores(con)
+    return [f"{names[t].strip()} car: {before[t]:.1f} → {after[t]:.1f}" for t in sorted(after, key=lambda t: -after[t])
+            if abs(after[t] - before[t]) > 1e-9]

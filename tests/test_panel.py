@@ -1912,6 +1912,54 @@ class CarsTests(unittest.TestCase):
         self.assertEqual(self.values(902), {7: (600, 0), 8: (800, 0), 15: (50, 0)})
         self.assertIsNone(self.cars.car(self.con, 99))
 
+    def add_expertise(self):
+        """Know-how for both floors, plus one unfinished floor for this season and one for next."""
+        self.add_weekend()
+        self.con.executescript("""
+            ALTER TABLE Parts_Designs_StatValues ADD COLUMN ExpertiseEffect REAL;
+            CREATE TABLE Parts_TeamExpertise (TeamID INTEGER, PartType INTEGER, PartStat INTEGER, Expertise REAL, NextSeasonExpertise REAL, SeasonStartExpertise REAL);
+            INSERT INTO Parts_TeamExpertise VALUES (5, 7, 7, 520, 90, 400), (1, 7, 7, 995, 90, 400), (5, 7, 8, 700, 90, 400);
+            DELETE FROM Parts_Designs WHERE DesignID IN (911, 912);
+            INSERT INTO Parts_Designs (DesignID, TeamID, PartType, ValidFrom, DayCompleted) VALUES (911, 5, 7, 2025, -1), (912, 5, 7, 2026, -1);
+            INSERT INTO Parts_Designs_StatValues (DesignID, PartStat, Value, UnitValue, ExpertiseEffect) VALUES (911, 7, 540, 0, 0.52), (912, 7, 300, 0, 0.3);""")
+
+    def know_how(self):
+        return self.con.execute("SELECT Expertise, NextSeasonExpertise, SeasonStartExpertise FROM Parts_TeamExpertise WHERE TeamID = 5 AND PartStat = 7").fetchone()
+
+    def test_bring_the_grid_closer(self):
+        self.add_expertise()
+        lines = self.cars.balance(self.con, closer=50)
+        # Alpine 45 and Ferrari 80 meet halfway to 62.5, so the 35 point gap is halved and the order stays
+        self.assertEqual(lines, ["Ferrari car: 80.0 → 71.2", "Alpine car: 45.0 → 53.8"])
+        # low-speed: Alpine's floors average 50 and Ferrari's 90, so Alpine gains 10 and its two versions stay 20 apart
+        self.assertEqual((self.values(901)[7], self.values(902)[7], self.values(904)[7]), ((500, 4.0), (700, 4.4), (800, 4.6)))
+        self.assertEqual(self.know_how(), (620, 90, 400))
+        self.assertEqual(self.con.execute("SELECT DesignID, Value, UnitValue, ROUND(ExpertiseEffect, 6) FROM Parts_Designs_StatValues WHERE DesignID IN (911, 912)").fetchall(),
+                         [(911, 640, 4.28, 0.62), (912, 300, 0, 0.3)])  # next season's car is left alone
+        self.assertEqual(self.values(901)[15], (50, 0))
+        self.cars.balance(self.con, closer=100)
+        scores = [t["cells"]["all"]["value"] for t in self.cars.overview(self.con)["by_part"]]
+        self.assertAlmostEqual(scores[0], scores[1])
+
+    def test_boost_and_penalty(self):
+        self.add_expertise()
+        self.assertEqual(self.cars.balance(self.con, adjust={5: -2.5, 1: 0}, lasting=False), ["Alpine car: 45.0 → 42.5"])
+        self.assertEqual((self.know_how()[0], self.values(911)[7]), (520, (540, 0)))  # not lasting: future parts are left alone
+        self.assertEqual(self.values(904)[7], (900, 0))
+        self.cars.balance(self.con, adjust={1: 10})
+        self.cars.balance(self.con, adjust={1: 10})
+        self.assertEqual(self.values(904)[7], (1000, 5))  # never above 100
+        self.assertEqual(self.con.execute("SELECT Expertise FROM Parts_TeamExpertise WHERE TeamID = 1").fetchone(), (1000,))
+
+    def test_bad_balance_changes_nothing(self):
+        self.add_expertise()
+        before = list(self.con.iterdump())
+        for bad in [{"closer": 33}, {"closer": -10}, {"adjust": {5: 1, 1: 11}}, {"adjust": {99: 1}}, {"adjust": {5: float("nan")}}]:
+            with self.assertRaises(ValueError):
+                self.cars.balance(self.con, **bad)
+        self.assertEqual(self.cars.balance(self.con, adjust={5: 0}), [])
+        self.assertEqual(list(self.con.iterdump()), before)
+
     def test_bad_edits_change_nothing(self):
         self.add_weekend()
         before = list(self.con.iterdump())
@@ -1949,6 +1997,11 @@ class CarsTests(unittest.TestCase):
             self.assertEqual(client.get("/s/save12/teams/99/car").status_code, 404)
             self.assertEqual(path.read_bytes(), before)
             self.assertIn("low-speed downforce: 40.0 → 55.5", post(**{"stat-901-7": "55.5"}))
+            url = "/s/save12/teams/cars/balance"
+            self.assertIn("Bring the grid closer", client.get(url).get_data(as_text=True))
+            self.assertIn("Nothing to save", post(**{"closer": "0", "adjust-5": "0"}))
+            self.assertIn("between -10 and 10", post(**{"adjust-5": "12"}))
+            self.assertIn("Ferrari car: 80.0 → 77.0", post(**{"adjust-1": "-3"}))
 
 
 class RndTests(unittest.TestCase):

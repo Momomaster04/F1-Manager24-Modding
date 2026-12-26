@@ -271,6 +271,10 @@ main:has(.sortable) { max-width: 1500px; }
 .carparts td:first-child { padding-top: 10px; }
 .carparts .unit { display: block; padding-right: 8px; }
 .carparts .totals td { padding-top: 10px; }
+.balance input[type=number] { width: 84px; text-align: right; padding: 4px 6px; }
+.balance td { padding-top: 5px; padding-bottom: 5px; }
+.balance-options { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; margin-bottom: 8px; }
+.balance-options .check { flex: 1 1 320px; }
 
 /* Narrow screens */
 @media (max-width: 1350px) {

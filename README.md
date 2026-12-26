@@ -30,6 +30,7 @@ The game can't run new logic, so the tool works on the save file between session
 - People: every driver's and staff member's skills and contracts, sortable, with a side-by-side driver comparison and a list of contracts about to end. Ratings and contracts can be edited, two drivers can swap seats, and a driver can be signed for next season
 - Teams: every F1 team's buildings, with their level, condition and running cost, plus pit crew skills, board targets and confidence, all editable, and team ratings and sponsor income to view
 - Cars: every team's fitted parts side by side, with a score for each part and every stat behind it, all editable
+- Balance tools: bring the whole grid closer together, or give a team a boost or a penalty, with a live preview
 - Season comparison: what changed in each team's car, stats, engines and engine supplier from one season to the next
 
 **Planned:**
