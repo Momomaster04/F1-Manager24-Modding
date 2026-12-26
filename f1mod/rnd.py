@@ -14,6 +14,7 @@ from datetime import date
 from pathlib import Path
 
 from .development import STAT_NAMES, _has_table, makers
+from .edits import STAT_SCALE, shown_value
 from .workshop import added_to_parts
 from .queries import DURABILITY, career_start, f1_teams, game_date, team_colours, team_names
 
@@ -182,12 +183,32 @@ def engine_state(con: sqlite3.Connection) -> list[dict]:
     for maker, name, masters in makers(con):
         stats = {}
         for part, stat in STAT_NAMES:
-            value = con.execute("SELECT UnitValue FROM Parts_Designs_StatValues WHERE DesignID = ? AND PartStat = ?",
+            value = con.execute("SELECT Value FROM Parts_Designs_StatValues WHERE DesignID = ? AND PartStat = ?",
                                 (masters[part], stat)).fetchone()
             if value:
-                stats[f"{part}-{stat}"] = round(value[0], 4)
+                stats[f"{part}-{stat}"] = shown_value(stat, value[0])
         rows.append({"id": maker, "name": name, "colour": colours.get(works[maker], "#888888"), "stats": stats})
     return rows
+
+
+def correct_steps(con: sqlite3.Connection, steps: list[list[dict]]) -> bool:
+    """Put recorded engines on the scale the game shows. Returns whether anything changed.
+
+    Steps recorded before 27 Dec 2026 hold the save's UnitValue, which can be wrong (see edits.STAT_SCALE). It is only
+    corrected while the latest step still has that wrong value, so doing this again changes nothing.
+    """
+    changed = False
+    for maker, _, masters in makers(con):
+        for part, stat in STAT_NAMES:
+            row = con.execute("SELECT UnitValue, Value FROM Parts_Designs_StatValues WHERE DesignID = ? AND PartStat = ?", (masters[part], stat)).fetchone()
+            key, low = f"{part}-{stat}", STAT_SCALE[part, stat][0]
+            latest = next((m["stats"].get(key) for m in steps[-1] if m["id"] == maker), None) if steps else None
+            if row is None or latest is None or abs(row[0] - low) < 0.01 or abs(row[0] - shown_value(stat, row[1])) < 0.01 or abs(latest - row[0]) > 0.01:
+                continue
+            for m in (m for step in steps for m in step if m["id"] == maker and key in m["stats"]):
+                m["stats"][key] = round(low + (m["stats"][key] - low) * (shown_value(stat, row[1]) - low) / (row[0] - low), 4)
+            changed = True
+    return changed
 
 
 def _engine_runs(con: sqlite3.Connection, after: int) -> list[tuple[int, int, int, dict]]:

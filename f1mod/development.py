@@ -15,7 +15,7 @@ from __future__ import annotations
 import random
 import sqlite3
 
-from .edits import STAT_NAMES, SCORE_LIMIT, _check, _current_season, match_editor, move_stat, score_per_point
+from .edits import STAT_NAMES, SCORE_LIMIT, _check, _current_season, match_editor, move_stat, score_per_point, shown_value
 from .queries import game_date, team_names
 
 TRAITS = ("RnD", "Budget", "Consistency", "Risk")
@@ -382,15 +382,14 @@ def apply_reset(con: sqlite3.Connection, seed: int) -> list[dict]:
 
 
 def _unit(con: sqlite3.Connection, design: int, stat: int) -> float | None:
-    row = con.execute("SELECT UnitValue FROM Parts_Designs_StatValues WHERE DesignID = ? AND PartStat = ?",
-                      (design, stat)).fetchone()
+    row = _stat(con, design, stat)
     return row[0] if row else None
 
 
 def _stat(con: sqlite3.Connection, design: int, stat: int) -> tuple[float, float] | None:
     """(shown value, internal score) of a part's stat."""
-    return con.execute("SELECT UnitValue, Value FROM Parts_Designs_StatValues WHERE DesignID = ? AND PartStat = ?",
-                       (design, stat)).fetchone()
+    row = con.execute("SELECT Value FROM Parts_Designs_StatValues WHERE DesignID = ? AND PartStat = ?", (design, stat)).fetchone()
+    return (shown_value(stat, row[0]), row[0]) if row else None
 
 
 def _gain(rng: random.Random, traits: dict[str, int], score: float) -> float:
@@ -508,7 +507,7 @@ def _copy_to_customer(con: sqlite3.Connection, masters: dict[int, int], team_id:
                              "AND PartStat = ?", (masters[part_type], stat)).fetchone()
         if design is None or target is None or _unit(con, design, stat) is None:
             continue
-        if abs(_unit(con, design, stat) - target[0]) > 1e-9:
+        if abs(_unit(con, design, stat) - shown_value(stat, target[1])) > 1e-9:
             con.execute("UPDATE Parts_Designs_StatValues SET UnitValue = ?, Value = ? "
                         "WHERE DesignID = ? AND PartStat = ?", (*target, design, stat))
             moved = True

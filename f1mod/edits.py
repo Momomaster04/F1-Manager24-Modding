@@ -157,8 +157,9 @@ def set_part_resources(con: sqlite3.Connection, package: int, position: int,
 
 # How a shown stat (UnitValue) maps to the game's internal score (Value): (shown value at score 0,
 # shown value at score 1000), straight line in between. Worked out from the game's own parts in
-# several careers; every engine stat fits exactly. Durability fits 6 of the 8 original ERS and
-# gearbox parts (Renault's two follow a 50..100 scale instead), and is what the editor wrote too.
+# several careers; every engine stat fits exactly. The game's own screens go by the score, so UnitValue
+# can be wrong without showing: f1dbeditor.com writes 75 and 100 for Renault's ERS and gearbox durability
+# where the game shows 60 and 70. That's why shown values are always worked out from the score here.
 STAT_SCALE = {
     (0, 10): (80, 100),   # engine power
     (0, 6): (50, 100),    # engine fuel efficiency
@@ -177,28 +178,27 @@ def stat_score(part_type: int, stat: int, shown: float) -> float:
     return (shown - at_zero) / (at_thousand - at_zero) * 1000
 
 
+def shown_value(stat: int, score: float) -> float:
+    """What the game shows for a powertrain stat with this score."""
+    low, high = next(ends for (_, s), ends in STAT_SCALE.items() if s == stat)  # ERS and gearbox durability share one
+    return round(low + score * (high - low) / 1000, 4)
+
+
 def score_per_point(part_type: int, stat: int) -> float:
     """How much the internal score moves for one point of the shown value."""
     at_zero, at_thousand = STAT_SCALE[(part_type, stat)]
     return 1000 / (at_thousand - at_zero)
 
 
-def shown_limits(part_type: int, stat: int, shown: float, score: float) -> tuple[float, float]:
-    """The lowest and highest shown values this part can have while its score stays within 0-1000.
-
-    Worked out from the part's own shown value and score, so parts on a different baseline
-    (Renault's original ERS and gearbox) get limits that fit them.
-    """
-    per_point = score_per_point(part_type, stat)
-    return shown - (score - SCORE_LIMIT[0]) / per_point, shown + (SCORE_LIMIT[1] - score) / per_point
+def shown_limits(part_type: int, stat: int) -> tuple[float, float]:
+    """The lowest and highest shown values this part can have while its score stays within 0-1000."""
+    return STAT_SCALE[(part_type, stat)]
 
 
 def move_stat(con: sqlite3.Connection, design: int, part_type: int, stat: int, new: float) -> None:
-    """Set a stat's shown value, moving its score by the matching amount (keeping the part's baseline)."""
-    old_unit, old_score = con.execute("SELECT UnitValue, Value FROM Parts_Designs_StatValues "
-                                      "WHERE DesignID = ? AND PartStat = ?", (design, stat)).fetchone()
+    """Set a stat's shown value and the score that goes with it."""
     con.execute("UPDATE Parts_Designs_StatValues SET UnitValue = ?, Value = ? WHERE DesignID = ? AND PartStat = ?",
-                (new, old_score + score_per_point(part_type, stat) * (new - old_unit), design, stat))
+                (new, stat_score(part_type, stat, new), design, stat))
 
 
 def match_editor(con: sqlite3.Connection, team_id: int | None = None) -> None:
@@ -247,9 +247,10 @@ def set_engine_stats(con: sqlite3.Connection, maker_id: int, stats: dict[tuple[i
                           (master, stat)).fetchone()
         if old is None:
             raise ValueError(f"{name} has no {label} stat")
+        old = (shown_value(stat, old[1]), old[1])
         if abs(old[0] - shown) < 1e-9:
             continue
-        low, high = shown_limits(part_type, stat, *old)
+        low, high = shown_limits(part_type, stat)
         if not low - 1e-6 <= shown <= high + 1e-6:
             raise ValueError(f"{name} {label} must be between {low:g} and {high:g} (the game's own range)")
         move_stat(con, master, part_type, stat, shown)

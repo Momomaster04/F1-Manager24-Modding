@@ -5,6 +5,8 @@ import re
 import sqlite3
 from datetime import date, timedelta
 
+from .edits import shown_value
+
 # Parts_Enum_Stats values shown for powertrain parts
 POWER, FUEL_EFFICIENCY, OPERATIONAL_RANGE, DURABILITY = 10, 6, 14, 15
 ENGINE, ERS, GEARBOX = 0, 1, 2
@@ -128,6 +130,12 @@ def _stat_values(con: sqlite3.Connection, design_id: int) -> dict[int, float]:
                             (design_id,)))
 
 
+def _durability(con: sqlite3.Connection, design_id: int) -> float | None:
+    """An ERS's or gearbox's durability as the game shows it, which goes by the score (see edits.STAT_SCALE)."""
+    row = con.execute("SELECT Value FROM Parts_Designs_StatValues WHERE DesignID = ? AND PartStat = ?", (design_id, DURABILITY)).fetchone()
+    return shown_value(DURABILITY, row[0]) if row else None
+
+
 def _signature(stats: dict[int, float]) -> tuple:
     """The stats that identify an engine (deprecated stats 11 and 12 are ignored)."""
     return tuple(stats.get(s) for s in (POWER, FUEL_EFFICIENCY, OPERATIONAL_RANGE))
@@ -166,8 +174,8 @@ def engines(con: sqlite3.Connection) -> dict:
             "id": value, "name": name, "works_team": names.get(works, "?"),
             "power": engine_stats.get(POWER), "fuel_efficiency": engine_stats.get(FUEL_EFFICIENCY),
             "operational_range": engine_stats.get(OPERATIONAL_RANGE),
-            "ers_durability": _stat_values(con, ers).get(DURABILITY),
-            "gearbox_durability": _stat_values(con, gbx).get(DURABILITY),
+            "ers_durability": _durability(con, ers),
+            "gearbox_durability": _durability(con, gbx),
             "price": cost, "upfront": upfront, "monthly": monthly, "months": months,
             "customers": [],
         })

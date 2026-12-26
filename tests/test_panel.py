@@ -464,22 +464,33 @@ class MoneyAndRuleEditTests(unittest.TestCase):
 
     def test_engine_stats_reach_works_and_customer_teams(self):
         from f1mod import edits
-        summary = edits.set_engine_stats(self.con, 2, {(0, 10): 90, (1, 15): 80, (0, 6): 100})
+        summary = edits.set_engine_stats(self.con, 2, {(0, 10): 90, (1, 15): 65, (0, 6): 100})
         self.assertEqual(summary, ["Power: 80 → 90 (1 customer team too)",
-                                   "ERS durability: 75 → 80 (1 customer team too)"])  # fuel was already 100
+                                   "ERS durability: 60 → 65 (1 customer team too)"])  # fuel was already 100
         unit_value = "SELECT UnitValue, Value FROM Parts_Designs_StatValues WHERE DesignID = ? AND PartStat = ?"
         self.assertEqual(self.con.execute(unit_value, (10, 10)).fetchone(), (90, 500))   # Renault master
         self.assertEqual(self.con.execute(unit_value, (100, 10)).fetchone(), (90, 500))  # Williams' engine
-        # Renault's ERS is on its own 50..100 baseline (75 = 500), so 80 is 750
-        self.assertEqual(self.con.execute(unit_value, (11, 15)).fetchone(), (80, 750))
-        self.assertEqual(self.con.execute(unit_value, (102, 15)).fetchone(), (80, 750))  # Williams' ERS
+        # The save calls Renault's ERS 75, but the game goes by its score of 500 and shows 60
+        self.assertEqual(self.con.execute(unit_value, (11, 15)).fetchone(), (65, 750))
+        self.assertEqual(self.con.execute(unit_value, (102, 15)).fetchone(), (65, 750))  # Williams' ERS
         self.assertEqual(self.con.execute(unit_value, (1, 10)).fetchone()[0], 95)        # Ferrari untouched
         self.assertEqual(self.con.execute(unit_value, (101, 10)).fetchone()[0], 95)      # Ferrari customer too
         with self.assertRaises(ValueError):
             edits.set_engine_stats(self.con, 2, {(0, 10): 120})
         with self.assertRaises(ValueError):  # operational range tops out at 80 (score 1000)
             edits.set_engine_stats(self.con, 2, {(0, 14): 85})
-        self.assertEqual(edits.shown_limits(0, 14, 73, 650), (60, 80))
+        self.assertEqual(edits.shown_limits(0, 14), (60, 80))
+
+    def test_durability_is_what_the_game_shows(self):
+        from f1mod import queries, rnd
+        renault = next(m for m in queries.engines(self.con)["manufacturers"] if m["id"] == 2)
+        self.assertEqual((renault["ers_durability"], renault["gearbox_durability"]), (60, 70))  # the save says 75 and 100
+        now = {m["id"]: m["stats"] for m in rnd.engine_state(self.con)}[2]
+        self.assertEqual((now["1-15"], now["2-15"]), (60, 70))
+        old = [[{"id": 2, "stats": {**now, "1-15": e, "2-15": g}}] for e, g in ((70, 90), (75, 100))]
+        self.assertTrue(rnd.correct_steps(self.con, old))
+        self.assertEqual([(s[0]["stats"]["1-15"], s[0]["stats"]["2-15"]) for s in old], [(58, 66), (60, 70)])
+        self.assertFalse(rnd.correct_steps(self.con, old))  # only once
 
     def test_score_rule_matches_the_game(self):
         from f1mod.edits import stat_score
@@ -704,10 +715,7 @@ class DevelopmentModelTests(unittest.TestCase):
 
     def dev_limits(self, maker_id, change):
         from f1mod.edits import shown_limits
-        masters = dict((m, d) for m, _, d in self.dev.makers(self.con))[maker_id]
-        shown, score = self.con.execute("SELECT UnitValue, Value FROM Parts_Designs_StatValues WHERE DesignID = ? "
-                                        "AND PartStat = ?", (masters[change["part_type"]], change["stat"])).fetchone()
-        return shown_limits(change["part_type"], change["stat"], shown, score)
+        return shown_limits(change["part_type"], change["stat"])
 
     def test_works_first_customers_next_run(self):
         self.dev.set_traits(self.con, 2, {"RnD": 10, "Budget": 10})
@@ -1146,7 +1154,7 @@ class ArchiveTests(unittest.TestCase):
         for table in ("Races_Results", "Races_SprintResults", "Races_PracticeResults", "Races_QualifyingResults",
                       "Races_DriverStandings", "Races_TeamStandings", "Races"):
             con.execute(f"DELETE FROM {table}")
-        con.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 70 WHERE DesignID = 10 AND PartStat = 10")
+        con.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 70, Value = -500 WHERE DesignID = 10 AND PartStat = 10")
         self.addCleanup(con.close)
         return con
 
@@ -1162,7 +1170,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(self.power("autosave"), [70])
         # Two new careers with no races yet: only the game's seed tells them apart
         newer = self.new_career(seed=901)
-        newer.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 60 WHERE DesignID = 10 AND PartStat = 10")
+        newer.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 60, Value = -1000 WHERE DesignID = 10 AND PartStat = 10")
         self.archive.capture("autosave", newer)
         self.assertEqual(self.power("autosave"), [60])
         # Back to the first career: everything it had is still there, and nothing from the others
@@ -1173,7 +1181,7 @@ class ArchiveTests(unittest.TestCase):
     def test_a_new_career_saved_by_name_brings_what_the_autosave_recorded(self):
         new = self.new_career()
         self.archive.capture("autosave", new)
-        new.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 75 WHERE DesignID = 10 AND PartStat = 10")
+        new.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 75, Value = -250 WHERE DesignID = 10 AND PartStat = 10")
         self.archive.capture("save1", new)
         self.assertEqual(self.power("save1"), [70, 75])
 
@@ -1183,7 +1191,7 @@ class ArchiveTests(unittest.TestCase):
         new.execute("UPDATE Player_State SET Day = 45370")
         new.execute("INSERT INTO Races VALUES (90, 2024, 45360, 2, 1)")
         new.execute("INSERT INTO Races_Results VALUES (2024, 90, 1, 30, 6, 50, 3600.0, 70.0, 25, 0, 1)")
-        new.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 75 WHERE DesignID = 10 AND PartStat = 10")
+        new.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 75, Value = -250 WHERE DesignID = 10 AND PartStat = 10")
         self.archive.capture("save1", new)
         new.execute("UPDATE Races_Results SET DriverID = 17")
         self.archive.capture("save1", new)
@@ -2283,7 +2291,7 @@ class RndTests(unittest.TestCase):
 
     def test_engine_history_shows_hand_edits(self):
         self.development.apply_run(self.con, 1)
-        self.con.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 99 WHERE DesignID = 10 AND PartStat = 10")
+        self.con.execute("UPDATE Parts_Designs_StatValues SET UnitValue = 99, Value = 950 WHERE DesignID = 10 AND PartStat = 10")
         data = self.rnd.engine_development(self.con)
         renault = next(m for m in data["makers"] if m["name"] == "Renault")
         self.assertEqual((data["notes"][-1], renault["stats"][0]["values"][-1]), ("other change", 99))
@@ -2342,7 +2350,7 @@ class RndTests(unittest.TestCase):
         archive = self.archive()
         steps = lambda: [(s["date"], s["run"], s["makers"][1]["stats"]["0-10"]) for s in archive.shelf("save12").engines()]
         change = lambda power: self.con.execute(
-            "UPDATE Parts_Designs_StatValues SET UnitValue = ? WHERE DesignID = 10 AND PartStat = 10", (power,))
+            "UPDATE Parts_Designs_StatValues SET UnitValue = ?1, Value = (?1 - 80) * 50 WHERE DesignID = 10 AND PartStat = 10", (power,))
         archive.capture("save12", self.con)
         archive.capture("save12", self.con)  # nothing changed, nothing added
         self.assertEqual(steps(), [("2025-08-04", None, 80.0)])
@@ -2384,7 +2392,7 @@ class RndTests(unittest.TestCase):
                 self.design(team, part, 46023, score, season=2026)
         self.design(5, 7, 46100, 950, season=2026)  # an upgrade during 2026 isn't a winter change
         self.con.execute("UPDATE Player_State SET Day = 46110")
-        power = "UPDATE Parts_Designs_StatValues SET UnitValue = UnitValue + ? WHERE DesignID = 10 AND PartStat = 10"
+        power = "UPDATE Parts_Designs_StatValues SET UnitValue = UnitValue + ?1, Value = Value + ?1 * 50 WHERE DesignID = 10 AND PartStat = 10"
         self.con.execute(power, (6,))
         self.development.apply_run(self.con, 1)  # nor is a development run before the panel first looked
         self.con.executemany("INSERT INTO Parts_TeamHistory VALUES (?, ?, ?)",

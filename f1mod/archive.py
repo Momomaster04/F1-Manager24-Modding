@@ -29,7 +29,7 @@ from typing import Iterator
 from .history import final_standings
 from .queries import career_id, player_team
 from .results import live_seasons, standings, weekends
-from .rnd import car_snapshot, engine_steps
+from .rnd import car_snapshot, correct_steps, engine_steps
 from .savefile import Save
 
 SCHEMA = """
@@ -146,6 +146,9 @@ class Archive:
     @staticmethod
     def _keep_engines(db: sqlite3.Connection, slot: str, con: sqlite3.Connection) -> None:
         """Add a step for every engine change since the last one recorded."""
+        kept = [(i, json.loads(d)) for i, d in db.execute("SELECT StepID, Data FROM SlotEngines WHERE Slot = ? ORDER BY StepID", (slot,))]
+        if correct_steps(con, [d for _, d in kept]):
+            db.executemany("UPDATE SlotEngines SET Data = ? WHERE StepID = ?", [(json.dumps(d), i) for i, d in kept])
         last = db.execute("SELECT Data, Season FROM SlotEngines WHERE Slot = ? ORDER BY StepID DESC LIMIT 1", (slot,)).fetchone()
         run = db.execute("SELECT MAX(RunID) FROM SlotEngines WHERE Slot = ?", (slot,)).fetchone()[0]
         db.executemany("INSERT INTO SlotEngines (Slot, Date, Season, RunID, Data) VALUES (?, ?, ?, ?, ?)",

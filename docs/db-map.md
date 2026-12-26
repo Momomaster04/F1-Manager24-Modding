@@ -64,6 +64,8 @@ Current engine ratings (`UnitValue`):
 | Mercedes | 90 | 50 | 80 | 65 | 82.75 | 70 | 70 |
 | Renault | 80 | 100 | 73 | 75 | 85 | 75 | 100 |
 
+The game shows these from `Value`, not `UnitValue`. Saves edited with f1dbeditor.com have 75 and 100 as the `UnitValue` of Renault's ERS and gearbox durability, but the game shows 60 and 70 (checked on its Powertrain screen).
+
 \* deprecated stats. Whether the game still reads them is **(unverified)**.
 
 ### `Parts_TeamHistory`: which supplier each team has
