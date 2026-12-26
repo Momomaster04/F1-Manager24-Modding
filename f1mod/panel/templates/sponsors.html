@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Sponsors · FIA Control{% endblock %}
+{% block content %}
+<div class="race-head"><h1>Teams</h1><p class="readonly">View only.</p></div>
+{% include "_teamtabs.html" %}
+<section class="card">
+  <h2>What sponsors have paid in {{ data.season }}</h2>
+  <p class="muted">Money so far this season. Up front is paid when the deals start, engagement is paid during the season, and a race bonus is paid each time a driver hits the sponsor's target. The save doesn't say which sponsor each payment came from.</p>
+  <div class="scroll"><table class="sortable">
+    <thead><tr><th>Team</th><th class="num" aria-sort="descending">Total</th><th class="num">Up front</th><th class="num">Engagement</th><th class="num">Race bonuses</th><th class="num">Targets hit{% if data.targets %} (of {{ data.targets }}){% endif %}</th></tr></thead>
+    <tbody>
+      {% for t in data.teams %}
+      <tr class="{{ 'highlight' if t.id == data.player_team }}">
+        <td><span class="team"><i style="background: {{ t.colour }}"></i>{{ t.name }}</span></td>
+        <td class="num" data-v="{{ t.total }}"><strong>{{ t.total | money }}</strong></td>
+        {% for v in (t.up_front, t.engagement_paid, t.bonus) %}<td class="num" data-v="{{ v }}">{{ v | money if v else '–' }}</td>{% endfor %}
+        <td class="num">{{ t.hits }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+<section class="card">
+  <h2>Who sponsors who</h2>
+  <p class="muted">Every team has one title sponsor and up to five others. Engagement points are how much promotion the team has done for its title sponsor this season.</p>
+  <div class="scroll"><table class="sortable">
+    <thead><tr><th>Team</th><th>Title sponsor</th><th class="num">Engagement points</th><th>Other sponsors</th></tr></thead>
+    <tbody>
+      {% for t in data.teams %}
+      <tr class="{{ 'highlight' if t.id == data.player_team }}">
+        <td><span class="team"><i style="background: {{ t.colour }}"></i>{{ t.name }}</span></td>
+        <td>{% if t.title %}<strong>{{ t.title }}</strong>{% else %}<span class="muted">Not chosen yet</span>{% endif %}</td>
+        <td class="num" data-v="{{ t.engagement or 0 }}">{{ '{:,}'.format(t.engagement) if t.engagement is not none else '–' }}</td>
+        <td>{{ t.others | join(', ') or '–' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+<script src="{{ url_for('static', filename='sort.js') }}"></script>
+{% endblock %}

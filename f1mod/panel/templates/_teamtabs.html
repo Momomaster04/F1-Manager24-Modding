@@ -1,5 +1,5 @@
 <nav class="sessions" aria-label="Teams">
-  {% for key, label in [('teams_page', 'Facilities'), ('pit_crews_page', 'Pit crews'), ('board_page', 'Rating and board')] %}
+  {% for key, label in [('teams_page', 'Facilities'), ('pit_crews_page', 'Pit crews'), ('board_page', 'Rating and board'), ('sponsors_page', 'Sponsors')] %}
   <a href="{{ url_for(key, slot=slot) }}" class="{{ 'active' if key == request.endpoint }}" {% if key == request.endpoint %}aria-current="page"{% endif %}>{{ label }}</a>
   {% endfor %}
 </nav>

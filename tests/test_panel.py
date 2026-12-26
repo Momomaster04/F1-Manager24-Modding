@@ -1820,6 +1820,48 @@ class TeamsTests(unittest.TestCase):
             self.assertIn("Target in 2025: P7 → P3", post(board, **{"target-5": "3"}))
 
 
+class SponsorsTests(unittest.TestCase):
+    """The player is Alpine (5), the season is 2025, which starts on day 45658."""
+
+    def setUp(self):
+        self.con = open_db()
+        self.con.executescript("""
+            DROP TABLE IF EXISTS Finance_Transactions; DROP TABLE IF EXISTS Races;
+            CREATE TABLE Finance_Transactions (TeamID INTEGER, Day INTEGER, Value INTEGER, TransactionType INTEGER, Reference INTEGER, AffectsCostCap INTEGER);
+            CREATE TABLE Races (RaceID INTEGER, SeasonID INTEGER);
+            CREATE TABLE Sponsorship_ActivePackages (TeamID INTEGER, SponsorID TEXT, SponsorType INTEGER, Engagement INTEGER, Slot INTEGER);
+            CREATE TABLE Sponsorship_RaceBonuses (DriverID INTEGER, RaceID INTEGER, Difficulty INTEGER, Position INTEGER, Selected INTEGER, Achieved INTEGER);
+            INSERT INTO Races VALUES (1, 2024), (2, 2025), (3, 2025);
+            INSERT INTO Sponsorship_RaceBonuses VALUES (10, 1, 0, 1, 1, 1), (10, 2, 0, 1, 1, 1), (10, 2, 1, 3, 0, 0), (10, 3, 0, 1, 1, 0);
+            INSERT INTO Sponsorship_ActivePackages VALUES (1, 'EuroWireExchange', 1, NULL, 1), (1, 'MMOX', 1, NULL, 0), (1, 'Vaonv', 0, 13532, NULL);
+            INSERT INTO Finance_Transactions VALUES (1, 45657, 999, 36, -1, 0), (1, 45658, 7000000, 36, -1, 0), (1, 45658, 1000000, 36, -1, 0),
+                (1, 45749, 2000000, 37, -1, 0), (1, 45760, 500000, 38, -1, 0), (1, 45760, 5, 10, -1, 0), (1, 46023, 999, 38, -1, 0);""")
+
+    def tearDown(self):
+        self.con.close()
+
+    def test_overview(self):
+        from f1mod import sponsors
+        data = sponsors.overview(self.con)
+        first = data["teams"][0]
+        self.assertEqual((first["id"], first["title"], first["engagement"], first["others"]), (1, "Vaonv", 13532, ["MMOX", "Euro Wire Exchange"]))
+        # last year's, next year's and other kinds of payment don't count
+        self.assertEqual((first["up_front"], first["engagement_paid"], first["bonus"], first["hits"], first["total"]), (8000000, 2000000, 500000, 1, 10500000))
+        self.assertEqual(data["targets"], 4)
+        alpine = next(t for t in data["teams"] if t["id"] == 5)  # a new career hasn't picked its sponsors yet
+        self.assertEqual((alpine["title"], alpine["others"], alpine["total"]), (None, [], 0))
+
+    def test_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.con.commit()
+            db = self.con.serialize()
+            compressed = zlib.compress(db * 3, 6)
+            (Path(tmp) / "save12.sav").write_bytes(b"GVAS" + bytes(60) + struct.pack("<4I", len(compressed), *[len(db)] * 3) + compressed)
+            page = create_app(tmp, backup_dir=Path(tmp) / "b", check_game=False).test_client().get("/s/save12/teams/sponsors").get_data(as_text=True)
+        for text in ("Not chosen yet", "Euro Wire Exchange", "13,532", "(of 4)"):
+            self.assertIn(text, page)
+
+
 class RndTests(unittest.TestCase):
     START, TODAY = 45658, 45873
 

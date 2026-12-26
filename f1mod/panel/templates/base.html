@@ -15,7 +15,7 @@
       <a href="{{ url_for('history_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'history_page' }}">History</a>
       <a href="{{ url_for('rnd_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'rnd_page' }}">R&amp;D</a>
       <a href="{{ url_for('people_page', slot=slot) }}" class="{{ 'active' if request.endpoint in ('people_page', 'person_page', 'contract_page', 'swap_page', 'sign_page') or (request.endpoint == 'saved' and result.back in ('person_page', 'contract_page', 'swap_page', 'sign_page')) }}">People</a>
-      <a href="{{ url_for('teams_page', slot=slot) }}" class="{{ 'active' if request.endpoint in ('teams_page', 'facilities_page', 'pit_crews_page', 'board_page') or (request.endpoint == 'saved' and result.back in ('facilities_page', 'pit_crews_page', 'board_page')) }}">Teams</a>
+      <a href="{{ url_for('teams_page', slot=slot) }}" class="{{ 'active' if request.endpoint in ('teams_page', 'facilities_page', 'pit_crews_page', 'board_page', 'sponsors_page') or (request.endpoint == 'saved' and result.back in ('facilities_page', 'pit_crews_page', 'board_page')) }}">Teams</a>
       <a href="{{ url_for('engines', slot=slot) }}" class="{{ 'active' if request.endpoint == 'engines' or (request.endpoint == 'saved' and result.back == 'engines') }}">Engines</a>
       <a href="{{ url_for('development_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'development_page' or (request.endpoint == 'saved' and result.back == 'development_page') }}">Development</a>
       <a href="{{ url_for('suppliers', slot=slot) }}" class="{{ 'active' if request.endpoint == 'suppliers' or (request.endpoint == 'saved' and result.back == 'suppliers') }}">Suppliers</a>
