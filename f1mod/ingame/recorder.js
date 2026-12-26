@@ -6,7 +6,7 @@
     window.__f1modRecorder = true;
 
     const TO = "http://127.0.0.1:5000/ingame/screen";
-    const MOST_HTML = 600000, MOST_SENT = 60;
+    const MOST_HTML = 600000, MOST_SENT = 80;
     const MAKERS = [/ferrari/i, /mercedes/i, /honda/i, /renault/i];
     const started = Date.now();
     const seen = {};
@@ -59,6 +59,54 @@
         send({ parts: names, engines: engines.yes, html: engines.yes ? engines.html.slice(0, MOST_HTML) : "", modules: engines.yes ? modules() : [] });
     }
 
+    // ---- the start menu's page, which our code doesn't run on yet ----
+
+    // The career's own page comes first: if even that can't be read, the game is refusing, whatever the others are called
+    const PAGES = ["TeamManagement", "FrontEnd", "FrontEndMenu", "MainMenu", "Main", "StartMenu", "StartScreen", "Start", "Title", "TitleScreen", "Menu", "Menus",
+        "MainMenus", "Home", "Lobby", "Shell", "Boot", "Splash", "Launch", "Index", "Game", "UI", "Default", "Career", "CareerSetup", "NewCareer", "CareerStart",
+        "CareerMode", "CreateATeam", "CreateTeam", "TeamCreator", "CreateYourTeam", "CustomTeam", "TeamCustomisation", "TeamSelect", "TeamSelection", "PreSeason",
+        "SeasonStart", "PreGame", "OutGame", "NonCareer", "RaceWeekend", "Loading"];
+    const MOST_SCRIPTS = 2;  // for each page: only the ones that start it, not the whole menu
+
+    function read(file, then) {
+        const x = new XMLHttpRequest();
+        let finished = false;
+        const done = (problem) => { if (!finished) { finished = true; then(problem ? "" : String(x.responseText || ""), problem || String(x.status)); } };
+        x.onload = () => done("");
+        x.onerror = () => done("error");
+        try { x.open("GET", file); x.send(); } catch (e) { done(String(e)); }
+        setTimeout(() => done("no answer"), 4000);
+    }
+
+    function starters(html) {
+        const found = [];
+        for (const tag of html.match(/<script[^>]*>/gi) || []) {
+            for (const name of ["data-main", "src"]) {
+                const value = (tag.match(new RegExp(name + "\\s*=\\s*[\"']([^\"']+)", "i")) || [])[1];
+                if (value && !/\/lib\/|require|:\/\//i.test(value)) found.push(/\.js$/i.test(value) ? value : value + ".js");
+            }
+        }
+        return found.slice(0, MOST_SCRIPTS);
+    }
+
+    function askForPages() {
+        const queue = PAGES.map((p) => p + ".html"), answers = [];
+        const next = () => {
+            const file = queue.shift();
+            if (!file) return send({ answers: answers });
+            read(file, (text, status) => {
+                answers.push(file + " | " + status + " | " + text.length);
+                if (text && /^(0|200)$/.test(status)) {
+                    send({ file: file, text: text.slice(0, 1200000) });
+                    if (/\.html$/.test(file)) queue.unshift.apply(queue, starters(text));
+                }
+                next();
+            });
+        };
+        next();
+    }
+
     send({ parts: ["(the recorder started)"], engines: false, html: "", modules: [] });
+    setTimeout(askForPages, 3000);
     setInterval(() => { try { look(); } catch (e) { /* the menu is being rebuilt: try again next time */ } }, 1000);
 })();
