@@ -23,6 +23,8 @@ The game can't run new logic, so the tool works on the save file between session
 - Manual regulation eras, for careers with engine projects turned off: new regs reshuffle the order, development years bring steady gains, freezes allow reliability fixes only, and a catch-up allowance helps manufacturers far behind
 - An Engines page inside the game itself, opened from the game's own bottom bar: every manufacturer's engine side by side, with live numbers from the panel
 - Engine projects, run from that page: develop this season's engine, next season's, or an all-new one for a coming overhaul, choosing how hard to push. An engine cost cap limits every manufacturer, engines further behind get more upgrades (like the real ADUO rules), and rivals run their own projects. Choices wait until the game is closed, then go into the newest save with a backup and an undo
+- Facilities, staff and expertise count for engines: the works team's design centre, factory, test centre and technical chief decide how much a project gains and how often it fails, and give every maker a head start on a new engine. Research can go in the wrong direction, and it takes testing to notice
+- Engine power also reaches top speed, which the game alone doesn't do: cars get drag reduction in line with their engine, and it can be taken off again exactly
 - An engine rules calendar: frozen in 2024 and 2025, an ERS overhaul in 2026, then no change, minor changes or a freeze each year, chosen by the end of April. Overhauls need four years between them and two years' notice, and each one has a focus
 
 **Read-only views:**

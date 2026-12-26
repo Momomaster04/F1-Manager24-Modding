@@ -50,13 +50,15 @@ def car_snapshot(con: sqlite3.Connection) -> dict:
     today, season = con.execute("SELECT Day, CurrentSeason FROM Player_State").fetchone()
     names, colours = team_names(con), team_colours(con)
     designs: dict[int, dict] = {}
+    # what a car got from its engine (see workshop.py) isn't something the team developed
+    from_engine = dict(con.execute("SELECT DesignID, Added FROM F1Mod_TopSpeed")) if _has_table(con, "F1Mod_TopSpeed") else {}
     for design, team, part, day, stat, value in con.execute(
             "SELECT d.DesignID, d.TeamID, d.PartType, d.DayCompleted, s.PartStat, s.Value FROM Parts_Designs d "
             "JOIN Parts_Designs_StatValues s ON s.DesignID = d.DesignID "
             "WHERE d.ValidFrom = ? AND d.DayCompleted > 0 AND d.PartType BETWEEN 3 AND 8 "
             "ORDER BY d.DayCompleted, d.DesignID, s.PartStat", (season,)):
         row = designs.setdefault(design, {"design": design, "team": team, "part": part, "day": day, "stats": {}})
-        row["stats"][str(stat)] = round(value / 10, 8)
+        row["stats"][str(stat)] = round((value - (from_engine.get(design, 0) if stat == 4 else 0)) / 10, 8)
     return {"season": season, "today": today, "player": con.execute("SELECT TeamID FROM Player").fetchone()[0],
             "teams": [{"team_id": t, "team": names[t].strip(), "colour": colours.get(t, "#888888")} for t in f1_teams(con)],
             "designs": list(designs.values())}

@@ -10,7 +10,7 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from f1mod import development, projects, rules
+from f1mod import development, projects, rnd, rules, workshop
 from f1mod.archive import Archive
 from f1mod.panel import apply_changes, autopilot, create_app, list_saves
 from f1mod.queries import career_id
@@ -262,6 +262,111 @@ class ProjectTests(unittest.TestCase):
         projects.advance(con, 1)
         self.assertNotEqual(self.engines(), before)
         self.assertFalse(projects.due(con))
+
+    def facilities(self, team, level, condition=1.0, skill=None):
+        self.con.executescript("CREATE TABLE IF NOT EXISTS Buildings (BuildingID INTEGER, UpgradeLevel INTEGER); CREATE TABLE IF NOT EXISTS Buildings_HQ "
+                               "(BuildingID INTEGER, BuildingType INTEGER, TeamID INTEGER, DegradationValue REAL);")
+        self.con.execute("DELETE FROM Buildings_HQ WHERE TeamID = ?", (team,))
+        for kind in workshop.NAMES:
+            self.con.execute("INSERT INTO Buildings VALUES (?, ?)", (kind * 1000 + level, level))
+            self.con.execute("INSERT INTO Buildings_HQ VALUES (?, ?, ?, ?)", (kind * 1000 + level, kind, team, condition))
+        self.con.execute("DELETE FROM Buildings WHERE rowid NOT IN (SELECT MIN(rowid) FROM Buildings GROUP BY BuildingID)")
+        if skill is not None:
+            self.con.execute("CREATE TABLE IF NOT EXISTS Staff_PerformanceStats (StaffID INTEGER, StatID INTEGER, Val INTEGER)")
+            self.con.execute("DELETE FROM Staff_GameData WHERE StaffID = 9001")
+            self.con.execute("DELETE FROM Staff_Contracts WHERE StaffID = 9001")
+            self.con.execute("DELETE FROM Staff_PerformanceStats WHERE StaffID = 9001")
+            self.con.execute("INSERT INTO Staff_GameData (StaffID, StaffType) VALUES (9001, 1)")
+            self.con.execute("INSERT INTO Staff_Contracts (StaffID, ContractType, TeamID, PosInTeam) VALUES (9001, 0, ?, 1)", (team,))
+            self.con.execute("INSERT INTO Staff_PerformanceStats (StaffID, StatID, Val) VALUES (9001, 1, ?)", (skill,))
+
+    def test_better_facilities_and_staff_mean_bigger_gains_and_fewer_failures(self):
+        team, seen = workshop.works_team(self.con, self.mine), []
+        for level, condition, skill in ((0, 1.0, 50), (4, 0.3, 50), (4, 1.0, 50), (4, 1.0, 95), (5, 1.0, 95)):
+            self.facilities(team, level, condition, skill)
+            seen.append((projects._mean_gain(self.con, self.mine, POWER, "normal", "now", 2027)[0], projects._mean_gain(self.con, self.mine, ERS, "normal", "now", 2027)[0],
+                         -projects.risk(self.con, self.mine, "aggressive")))
+        for i in range(3):
+            self.assertEqual([s[i] for s in seen], sorted(s[i] for s in seen))
+            self.assertLess(seen[0][i], seen[-1][i])
+
+    def test_projects_teach_and_an_overhaul_makes_part_of_it_useless(self):
+        known = lambda: workshop.expertise(self.con, self.mine, POWER, projects.reading(self.con, self.mine, POWER)[1])
+        before = known()
+        projects.apply_choices(self.con, [start()])
+        race(self.con, 3)
+        projects.advance(self.con, 1)
+        after = known()
+        self.assertGreater(after, before)
+        with mock.patch.object(rules, "rule", lambda con, season: ("overhaul", "power")):
+            new_season(self.con)
+            projects.advance(self.con, 1)
+        self.assertAlmostEqual(known(), after * 0.4)
+
+    def test_a_new_engine_starts_from_what_the_facilities_give(self):
+        con = self.con = career(0, 2024)
+        self.addCleanup(con.close)
+        team = workshop.works_team(con, self.mine)
+        shares = []
+        for level in (0, 5):
+            self.facilities(team, level)
+            shares.append(self.part(0, "regs")["stats"][0]["value"])
+        self.assertGreater(shares[0], 5)
+        self.assertGreater(shares[1], shares[0] + 5)
+
+    def test_research_in_the_wrong_direction_is_worth_less_until_you_turn_back(self):
+        con = self.con = career(12, 2024)
+        self.addCleanup(con.close)
+        with mock.patch.object(projects, "WRONG_WAY", (1, 0)), mock.patch.object(projects, "NOTICED", (0, 0)):
+            projects.apply_choices(con, [start(target="regs")])
+            race(con, 3)
+            projects.advance(con, 1)
+        value = lambda **o: projects.new_engine(con, self.mine, 2026, POWER, **o)
+        self.assertGreater(value(), value(honest=True))  # nobody knows yet
+        self.assertFalse(self.part(0, "regs")["stats"][0]["wrong_way"])
+        redirect = {"kind": "redirect", "part": 0, "stat": 10}
+        self.assertEqual(len(projects.apply_choices(con, [redirect])[1]), 1)
+        with mock.patch.object(projects, "NOTICED", (1, 0)):
+            projects.apply_choices(con, [start(target="regs")])
+            race(con, 3)
+            projects.advance(con, 1)
+        self.assertTrue(self.part(0, "regs")["stats"][0]["wrong_way"])
+        found = value()
+        self.assertEqual(projects.apply_choices(con, [redirect])[1], [])
+        self.assertAlmostEqual(value(), found)
+        self.assertFalse(self.part(0, "regs")["stats"][0]["wrong_way"])
+
+    def test_a_failure_hurts_a_related_stat(self):
+        fuel = (0, 6)
+        with mock.patch.object(projects, "risk", lambda *a: 1.0), mock.patch.object(projects, "SIDE_EFFECTS", {POWER: (fuel,)}):
+            before = self.stat(fuel)
+            projects.apply_choices(self.con, [start()])
+            race(self.con, 3)
+            projects.advance(self.con, 1)
+        self.assertLess(self.stat(fuel), before)
+
+    def test_strong_engines_make_faster_cars_and_it_can_be_taken_off(self):
+        self.con.execute("DELETE FROM Parts_Designs WHERE DesignID BETWEEN 5000 AND 5999")
+        teams = [t for t, in self.con.execute("SELECT TeamID FROM Parts_Enum_EngineManufacturers ORDER BY TeamID")]
+        for i, team in enumerate(teams):
+            self.con.execute("INSERT INTO Parts_Designs (DesignID, TeamID, PartType, ValidFrom, DayCompleted) VALUES (?, ?, 5, 2027, 1)", (5000 + i, team))
+            self.con.execute("INSERT INTO Parts_Designs_StatValues (DesignID, PartStat, Value, UnitValue) VALUES (?, 4, 500, 50)", (5000 + i,))
+        read = lambda: {t: v for t, v in self.con.execute("SELECT TeamID, Value FROM Parts_Designs JOIN Parts_Designs_StatValues USING (DesignID) WHERE DesignID BETWEEN 5000 AND 5999")}
+        projects.advance(self.con, 1)
+        projects.apply_choices(self.con, [start(part=1, stat=15)])
+        projects.advance(self.con, 1)
+        power = {workshop.works_team(self.con, m): projects.reading(self.con, m, POWER)[1] for m, _, _ in development.makers(self.con)}
+        cars = read()
+        self.assertEqual(sorted(cars, key=cars.get), sorted(cars, key=power.get))
+        self.assertLess(cars[min(power, key=power.get)], 500)
+        self.assertGreater(cars[max(power, key=power.get)], 500)
+        for _ in range(3):  # it isn't added again and again
+            workshop.match_top_speed(self.con)
+        self.assertEqual(read(), cars)
+        shown = {d["design"]: d["stats"]["4"] for d in rnd.car_snapshot(self.con)["designs"] if 5000 <= d["design"] < 6000}
+        self.assertEqual(set(shown.values()), {50})  # the charts show what the team developed
+        projects.turn_off(self.con)
+        self.assertEqual({round(v, 6) for v in read().values()}, {500})
 
     def test_calling_an_overhaul_off_refunds_its_research(self):
         season = new_season(self.con)

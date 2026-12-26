@@ -200,7 +200,16 @@
         else if (!j.ready) press(card, "Cancel, get " + money(j.refund) + " back", { marginTop: "1rem" }, IDLE, () => choose({ kind: "cancel", project: j.id }));
     }
 
-    function chooser(card, part, p, data, where) {
+    function behindEngine(parent, p) {
+        const line = row(parent, { marginLeft: "auto", height: "2.2rem", padding: "0 0.4rem 0 1rem", borderRadius: "0.33rem", backgroundColor: C.panel });
+        for (const b of p.behind_engine) {
+            const item = row(line, { marginRight: "1.1rem" });
+            label(item, b.label + "  " + b.value, { marginRight: "0.5rem" });
+            meter(item, b.strength, b.strength < 0.4 ? C.down : C.up, { width: "3.5rem" });
+        }
+    }
+
+    function chooser(card, title, part, p, data, where) {
         const unit = where.key === "regs" ? "%" : "";
         const open = part.stats.filter((s) => !s.blocked);
         const spot = where.key + part.part, pick = picks[spot] = picks[spot] || { stat: null, push: "normal" };
@@ -219,6 +228,12 @@
             return;
         }
         const stat = part.stats.filter((s) => s.stat === pick.stat)[0], me = p.everyone.filter((m) => m.yours)[0], left = p.cap - me.spent;
+        if (stat.wrong_way) {
+            label(card, "Wrong direction! This research is only worth 40%.", { color: C.down, marginBottom: "0.4rem" });
+            press(card, "Change direction, keep 40%", { marginBottom: "0.6rem" }, IDLE, () => choose({ kind: "redirect", part: part.part, stat: stat.stat }));
+        }
+        label(title, "Expertise " + stat.expertise, { color: C.dim, marginLeft: "auto" });
+        if (stat.side) label(card, "Can hurt if it fails: " + stat.side, { color: C.dim, fontSize: "0.95rem", marginBottom: "0.4rem" });
         for (const push of p.pushes) {
             const chosen = push.key === pick.push, look = chosen ? LIT : { backgroundColor: C.row, color: C.cream };
             const line = column(card, { marginBottom: "0.25rem", padding: "0.4rem 0.8rem", borderRadius: "0.33rem" });
@@ -227,7 +242,7 @@
             box(top, { fontSize: "1.1rem", fontWeight: "bold" }, range(stat.gain[push.key], unit));
             const under = row(line, { justifyContent: "space-between", opacity: "0.75" });
             box(under, { fontSize: "0.95rem" }, push.races + " races  \u00b7  " + money(part.cost[push.key]));
-            box(under, { fontSize: "0.95rem" }, !push.risk ? "No risk" : push.risk + (part.part === 0 && where.key === "now" ? "% risk to durability" : "% risk of no gain"));
+            box(under, { fontSize: "0.95rem" }, !push.risk ? "No risk" : push.risk + (stat.side ? "% risk of a failure" : "% risk of no gain"));
             clickable(line, look, chosen ? LIT : { backgroundColor: "#4a4c68", color: C.cream }, () => { pick.push = push.key; draw(data); });
         }
         box(card, { flex: "1 1 auto" });
@@ -258,6 +273,7 @@
                 const busy = t.parts.filter((part) => part.project).length;
                 press(pickers, t.label + (busy ? "  \u00b7  " + busy + " running" : ""), { marginRight: "0.3rem", padding: "0 1.2rem" }, t.key === target ? LIT : IDLE, () => { target = t.key; draw(data); });
             }
+            behindEngine(pickers, p);
             if (where.closed) {
                 const note = panel(parent, false, { marginBottom: "0.9rem", flexShrink: "0" });
                 label(note, where.closed + ".", { fontSize: "1.15rem" });
@@ -268,25 +284,26 @@
                     const title = row(card);
                     slashes(title, "1.1rem", colour);
                     heading(title, part.label, "1.4rem", C.cream);
-                    if (part.project) running(card, part, colour); else chooser(card, part, p, data, where);
+                    if (part.project) running(card, part, colour); else chooser(card, title, part, p, data, where);
                 });
             }
         }
         const table = panel(parent, false, { flexShrink: "0" });
-        const cols = ["8rem", "auto", "auto", "8rem", "9rem", "9rem"];
+        const cols = ["8rem", "auto", "auto", "7rem", "7rem", "9rem", "9rem"];
         const cell = (line, i, text, style) => label(line, text, Object.assign({ width: cols[i], flex: cols[i] === "auto" ? (i === 1 ? "1.3 1 0" : "1 1 0") : "0 0 auto", minWidth: "0", whiteSpace: "nowrap", overflow: "hidden" }, style));
         const end = { justifyContent: "flex-end" };
         const top = row(table, { backgroundColor: C.head, height: "2rem", padding: "0 0.9rem", marginBottom: "0.17rem" });
-        ["Manufacturer", "Working on", "Latest result", "Upgrades", p.overhaul ? p.overhaul + " research" : "", "Spent in " + p.season].forEach((text, i) => cell(top, i, text, i > 2 ? end : {}));
+        ["Manufacturer", "Working on", "Latest result", "Top speed", "Upgrades", p.overhaul ? p.overhaul + " research" : "", "Spent in " + p.season].forEach((text, i) => cell(top, i, text, i > 2 ? end : {}));
         for (const m of p.everyone) {
             const line = row(table, { backgroundColor: C.row, height: "2.2rem", padding: "0 0.9rem", marginBottom: "0.17rem" });
             cell(line, 0, m.name, { fontWeight: "bold", color: m.yours ? C.up : C.cream });
             cell(line, 1, m.running.join(", ") || (m.yours ? "Nothing yet" : p.on && !p.waiting.length ? "Nothing" : "Starts when you close the game"), { color: m.running.length ? C.cream : C.dim, fontSize: "1rem" });
             const l = m.latest[0];
             cell(line, 2, l ? l.key + " " + (l.change ? signed(l.change) + l.unit : "no gain") + ", " + l.date : "\u2013", { fontSize: "1rem" });
-            cell(line, 3, p.locked ? "Frozen" : m.used + " of " + m.allowed, end);
-            cell(line, 4, m.research === null ? "" : m.research + "%", end);
-            cell(line, 5, money(m.spent), end);
+            cell(line, 3, signed(m.top_speed), Object.assign({ color: m.top_speed < 0 ? C.down : C.up }, end));
+            cell(line, 4, p.locked ? "Frozen" : m.used + " of " + m.allowed, end);
+            cell(line, 5, m.research === null ? "" : m.research + "%", end);
+            cell(line, 6, money(m.spent), end);
         }
     }
 
