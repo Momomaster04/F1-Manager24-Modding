@@ -3,6 +3,7 @@
 {% macro time(n) %}{{ n }} season{{ '' if n == 1 else 's' }}{% endmacro %}
 {% block content %}
 <h1>Your engine</h1>
+{% if waiting %}<section class="warning"><p><strong>{{ 'Noted. ' if queued }}Goes into this career when the game closes:</strong> {{ waiting | join('; ') }}. The menus in the game show it already.</p></section>{% endif %}
 {% set mine = data.mine %}
 {% if mine %}
 <section class="card contract">
@@ -36,33 +37,30 @@
   <p class="muted">You keep buying an engine until then. In its first season your engine breaks more, because it's your first.</p>
   <form method="post" action="{{ url_for('programme_start', slot=slot) }}" onsubmit="return confirm('Start this engine in {{ slot }}? The first payment is taken straight away.')">
     <input type="hidden" name="token" value="{{ token }}">
-    <div class="scroll"><table>
-      <thead><tr><th></th><th>Built</th><th class="num">Heritage</th><th></th><th class="num">You pay now</th><th class="num">Then, until it races</th><th class="num">Partner pays towards projects a year</th></tr></thead>
-      <tbody>
-        <tr><td><input type="radio" name="partner" value="" id="p-alone" checked></td><td><label for="p-alone">On your own</label></td><td class="num">{{ data.alone.heritage }}</td><td class="muted">No racing history</td>
-          <td class="num">{{ data.costs.alone.upfront | money }}</td><td class="num">{{ data.costs.alone.rest | money }}</td><td class="num">–</td></tr>
-        {% for p in data.partners %}
-        <tr><td><input type="radio" name="partner" value="{{ p.name }}" id="p-{{ p.name }}"></td><td><label for="p-{{ p.name }}">With {{ p.name }}</label></td><td class="num">{{ p.heritage }}</td><td class="muted">{{ p.record }}</td>
-          <td class="num">{{ data.costs.partner.upfront | money }}</td><td class="num">{{ data.costs.partner.rest | money }}</td><td class="num">{{ p.pays | money }}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table></div>
+    {% with field = 'partner', alone = '', without = false, picked = '' %}{% include "_offers.html" %}{% endwith %}
     <label class="field" style="max-width: 640px"><span>Name <small class="muted">leave empty for {{ data.alone.engine }}, or your team and partner</small></span><input type="text" name="name" maxlength="20"></label>
-    <p class="muted">Close the game first. A copy of {{ slot }} is kept, so nothing is lost.</p>
+    <p class="muted">If the game is open, it starts as soon as you close it. A copy of {{ slot }} is kept, so nothing is lost.</p>
     <button class="btn primary">Start this engine</button>
   </form>
 </section>
 {% endif %}
 
+{% if data.own_name %}
+<section class="card contract">
+  <h2>Name</h2>
+  <form method="post" action="{{ url_for('programme_name', slot=slot) }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <p class="field"><input type="text" name="name" maxlength="20" required value="{{ data.own_name }}" aria-label="Your engine's name"><button class="btn">Rename</button></p>
+  </form>
+  <p class="muted">Shown everywhere, in the panel and in the game.</p>
+</section>
+{% endif %}
 <form method="post" id="edit-form" action="{{ url_for('programme_prices', slot=slot) }}">
 <input type="hidden" name="token" value="{{ token }}">
 <section class="card contract">
   <h2>Prices</h2>
-  <p class="muted">Change any price here. It counts from now on, and what's already been paid stays paid. Project prices are the same for every manufacturer, and ERS and gearbox projects cost half.</p>
-  {% for p in data.prices %}
-  <label class="field"><span>{{ p.label }} {% if p.value != p.default %}<small class="muted">normally {{ '$' if p.unit == '$' }}{{ p.default | millions if p.unit == '$' else p.default }}{{ 'M' if p.unit == '$' else '%' }}</small>{% endif %}</span>
-    <span>{% if p.unit == '$' %}$<input type="number" step="any" min="0" max="500" required name="price-{{ p.key }}" value="{{ p.value | millions }}" data-label="{{ p.label }}" data-unit="M"> M{% else %}<input type="number" step="1" min="0" max="100" required name="price-{{ p.key }}" value="{{ p.value }}" data-label="{{ p.label }}" data-unit="%"> %{% endif %}</span></label>
-  {% endfor %}
+  <p class="muted">Change any price here. It counts from now on, in both menus in the game and in your next new career, and what's already been paid stays paid. Project prices are the same for every manufacturer, and ERS and gearbox projects cost half.</p>
+  {% include "_prices.html" %}
 </section>
 {% include "_savebox.html" %}
 </form>

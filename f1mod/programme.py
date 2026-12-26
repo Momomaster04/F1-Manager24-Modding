@@ -52,22 +52,34 @@ def shown_price(key: str, value: int) -> str:
     return f"{value}%" if PRICES[key][2] == "%" else _money(value)
 
 
+def prices(con: sqlite3.Connection) -> dict[str, int]:
+    return {key: price(con, key) for key in PRICES}
+
+
+def check_prices(new: dict[str, int]) -> dict[str, int]:
+    """Every price, with the usual ones where there's no new one. Raises ValueError if any makes no sense."""
+    for key, value in new.items():
+        label, _, unit = PRICES[key]
+        _check(label, value, *LIMITS[unit])
+    full = {key: int(new.get(key, default)) for key, (_, default, _) in PRICES.items()}
+    if full["upfront"] > full["factory"]:
+        raise ValueError("what's paid when you start can't be more than the whole factory")
+    return full
+
+
 def set_prices(con: sqlite3.Connection, new: dict[str, int]) -> list[str]:
     """Change prices. They count from now on: what's been paid stays paid."""
-    development.ensure_tables(con)
-    changes = []
-    for key, value in new.items():
-        label, default, unit = PRICES[key]
-        _check(label, value, *LIMITS[unit])
+    full, changes = check_prices({**prices(con), **new}), []
+    for key, value in full.items():
+        label, default, _ = PRICES[key]
         old = price(con, key)
         if value != old:
+            development.ensure_tables(con)
             if value == default:
                 con.execute("DELETE FROM F1Mod_Settings WHERE Key = ?", (f"Price.{key}",))
             else:
                 con.execute("INSERT OR REPLACE INTO F1Mod_Settings VALUES (?, ?)", (f"Price.{key}", str(int(value))))
             changes.append(f"{label}: {shown_price(key, old)} → {shown_price(key, value)}")
-    if price(con, "upfront") > price(con, "factory"):
-        raise ValueError("what's paid when you start can't be more than the whole factory")
     return changes
 
 
@@ -114,7 +126,11 @@ def debut_season(con: sqlite3.Connection, maker_id: int) -> int | None:
 
 def _share(con: sqlite3.Connection, partner: str | None, key: str) -> int:
     """The team's own part of what the factory costs."""
-    return round(price(con, key) * (1 - price(con, "partner_share") / 100 if partner else 1))
+    return _part(prices(con), partner, key)
+
+
+def _part(now: dict[str, int], partner: str | None, key: str) -> int:
+    return round(now[key] * (1 - now["partner_share"] / 100 if partner else 1))
 
 
 def _races_left(con: sqlite3.Connection, season: int, day: int) -> int:
@@ -143,8 +159,46 @@ def cant_start(con: sqlite3.Connection) -> str:
 
 
 def default_name(con: sqlite3.Connection, partner: str | None) -> str:
-    team = team_names(con)[con.execute("SELECT TeamID FROM Player").fetchone()[0]]
+    team = team_names(con).get(con.execute("SELECT TeamID FROM Player").fetchone()[0], "Your team")
     return (f"{team.split()[0]} {partner}" if partner else team)[:NAME_LIMIT].strip()
+
+
+def tidy_name(name: str) -> str:
+    """An engine's name with its spaces in order. Raises ValueError if it can't be used."""
+    name = " ".join(name.split())
+    if not name or len(name) > NAME_LIMIT or not all(c.isalnum() or c in " -.&'" for c in name):
+        raise ValueError(f"an engine's name can have up to {NAME_LIMIT} letters and numbers")
+    return name
+
+
+def _free_name(con: sqlite3.Connection, name: str) -> str:
+    name = tidy_name(name)
+    if name.lower() in {n.lower() for n in [*(m[1] for m in makers(con)), *(b[1] for b in builders(con)), *heritage.RECORDS]}:
+        raise ValueError(f"there's already an engine maker called {name}")
+    return name
+
+
+def mine(con: sqlite3.Connection) -> int | None:
+    """The engine the player started, whether it's racing yet or not."""
+    team = con.execute("SELECT TeamID FROM Player").fetchone()[0]
+    row = con.execute("SELECT Value FROM Parts_Enum_EngineManufacturers WHERE TeamID = ?", (team,)).fetchone()
+    return player_builder(con) if row is None else row[0] if _row(con, row[0]) else None
+
+
+def rename(con: sqlite3.Connection, name: str) -> list[str]:
+    """Give the player's own engine another name, everywhere it's shown."""
+    number = mine(con)
+    if number is None:
+        raise ValueError("you don't have an engine of your own to name")
+    old = workshop._maker(con, number)[0]
+    if tidy_name(name) == old:
+        return []
+    if tidy_name(name).lower() != old.lower():
+        name = _free_name(con, name)
+    name = tidy_name(name)
+    con.execute("UPDATE F1Mod_NewMakers SET Name = ? WHERE MakerID = ?", (name, number))
+    con.execute("UPDATE Parts_Enum_EngineManufacturers SET Name = ? WHERE Value = ?", (name, number))
+    return [f"{old} is now called {name}"]
 
 
 def start(con: sqlite3.Connection, partner: str | None, name: str, day: int) -> tuple[list[str], int]:
@@ -154,11 +208,7 @@ def start(con: sqlite3.Connection, partner: str | None, name: str, day: int) -> 
         raise ValueError(reason)
     if partner is not None and partner not in PARTNERS:
         raise ValueError(f"{partner} isn't looking for a team")
-    name = " ".join((name or default_name(con, partner)).split())
-    if not name or len(name) > NAME_LIMIT or not all(c.isalnum() or c in " -.&'" for c in name):
-        raise ValueError(f"an engine's name can have up to {NAME_LIMIT} letters and numbers")
-    if name.lower() in {n.lower() for n in [*(m[1] for m in makers(con)), *(b[1] for b in builders(con)), *heritage.RECORDS]}:
-        raise ValueError(f"there's already an engine maker called {name}")
+    name = _free_name(con, name or default_name(con, partner))
     _tables(con)
     season, team = _current_season(con), con.execute("SELECT TeamID FROM Player").fetchone()[0]
     number = min([0, *(r[0] for r in con.execute("SELECT MakerID FROM F1Mod_NewMakers"))]) - 1
@@ -285,26 +335,39 @@ def debut(con: sqlite3.Connection, season: int) -> tuple[list[dict], int]:
 
 # ---- what the pages show ----
 
+def offer(now: dict[str, int], alone: str, together: dict[str, str]) -> dict:
+    """What each way to make an engine costs and brings, at these prices. The names are what the engine would be called."""
+    return {"partners": [{"name": p, "heritage": heritage.rating(p), "record": heritage.record(p), "pays": now[p], "engine": together[p]} for p in PARTNERS],
+            "alone": {"heritage": heritage.NEWCOMER, "engine": alone},
+            "costs": {who: {"upfront": _part(now, partner, "upfront"), "rest": max(0, _part(now, partner, "factory") - _part(now, partner, "upfront"))}
+                      for who, partner in (("alone", None), ("partner", PARTNERS[0]))},
+            "prices": [{"key": k, "label": label, "value": now[k], "default": default, "unit": unit} for k, (label, default, unit) in PRICES.items()]}
+
+
+def new_career_view(now: dict[str, int], name: str, plan: dict | None) -> dict:
+    """What a career that hasn't started yet can choose. Its team has no name we could know."""
+    return {"season": lineup.START, "debut": lineup.SEASON, "seasons": lineup.SEASON - lineup.START, "missed": None, "mine": None, "cant_start": "",
+            "chosen": {"partner": plan["partner"]} if plan else None, "name": name,
+            **offer(now, name or "Your team", {p: name or f"Your team {p}" for p in PARTNERS})}
+
+
 def view(con: sqlite3.Connection) -> dict:
     season, day = _current_season(con), con.execute("SELECT Day FROM Player_State").fetchone()[0]
     number, reason = player_builder(con), cant_start(con)
     chance = _first_chance(con, day)
     ready = rules.next_overhaul(con, chance - 1)
     before = rules.next_overhaul(con, season)
-    mine = None
+    built = None
     if number is not None:
         row, name = _row(con, number), workshop._maker(con, number)[0]
         races = _races_to_go(con, number, season, day + 1)
         total = _share(con, row["partner"], "factory")
         when = debut_season(con, number)
-        mine = {"name": name, "partner": row["partner"], "debut": when, "started": f"{game_date(row['day']):%d %b %Y}".lstrip("0"), "paid": row["paid"], "total": max(total, row["paid"]),
+        built = {"name": name, "partner": row["partner"], "debut": when, "started": f"{game_date(row['day']):%d %b %Y}".lstrip("0"), "paid": row["paid"], "total": max(total, row["paid"]),
                 "each": math.ceil(owed(con, number) / races), "races": races if when else None, "heritage": workshop.maker_heritage(con, number),
                 "partner_pays": price(con, row["partner"]) if row["partner"] else 0, "partner_left": partner_left(con, number, season)}
     seasons = ready - season if ready else None
-    return {"mine": mine, "cant_start": "" if number is not None else reason, "season": season, "debut": ready, "seasons": seasons,
+    own = mine(con)
+    return {"mine": built, "own_name": workshop._maker(con, own)[0] if own is not None else None, "cant_start": "" if number is not None else reason, "season": season, "debut": ready, "seasons": seasons,
             "missed": before if before and before != ready else None,
-            "partners": [{"name": p, "heritage": heritage.rating(p), "record": heritage.record(p), "pays": price(con, p), "engine": default_name(con, p)} for p in PARTNERS] if not reason else [],
-            "alone": {"heritage": heritage.NEWCOMER, "engine": default_name(con, None)} if not reason else None,
-            "costs": {who: {"upfront": _share(con, partner, "upfront"), "rest": max(0, _share(con, partner, "factory") - _share(con, partner, "upfront"))}
-                      for who, partner in (("alone", None), ("partner", PARTNERS[0]))},
-            "prices": [{"key": k, "label": label, "value": price(con, k), "default": default, "unit": unit} for k, (label, default, unit) in PRICES.items()]}
+            **offer(prices(con), default_name(con, None), {p: default_name(con, p) for p in PARTNERS})}

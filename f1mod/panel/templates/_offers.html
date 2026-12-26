@@ -1,0 +1,15 @@
+{# Every way to make an engine. `field` is the form's name for it, `alone` the value for no partner, `picked` the one chosen, `without` offers no engine too. #}
+<div class="scroll"><table>
+  <thead><tr><th></th><th>Built</th><th class="num">Heritage</th><th></th><th class="num">You pay now</th><th class="num">Then, until it races</th><th class="num">Partner pays towards projects a year</th></tr></thead>
+  <tbody>
+    {% if without %}
+    <tr><td><input type="radio" name="{{ field }}" value="" id="p-none" {{ 'checked' if picked == '' }}></td><td><label for="p-none">No engine of my own</label></td><td class="num">–</td><td></td><td class="num">–</td><td class="num">–</td><td class="num">–</td></tr>
+    {% endif %}
+    <tr><td><input type="radio" name="{{ field }}" value="{{ alone }}" id="p-alone" {{ 'checked' if picked == alone }}></td><td><label for="p-alone">On your own</label></td><td class="num">{{ data.alone.heritage }}</td><td class="muted">No racing history</td>
+      <td class="num">{{ data.costs.alone.upfront | money }}</td><td class="num">{{ data.costs.alone.rest | money }}</td><td class="num">–</td></tr>
+    {% for p in data.partners %}
+    <tr><td><input type="radio" name="{{ field }}" value="{{ p.name }}" id="p-{{ p.name }}" {{ 'checked' if picked == p.name }}></td><td><label for="p-{{ p.name }}">With {{ p.name }}</label></td><td class="num">{{ p.heritage }}</td><td class="muted">{{ p.record }}</td>
+      <td class="num">{{ data.costs.partner.upfront | money }}</td><td class="num">{{ data.costs.partner.rest | money }}</td><td class="num">{{ p.pays | money }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table></div>

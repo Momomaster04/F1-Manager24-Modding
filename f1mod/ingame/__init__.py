@@ -166,13 +166,14 @@ def add_to_page(page: str, script: str) -> str:
 
 
 def build_mod(paks: Path, record: bool = False, start_page: str | None = None) -> tuple[bytes, Path]:
-    """Our mod file, and the installed mod whose script it builds on. `record` adds the screen recorder,
-    to the start menu as well if we have its page."""
+    """Our mod file, and the installed mod whose script it builds on. The cards on the engine supplier screen go on the
+    start menu too if we have its page. `record` adds the screen recorder to both."""
     mount, name, script, source = find_host(paks)
-    page = b"\n".join((Path(__file__).parent / n).read_bytes() for n in (["page.js", "recorder.js"] if record else ["page.js"]))
+    both = ["cards.js", "recorder.js"] if record else ["cards.js"]
+    page = b"\n".join((Path(__file__).parent / n).read_bytes() for n in ["page.js", *both])
     files = [(name, script + b"\n" + MARK.encode() + b"\n" + page)]
-    if record and start_page:
-        files.append((START_PAGE, add_to_page(start_page, (Path(__file__).parent / "recorder.js").read_text(encoding="utf-8")).encode()))
+    if start_page:
+        files.append((START_PAGE, add_to_page(start_page, "\n".join((Path(__file__).parent / n).read_text(encoding="utf-8") for n in both)).encode()))
     return build_pak(mount, files), source
 
 

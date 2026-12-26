@@ -2,6 +2,7 @@
 {% block content %}
 <h1>Choose a save</h1>
 <p class="muted">Career saves in <code>{{ save_dir }}</code>, newest first.</p>
+<p><a class="link" href="{{ url_for('new_career') }}">Next new career</a> <span class="muted">sets up your own engine, its name and its prices before you create a team.</span></p>
 {% if moved %}<section class="warning" style="margin-bottom: 24px"><p>{{ moved.error or moved.done }}</p></section>{% endif %}
 {% if saves %}
 <div class="save-list">

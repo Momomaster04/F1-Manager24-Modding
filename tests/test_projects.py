@@ -622,7 +622,7 @@ class AutopilotTests(unittest.TestCase):
         self.choose(kind="start", part=0, stat=10, push="normal")
         self.run_once()
         page = self.client.get("/s/autosave/changes").get_data(as_text=True)
-        self.assertIn("Your choices in the game", page)
+        self.assertIn("Your choices", page)
         token = page.split('name="token" value="')[1].split('"')[0]
         self.client.post(f"/s/autosave/changes/{self.archive.edits('autosave')[0]['code']}/undo", data={"token": token})
         self.assertEqual((self.programme()["balance"], self.programme()["on"]), (50_000_000, False))

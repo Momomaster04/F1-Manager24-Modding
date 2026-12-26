@@ -388,6 +388,7 @@
     }
 
     function draw(data, problem) {
+        shown = data ? JSON.stringify(data) : "";
         while (overlay.firstChild) overlay.removeChild(overlay.firstChild);
         if (!backdrop) for (const at of ["18%", "42%", "66%", "90%"]) {  // the faint panel lines of the game's menu background
             box(overlay, { position: "absolute", left: at, top: "0", width: "0.06rem", height: "100%", backgroundColor: "rgba(29, 29, 42, 0.10)" });
@@ -411,6 +412,32 @@
         if (problem) clickable(box(note, { alignSelf: "flex-start", marginTop: "1.2rem", padding: "0.6rem 1.6rem", borderRadius: "0.33rem", fontSize: "1.1rem" }, "Try again"),
             LIT, { backgroundColor: "#ffffff", color: C.dark }, refresh);
     }
+
+    // Changes made on the panel show up while the page is open. Nothing is redrawn unless something is different.
+    let shown = "", lastAsked = 0, asking = false;
+    function keepUp() {
+        if (!overlay || !shown || asking || Date.now() - lastAsked < 4000) return;
+        const was = shown;
+        lastAsked = Date.now();
+        asking = true;
+        const at = request;
+        const x = new XMLHttpRequest();
+        const over = () => { asking = false; };
+        x.onerror = over;
+        x.onload = () => {
+            over();
+            let data = null;
+            try { data = JSON.parse(x.responseText); } catch (e) { return; }
+            if (!overlay || at !== request || was !== shown || !data.makers || JSON.stringify(data) === was) return;
+            const list = overlay.querySelector("[data-f1mod=body]"), top = list ? list.scrollTop : 0;
+            draw(data);
+            const again = overlay.querySelector("[data-f1mod=body]");
+            if (again) again.scrollTop = top;
+        };
+        x.open("GET", PANEL + "?t=" + lastAsked);
+        x.send();
+    }
+    setInterval(() => { try { keepUp(); } catch (e) { asking = false; } }, 1000);
 
     function refresh() {
         draw(null);

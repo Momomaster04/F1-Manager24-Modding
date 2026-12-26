@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Next new career · FIA Control{% endblock %}
+{% block content %}
+<h1>Next new career</h1>
+<p class="muted">What the engine supplier screen shows when you create a team. Change it here or on that screen: they're the same thing.</p>
+{% if problem %}<section class="warning"><p>Not saved: {{ problem }}.</p></section>{% elif saved %}<section class="warning"><p>Saved. The game shows it within a few seconds.</p></section>{% endif %}
+<form method="post">
+<input type="hidden" name="token" value="{{ token }}">
+<section class="card">
+  <h2>Your engine</h2>
+  <p>It starts when the career does and races in <strong>{{ data.debut }}</strong>, so there are {{ data.seasons }} seasons to build it. You still pick a supplier to race with until then.</p>
+  {% with field = 'engine', alone = 'alone', without = true, picked = (data.chosen.partner or 'alone') if data.chosen else '' %}{% include "_offers.html" %}{% endwith %}
+  <label class="field" style="max-width: 640px"><span>Name <small class="muted">leave empty to use your team's name</small></span><input type="text" name="name" maxlength="20" value="{{ data.name }}"></label>
+</section>
+<section class="card contract">
+  <h2>Prices</h2>
+  <p class="muted">For new careers only. A career you've already started has its own prices on its Your engine page.</p>
+  {% include "_prices.html" %}
+</section>
+<button class="btn primary">Save</button>
+</form>
+{% endblock %}

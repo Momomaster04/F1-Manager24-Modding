@@ -120,6 +120,7 @@ class EnginePageTests(unittest.TestCase):
             (paks / "ui.pak").write_bytes(ingame.build_pak(MOUNT, [(ingame.HOST_SCRIPT, SCRIPT)]))
             plain, recording = (ingame.build_mod(paks, record)[0] for record in (False, True))
         self.assertNotIn(b"/ingame/screen", plain)
+        self.assertIn(b"/ingame/supplier", plain)
         self.assertIn(b"/ingame/screen", recording)
         self.assertIn(b"/ingame/engines.json", recording)
 
@@ -145,7 +146,8 @@ class EnginePageTests(unittest.TestCase):
         self.assertTrue(ours.startswith(page.split("</html>")[0]))
         self.assertTrue(ours.rstrip().endswith("</html>"))
         self.assertIn("__f1modRecorder", ours)
-        self.assertNotIn(b"FrontEnd.html", plain)  # an ordinary install leaves the start menu alone
+        self.assertIn(b"FrontEnd.html", plain)  # an ordinary install has the engine cards there, and no recorder
+        self.assertNotIn(b"__f1modRecorder", plain)
 
     def test_recorded_screens_are_kept_one_by_one(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -41,7 +41,7 @@ class Choices:
         except ValueError:  # damaged: keep it to look at, and start again
             os.replace(self.path, self.path.with_suffix(".damaged"))
             data = {}
-        return {"careers": {}, "problems": {}, "seen": {}, **data}
+        return {"careers": {}, "problems": {}, "seen": {}, "new": {"prices": {}, "name": "", "plan": None}, "met": [], **data}
 
     def _save(self, data: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -74,6 +74,52 @@ class Choices:
             data["problems"].pop(career, None)
             self._save(data)
 
+    def discard(self, career: str, *kinds: str) -> None:
+        """Forget every waiting choice of these kinds."""
+        self.remove(career, {c["id"] for c in self.waiting(career) if c["kind"] in kinds})
+
+    # ---- a career that hasn't started yet ----
+
+    def new_career(self) -> dict:
+        """The prices, engine name and engine plan for the next new career."""
+        with self.lock:
+            return self._load()["new"]
+
+    def set_new_career(self, **parts) -> None:
+        with self.lock:
+            data = self._load()
+            data["new"] = {**data["new"], **parts}
+            self._save(data)
+
+    def plan_engine(self, wanted: bool, partner: str | None, saves: list[dict]) -> None:
+        """Note that the next new career builds its own engine, or that it doesn't. Careers that exist already aren't new."""
+        self.set_new_career(plan={"partner": partner, "at": time.time(), "known": sorted({s["career"] for s in saves})} if wanted else None)
+
+    def meet(self, saves: list[dict], save_dir: Path) -> None:
+        """If the career being played has just started, what was chosen for a new career becomes its first choices."""
+        if not saves:
+            return
+        career = saves[0]["career"]
+        with self.lock:
+            data = self._load()
+            if career in data["met"]:
+                return
+            with Save.load(save_dir / f"{saves[0]['slot']}.sav").read() as con:
+                new, day = projects.unseen(con), projects._today(con)
+                first = []
+                if new and data["new"]["prices"]:
+                    first.append({"kind": projects.PRICES, "values": data["new"]["prices"]})
+                plan = data["new"]["plan"]
+                planned = bool(new and plan and career not in plan["known"] and saves[0]["mtime"] > plan["at"])
+                if planned:
+                    first.append({"kind": projects.PROGRAMME, "partner": plan["partner"], "name": data["new"]["name"]})
+                first = [{"day": day, **c, "id": secrets.token_hex(4), "label": projects.describe(con, c)} for c in first]
+            data["met"].append(career)
+            data["careers"][career] = first + data["careers"].get(career, [])
+            if planned:
+                data["new"] = {**data["new"], "plan": None, "name": ""}
+            self._save(data)
+
     def restore(self, career: str, waiting: list[dict]) -> None:
         with self.lock:
             data = self._load()
@@ -100,26 +146,28 @@ class Choices:
             self._save(data)
 
 
-def preview(save: Save, waiting: list[dict]) -> dict:
-    """The engine projects as they'll be once the waiting choices are in. Works on a copy."""
+def preview(save: Save, waiting: list[dict], also: Callable | None = None) -> dict:
+    """The engine projects as they'll be once the waiting choices are in. Works on a copy. `also` can look at that copy too."""
+    also = also or (lambda con: None)
     if not waiting:
         with save.read() as con:
-            return {**projects.view(con), "waiting": [], "problems": []}
+            return {**projects.view(con), "waiting": [], "problems": [], "also": also(con)}
     copy = Save(save.header, list(save.dbs))
     with copy.edit() as con:
         before = {p["ProjectID"] for p in projects._rows(con)}
         _, problems = projects.apply_choices(con, waiting)
-        data = projects.view(con)
+        data = {**projects.view(con), "also": also(con)}
     for target in data["targets"]:
         for part in target["parts"]:
             if part["project"] and part["project"]["id"] not in before:
                 part["project"]["waiting"] = next((c["id"] for c in waiting if c["kind"] == projects.START and (c["target"], c["part"]) == (target["key"], part["part"])), True)
-    return {**data, "waiting": [{"id": c["id"], "label": c["label"]} for c in waiting], "problems": problems}
+    return {**data, "waiting": [{"id": c["id"], "label": c["label"], "kind": c["kind"]} for c in waiting], "problems": problems}
 
 
 def run_once(choices: Choices, save_dir: Path, backup_dir: Path, saves: list[dict], apply_changes: Callable, archive=None,
              check_game: bool = True, settle: float = 10) -> list[str]:
     """Bring saves up to date if the game is closed. `saves` is newest first. Returns the slots that changed."""
+    choices.meet(saves, save_dir)
     targets = {}
     for career in choices.careers():
         newest = next((s for s in saves if s["career"] == career), None)
@@ -154,7 +202,7 @@ def run_once(choices: Choices, save_dir: Path, backup_dir: Path, saves: list[dic
                 done, failed = projects.apply_choices(con, waiting)
                 problems.extend(failed)
                 if done:
-                    groups.append({"heading": "Your choices in the game", "changes": done})
+                    groups.append({"heading": "Your choices", "changes": done})
             return groups + projects.advance(con, secrets.randbelow(2**31))
 
         try:

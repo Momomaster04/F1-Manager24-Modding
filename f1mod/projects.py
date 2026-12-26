@@ -87,6 +87,7 @@ INDEX = {POWER: 0.5, FUEL: 0.25, THERMAL: 0.15, ERS_LIFE: 0.05, GEARBOX_LIFE: 0.
 UPGRADES = ((0.04, 5), (0.02, 4), (0.0, 3))  # (share behind the best engine, upgrades)
 CHECK_AFTER = (6, 12, 18)  # races, as in 2026
 START, CANCEL, REDIRECT, RULE, ANNOUNCE, CAP = "start", "cancel", "redirect", "rule", "announce", "cap"  # the kinds of choice the player can make
+PROGRAMME, STOP, NAME, PRICES = "programme", "stop", "name", "prices"  # about their own engine, see programme.py
 
 
 # ---- storage ----
@@ -458,9 +459,10 @@ def _name(project: dict) -> str:
 
 def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[str], list[str]]:
     """Carry out what the player chose, in order. Returns (what was done, what couldn't be and why)."""
-    turn_on(con, min([c.get("day", _today(con)) for c in choices] + [_today(con)]))
+    if any(c["kind"] not in (PRICES, NAME) for c in choices):
+        turn_on(con, min([c.get("day", _today(con)) for c in choices] + [_today(con)]))
     mine, done, problems, bill = player_maker(con), [], [], 0
-    for c in choices:
+    for c in sorted(choices, key=lambda c: c["kind"] != PRICES):  # new prices count for everything else that was waiting
         day = min(c.get("day", _today(con)), _today(con))
         try:
             if c["kind"] == START:
@@ -492,6 +494,16 @@ def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[st
                         if p["Target"] == REGS and p["For"] == c["season"]:
                             bill -= programme.team_gets(con, p, p["Cost"]) if p["ManufacturerID"] == mine else 0
                             _stop(con, p, p["Cost"], day, "the overhaul was called off")
+            elif c["kind"] == PROGRAMME:
+                done += start_programme(con, c["partner"], c["name"], day)
+                mine = player_maker(con)
+            elif c["kind"] == STOP:
+                done += stop_programme(con)
+                mine = player_maker(con)
+            elif c["kind"] == PRICES:
+                done += programme.set_prices(con, c["values"])
+            elif c["kind"] == NAME:
+                done += programme.rename(con, c["name"])
             elif c["kind"] == CAP:
                 _check("The engine cost cap", c["value"], *CAP_LIMITS)
                 if int(c["value"]) != cap(con):
@@ -545,6 +557,14 @@ def describe(con: sqlite3.Connection, choice: dict) -> str:
         return f"{choice['season']} rules: {rules.describe(choice['rule'], choice['focus'])}"
     if choice["kind"] == ANNOUNCE:
         return f"{choice['season']} overhaul: {rules.FOCUS[choice['focus']] if choice['focus'] else 'call it off'}"
+    if choice["kind"] == PROGRAMME:
+        return f"Your own engine{' with ' + choice['partner'] if choice['partner'] else ''}"
+    if choice["kind"] == STOP:
+        return "Give up on your engine"
+    if choice["kind"] == PRICES:
+        return "New engine prices"
+    if choice["kind"] == NAME:
+        return f"New name: {choice['name']}"
     return f"Cost cap: {_money(choice['value'])}"
 
 
@@ -576,6 +596,10 @@ def read_choice(con: sqlite3.Connection, raw: dict, seed: int) -> dict:
         choice = {"season": whole("season"), "focus": focus}
     elif kind == CAP:
         choice = {"value": whole("value")}
+    elif kind == PROGRAMME:
+        choice = {"partner": raw.get("partner"), "name": ""}
+        if choice["partner"] not in (None, *programme.PARTNERS):
+            raise ValueError("that isn't a partner you can choose")
     else:
         raise ValueError("unknown choice")
     choice = {"kind": kind, "day": _today(con), **choice}
@@ -593,6 +617,11 @@ def _steps(con: sqlite3.Connection) -> list[tuple[int, int]]:
 def _reached(con: sqlite3.Connection) -> int:
     """The season `advance` has got to. Saves from before that was noted down go by the last day it worked through."""
     return int(_setting(con, "EngineSeason") or game_date(int(_setting(con, "EngineProjectsDay") or _today(con))).year)
+
+
+def unseen(con: sqlite3.Connection) -> bool:
+    """Whether this is a new career that nothing here has touched yet."""
+    return _setting(con, "EngineProjects") is None and _season(con) == lineup.START
 
 
 def due(con: sqlite3.Connection) -> bool:

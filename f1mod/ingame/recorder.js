@@ -67,20 +67,9 @@
         x.send();
     }
 
-    // On the start menu: a small label, to show that our code runs there
-    function label() {
-        if (!document.body || document.querySelector("[data-f1mod=label]")) return;
-        const node = document.createElement("div");
-        const look = { position: "absolute", left: "1rem", bottom: "1rem", padding: "0.3rem 0.8rem", zIndex: "99999", backgroundColor: "#e8002d", color: "#f8f4f0",
-            fontFamily: "ParagraphFont, sans-serif", fontSize: "1.2rem", pointerEvents: "none" };
-        for (const key in look) node.style[key] = look[key];
-        node.setAttribute("data-f1mod", "label");
-        node.textContent = "F1MOD";
-        document.body.appendChild(node);
-    }
     const atStart = /frontend/i.test(String(window.location && window.location.href));
 
     send({ parts: ["(the recorder started)"], engines: false, html: "", modules: [] });
     if (!atStart) askForStartPage();
-    setInterval(() => { try { if (atStart) label(); look(); } catch (e) { /* the menu is being rebuilt: try again next time */ } }, 1000);
+    setInterval(() => { try { look(); } catch (e) { /* the menu is being rebuilt: try again next time */ } }, 1000);
 })();

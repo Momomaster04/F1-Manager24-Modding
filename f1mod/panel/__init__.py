@@ -24,6 +24,7 @@ REPORT_LIMIT = 200_000  # bytes, for a report from our page inside the game
 SCREEN_LIMIT, MOST_SCREENS = 3_000_000, 200  # what the screen recorder may send, and how many screens are kept
 CHOICES_FILE = "engine-choices.json"
 CHOICE_LIMIT = 2_000  # bytes, for one choice made on our page inside the game
+ENGINE_KINDS = (projects.PROGRAMME, projects.STOP, projects.NAME, projects.PRICES)  # what the Your engine page changes
 EDITS_SHOWN = 100  # on the Changes page; older ones are still kept
 DEFAULT_BACKUP_DIR = Path(__file__).resolve().parents[2] / "work" / "backups"
 DEFAULT_ARCHIVE = Path(__file__).resolve().parents[2] / "work" / "results.sqlite"
@@ -189,6 +190,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     def played_save() -> tuple[str, Save] | None:
         """The save written last is the career being played: the game autosaves as soon as a career is loaded."""
         saves = list_saves(save_dir, summaries)[0]
+        choices.meet(saves, save_dir)
         return (saves[0]["slot"], Save.load(save_dir / f"{saves[0]['slot']}.sav")) if saves else None
 
     def ingame_reply(problem: str | None = None):
@@ -199,9 +201,12 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             slot, save = found
             with save.read() as con:
                 day, career = queries.game_date(con.execute("SELECT Day FROM Player_State").fetchone()[0]), queries.career_id(con)
-                reply, status = {**ingame.engine_page(con), "slot": slot, "date": f"{day:%d %b %Y}".lstrip("0")}, 200
-            reply["programme"] = preview(save, choices.waiting(career))
-            reply["programme"]["problems"] += [problem] if problem else choices.problems(career)
+            data = preview(save, choices.waiting(career), also=ingame.engine_page)  # with new names and prices already in
+            reply, status = {**data.pop("also"), "slot": slot, "date": f"{day:%d %b %Y}".lstrip("0"), "programme": data}, 200
+            data["problems"] += [problem] if problem else choices.problems(career)
+        return for_the_game(reply, status)
+
+    def for_the_game(reply: dict, status: int = 200):
         response = jsonify(reply)
         response.headers["Access-Control-Allow-Origin"] = "*"  # the game's menus aren't on this address; it's only game data
         response.headers["Cache-Control"] = "no-store"
@@ -226,7 +231,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             except ValueError as e:
                 return ingame_reply(str(e))
         if choice is None:
-            choices.remove(career, {str(raw.get("id"))})
+            forget(career, str(raw.get("id")))
             return ingame_reply()
         old = choices.waiting(career)
         try:
@@ -238,6 +243,59 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             choices.restore(career, old)
             return ingame_reply(problems[-1])
         return ingame_reply()
+
+    def forget(career: str, number: str) -> None:
+        """Take back a waiting choice. Without its engine, there's nothing to name or develop either."""
+        kind = next((c["kind"] for c in choices.waiting(career) if c["id"] == number), None)
+        choices.remove(career, {number})
+        if kind == projects.PROGRAMME:
+            choices.discard(career, projects.NAME, projects.START, projects.REDIRECT)
+
+    def supplier_screen(starting: bool, problem: str | None = None):
+        """What our cards on the game's engine supplier screen show: for a career that's about to start, or the one being played."""
+        if starting:
+            new = choices.new_career()
+            return for_the_game({**programme.new_career_view(programme.check_prices(new["prices"]), new["name"], new["plan"]), "problem": problem})
+        found = played_save()
+        if not found:
+            return for_the_game({"error": "No career saves were found."}, 404)
+        with found[1].read() as con:
+            waiting, before = choices.waiting(queries.career_id(con)), programme.view(con)
+        chosen = next((c for c in waiting if c["kind"] == projects.PROGRAMME), None)
+        now = preview(found[1], [c for c in waiting if c["kind"] in (projects.PRICES, projects.NAME)])["own"] if waiting else before
+        return for_the_game({**now, "chosen": {"partner": chosen["partner"]} if chosen else None, "name": chosen["name"] if chosen else "", "problem": problem})
+
+    @app.route("/ingame/supplier.json")
+    def ingame_supplier():
+        return supplier_screen(request.args.get("page") == "start")
+
+    @app.post("/ingame/supplier")
+    def ingame_supplier_choose():
+        """A card picked on the engine supplier screen, or let go again."""
+        from_the_game(CHOICE_LIMIT)
+        raw = request.get_json(force=True, silent=True)
+        if not isinstance(raw, dict) or raw.get("partner") not in (None, *programme.PARTNERS) or type(raw.get("on")) is not bool:
+            abort(400)
+        if raw.get("page") == "start":
+            choices.plan_engine(raw["on"], raw["partner"], list_saves(save_dir, summaries)[0])
+            return supplier_screen(True)
+        found = played_save()
+        if not found:
+            abort(400)
+        with found[1].read() as con:
+            career, choice = queries.career_id(con), projects.read_choice(con, {"kind": projects.PROGRAMME, "partner": raw["partner"]}, 0)
+        old = choices.waiting(career)
+        for c in old:
+            if c["kind"] == projects.PROGRAMME:
+                choice["name"] = c["name"]
+                forget(career, c["id"])
+        if raw["on"]:
+            choices.add(career, choice)
+            problems = preview(found[1], choices.waiting(career))["problems"]
+            if problems:
+                choices.restore(career, old)
+                return supplier_screen(False, problems[-1])
+        return supplier_screen(False)
 
     @app.post("/ingame/report")
     def ingame_report():
@@ -366,32 +424,103 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
 
     @app.route("/s/<slot>/engine")
     def programme_page(slot):
-        def view(con):
-            data, everyone = programme.view(con), projects.view(con)
-            mine = next((m for m in everyone["everyone"] if m["yours"]), None) if data["mine"] else None
-            return {**data, "overhaul": everyone["overhaul"], "research": mine["research"] if mine else None, "spent": mine["spent"] if mine else 0}
-        return page("programme.html", slot, view)
+        save, info = open_save(slot)
+        everyone = preview(save, choices.waiting(info["career"]))  # as it'll be once the game is closed
+        data = everyone["own"]
+        mine = next((m for m in everyone["everyone"] if m["yours"]), None) if data["mine"] else None
+        about = [c["label"] for c in everyone["waiting"] if c["kind"] in ENGINE_KINDS]
+        return render_template("programme.html", slot=slot, info=info, label=labels.get(slot), token=form_token, waiting=about, queued=request.args.get("queued"),
+                               data={**data, "overhaul": everyone["overhaul"], "research": mine["research"] if mine else None, "spent": mine["spent"] if mine else 0})
+
+    def change_engine(slot: str, kind: str, heading: str, **parts):
+        """Change something about the player's own engine: in the save, or if the game is open, as soon as it closes."""
+        if request.form.get("token") != form_token:
+            abort(403)
+        save, info = open_save(slot)
+        with save.read() as con:
+            choice = {"kind": kind, "day": projects._today(con), **parts}
+            choice["label"] = projects.describe(con, choice)
+        career, old = info["career"], choices.waiting(info["career"])
+        if kind == projects.STOP and any(c["kind"] == projects.PROGRAMME for c in old):  # it was never started
+            forget(career, next(c["id"] for c in old if c["kind"] == projects.PROGRAMME))
+            return redirect(url_for("programme_page", slot=slot))
+        if old or (check_game and game_running()):  # after whatever is waiting already
+            choices.add(career, choice)
+            problems = preview(save, choices.waiting(career))["problems"]
+            if not problems:
+                return redirect(url_for("programme_page", slot=slot, queued=1))
+            choices.restore(career, old)
+            return not_saved(slot, ValueError(problems[-1]))
+
+        def change(con):
+            done, problems = projects.apply_choices(con, [choice])
+            if problems:
+                raise ValueError(f"{problems[0][0].upper()}{problems[0][1:]}.")
+            return [{"heading": heading, "changes": done}] if done else []
+        return save_and_report(slot, change, "programme_page")
+
+    def prices_sent() -> dict[str, int]:
+        new = {}
+        for key, (label, _, unit) in programme.PRICES.items():
+            raw = request.form.get(f"price-{key}", "").strip()
+            if raw:
+                new[key] = parse_millions(raw, label) if unit == "$" else parse_number(raw, label)
+        return new
+
+    def keep_for_new_careers(new: dict[str, int]) -> None:
+        choices.set_new_career(prices={k: v for k, v in programme.check_prices(new).items() if v != programme.PRICES[k][1]})
+
+    def not_saved(slot: str, problem: ValueError):
+        key = secrets.token_urlsafe(8)
+        results[key] = {"error": f"{str(problem)[0].upper()}{str(problem)[1:]}.", "back": "programme_page", "back_to": {}}
+        return redirect(url_for("saved", slot=slot, key=key))
+
+    @app.route("/new-career", methods=["GET", "POST"])
+    def new_career():
+        """The engine, name and prices for a career that hasn't started yet."""
+        problem = None
+        if request.method == "POST":
+            if request.form.get("token") != form_token:
+                abort(403)
+            who, name = request.form.get("engine", ""), request.form.get("name", "").strip()
+            try:
+                name = programme.tidy_name(name) if name else ""
+                keep_for_new_careers(prices_sent())
+                choices.set_new_career(name=name)
+                partner = who if who in programme.PARTNERS else None
+                was = choices.new_career()["plan"]
+                if bool(was) != (who != "") or was and was["partner"] != partner:
+                    choices.plan_engine(who != "", partner, list_saves(save_dir, summaries)[0])
+                return redirect(url_for("new_career", saved=1))
+            except ValueError as e:
+                problem = str(e)
+        new = choices.new_career()
+        return render_template("new_career.html", token=form_token, problem=problem, saved=request.args.get("saved"),
+                               data=programme.new_career_view(programme.check_prices(new["prices"]), new["name"], new["plan"]))
 
     @app.post("/s/<slot>/engine/start")
     def programme_start(slot):
         partner, name = request.form.get("partner") or None, request.form.get("name", "").strip()
-        return save_and_report(slot, lambda con: [{"heading": "Your engine", "changes": projects.start_programme(con, partner, name)}], "programme_page")
+        return change_engine(slot, projects.PROGRAMME, "Your engine", partner=partner, name=name)
 
     @app.post("/s/<slot>/engine/stop")
     def programme_stop(slot):
-        return save_and_report(slot, lambda con: [{"heading": "Your engine", "changes": projects.stop_programme(con)}], "programme_page")
+        return change_engine(slot, projects.STOP, "Your engine")
+
+    @app.post("/s/<slot>/engine/name")
+    def programme_name(slot):
+        return change_engine(slot, projects.NAME, "Your engine", name=request.form.get("name", "").strip())
 
     @app.post("/s/<slot>/engine/prices")
     def programme_prices(slot):
-        def change(con):
-            new = {}
-            for key, (label, _, unit) in programme.PRICES.items():
-                raw = request.form.get(f"price-{key}", "").strip()
-                if raw:
-                    new[key] = parse_millions(raw, label) if unit == "$" else parse_number(raw, label)
-            changes = programme.set_prices(con, new)
-            return [{"heading": "Engine prices", "changes": changes}] if changes else []
-        return save_and_report(slot, change, "programme_page")
+        if request.form.get("token") != form_token:
+            abort(403)
+        try:
+            new = programme.check_prices(prices_sent())
+        except ValueError as e:
+            return not_saved(slot, e)
+        keep_for_new_careers(new)  # so the next new career starts with them too
+        return change_engine(slot, projects.PRICES, "Engine prices", values=new)
 
     @app.route("/s/<slot>/development/projects/off", methods=["POST"])
     def projects_off(slot):
