@@ -21,14 +21,15 @@ from .queries import game_date
 PARTS = {0: "Engine", 1: "ERS", 2: "Gearbox"}
 # How hard to push: (label, races it takes, engine cost, size of the gain, chance it goes wrong)
 PUSHES = {
-    "safe": ("Safe", 3, 2_000_000, 0.7, 0.0),
-    "normal": ("Normal", 4, 4_000_000, 1.2, 0.10),
-    "aggressive": ("Aggressive", 5, 7_000_000, 2.2, 0.35),
+    "safe": ("Safe", 3, 5_000_000, 0.7, 0.0),
+    "normal": ("Normal", 4, 10_000_000, 1.2, 0.10),
+    "aggressive": ("Aggressive", 5, 18_000_000, 2.2, 0.35),
 }
-SMALL_PART_COST = 0.6  # an ERS or gearbox project costs this share of an engine one
+SMALL_PART_COST = 0.5  # an ERS or gearbox project costs this share of an engine one
 DURABILITY_LOSS = (40, 120)  # score an engine project that goes wrong costs the ERS or gearbox
-CANCEL_REFUND = 0.5
-DEFAULT_CAP, CAP_LIMITS = 40_000_000, (0, 500_000_000)
+CANCEL_REFUND = 0.5  # once a race has gone by; before that it's all of it
+REAL_CAP = ((2026, 130_000_000), (0, 95_000_000))  # the real one for engine makers, from each season on
+CAP_LIMITS = (0, 500_000_000)
 ENGINE_PAYMENT = 0  # Finance_Enum_TransactionType: EnginePurchase, shown under Powertrain in the game's finances
 START, CANCEL, ERA, CAP = "start", "cancel", "era", "cap"  # the kinds of choice the player can make
 
@@ -53,8 +54,15 @@ def is_on(con: sqlite3.Connection) -> bool:
     return _setting(con, "EngineProjects") == "1"
 
 
-def cap(con: sqlite3.Connection) -> int:
-    return int(_setting(con, "EngineCostCap") or DEFAULT_CAP)
+def cap(con: sqlite3.Connection, season: int | None = None) -> int:
+    """The engine cost cap: the player's own, or the real one for that season."""
+    chosen = _setting(con, "EngineCostCap")
+    season = season or game_date(_today(con)).year
+    return int(chosen) if chosen else next(value for start, value in REAL_CAP if season >= start)
+
+
+def refund(con: sqlite3.Connection, project: dict) -> int:
+    return project["Cost"] if not races_done(con, project, _today(con)) else int(project["Cost"] * CANCEL_REFUND)
 
 
 def player_maker(con: sqlite3.Connection) -> int | None:
@@ -135,7 +143,7 @@ def _start(con: sqlite3.Connection, maker_id: int, part_type: int, stat: int, pu
         raise ValueError(f"{STAT_NAMES[(part_type, stat)]} can't be developed: {reason.lower()}")
     if _rows(con, "ManufacturerID = ? AND PartType = ? AND Status = 'running'", (maker_id, part_type)):
         raise ValueError(f"there's already {'an ERS' if part_type == 1 else 'an engine' if part_type == 0 else 'a gearbox'} project running")
-    price, left = cost(part_type, push), cap(con) - spent(con, maker_id, season)
+    price, left = cost(part_type, push), cap(con, season) - spent(con, maker_id, season)
     if price > left:
         raise ValueError(f"that costs {_money(price)}, but only {_money(max(0, left))} is left under the engine cost cap")
     con.execute("INSERT INTO F1Mod_EngineProjects (ManufacturerID, PartType, PartStat, Push, Cost, Season, StartDay, Races, Seed, Status) "
@@ -177,7 +185,7 @@ def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[st
                 found = _rows(con, "ProjectID = ? AND ManufacturerID = ? AND Status = 'running'", (c["project"], mine))
                 if not found:
                     raise ValueError("that project isn't running any more")
-                back = int(found[0]["Cost"] * CANCEL_REFUND)
+                back = refund(con, found[0])
                 con.execute("UPDATE F1Mod_EngineProjects SET Status = 'cancelled', Cost = Cost - ?, EndDay = ? WHERE ProjectID = ?", (back, _today(con), c["project"]))
                 bill -= back
                 done.append(f"Cancelled: {_name(found[0])}, {_money(back)} back")
@@ -298,7 +306,7 @@ def _rival_starts(con: sqlite3.Connection, maker_id: int, day: int, rng: random.
     traits, season = get_traits(con)[maker_id], game_date(day).year
     era = era_for(con, season)
     done, total = con.execute("SELECT SUM(Day <= ?), COUNT(*) FROM Races WHERE SeasonID = ?", (day, season)).fetchone()
-    budget = cap(con) * (0.5 + 0.05 * traits["Budget"])
+    budget = cap(con, season) * (0.5 + 0.05 * traits["Budget"])
     allowed = budget * min(1.0, ((done or 0) / total if total else 0) + 0.3)
     busy = {p["PartType"] for p in _rows(con, "ManufacturerID = ? AND Status = 'running'", (maker_id,))}
     for part_type in PARTS:
@@ -379,7 +387,7 @@ def view(con: sqlite3.Connection) -> dict:
             p = running[0]
             done = races_done(con, p, today)
             project = {"id": p["ProjectID"], "stat": p["PartStat"], "push": PUSHES[p["Push"]][0], "done": done, "needed": p["Races"], "cost": p["Cost"],
-                       "refund": int(p["Cost"] * CANCEL_REFUND), "ready": done >= p["Races"]}
+                       "refund": refund(con, p), "ready": done >= p["Races"]}
         parts.append({"part": part_type, "label": label, "stats": stats, "project": project, "cost": {push: cost(part_type, push) for push in PUSHES}})
     everyone = []
     for maker_id, name, _ in makers(con):
@@ -391,6 +399,6 @@ def view(con: sqlite3.Connection) -> dict:
                                      "date": f"{game_date(p['EndDay']):%d %b}".lstrip("0")} for p in finished]})
     rules = [{"season": r["season"], "era": None if r["era_secret"] else r["era"], "label": "Secret" if r["era_secret"] else _era(r["era"]),
               "set": bool(r["set"]), "current": r["season"] == season} for r in development.timeline(con)[:6]]
-    return {"on": is_on(con), "season": season, "cap": cap(con), "cap_limits": CAP_LIMITS, "balance": balance[0] if balance else None, "parts": parts, "everyone": everyone,
+    return {"on": is_on(con), "season": season, "cap": cap(con), "cap_real": not _setting(con, "EngineCostCap"), "cap_next": cap(con, season + 1), "cap_limits": CAP_LIMITS, "balance": balance[0] if balance else None, "parts": parts, "everyone": everyone,
             "pushes": [{"key": k, "label": v[0], "races": v[1], "risk": round(v[4] * 100)} for k, v in PUSHES.items()],
             "rules": rules, "eras": [{"key": k, "label": _era(k), "help": ERAS[k][1]} for k in ("freeze", "minor", "development", "catchup", "newregs")]}

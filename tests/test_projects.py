@@ -61,8 +61,8 @@ class ProjectTests(unittest.TestCase):
     def test_a_project_costs_money_takes_races_and_then_improves_the_part(self):
         before = self.stat(POWER)
         done, problems = projects.apply_choices(self.con, [start()])
-        self.assertEqual((problems, self.balance()), ([], 48_000_000))
-        self.assertEqual(self.con.execute("SELECT Value, TransactionType FROM Finance_Transactions").fetchall(), [(-2_000_000, 0)])
+        self.assertEqual((problems, self.balance()), ([], 45_000_000))
+        self.assertEqual(self.con.execute("SELECT Value, TransactionType FROM Finance_Transactions").fetchall(), [(-5_000_000, 0)])
         race(self.con, 2)
         projects.advance(self.con, 1)
         self.assertEqual(self.stat(POWER), before)
@@ -97,14 +97,14 @@ class ProjectTests(unittest.TestCase):
         self.assertGreater(inside, 75)
 
     def test_the_cap_holds_for_everyone(self):
-        _, problems = projects.apply_choices(self.con, [{"kind": "cap", "value": 5_000_000}, start(push="aggressive"), start(push="normal")])
+        _, problems = projects.apply_choices(self.con, [{"kind": "cap", "value": 12_000_000}, start(push="aggressive"), start(push="normal")])
         self.assertEqual(len(problems), 1)
         self.assertIn("cost cap", problems[0])
         for _ in range(12):
             race(self.con)
             projects.advance(self.con, 3)
         for maker in projects.view(self.con)["everyone"]:
-            self.assertLessEqual(maker["spent"], 5_000_000)
+            self.assertLessEqual(maker["spent"], 12_000_000)
 
     def test_rivals_develop_too_and_customers_get_it_a_race_later(self):
         projects.apply_choices(self.con, [start()])
@@ -122,13 +122,24 @@ class ProjectTests(unittest.TestCase):
         for bad in (start(), start(part=0, stat=15), start(push="huge"), {"kind": "start"}, {"kind": "what"}, {"kind": "cancel", "project": 99}):
             done, problems = projects.apply_choices(self.con, [bad])
             self.assertEqual((done, len(problems)), ([], 1), bad)
-        self.assertEqual(self.balance(), 48_000_000)
+        self.assertEqual(self.balance(), 45_000_000)
+
+    def test_the_cap_is_the_real_one_until_you_set_your_own(self):
+        self.assertEqual([projects.cap(self.con, s) for s in (2024, 2025, 2026, 2030)], [95_000_000, 95_000_000, 130_000_000, 130_000_000])
+        projects.apply_choices(self.con, [{"kind": "cap", "value": 60_000_000}])
+        self.assertEqual([projects.cap(self.con, s) for s in (2025, 2026)], [60_000_000, 60_000_000])
+
+    def test_cancelling_before_a_race_gives_everything_back(self):
+        projects.apply_choices(self.con, [start()])
+        projects.apply_choices(self.con, [{"kind": "cancel", "project": 1}])
+        self.assertEqual(self.balance(), 50_000_000)
 
     def test_cancelling_gives_half_back(self):
         projects.apply_choices(self.con, [start()])
+        race(self.con)
         projects.apply_choices(self.con, [{"kind": "cancel", "project": 1}])
-        self.assertEqual(self.balance(), 49_000_000)
-        self.assertEqual(projects.spent(self.con, self.mine, projects.view(self.con)["season"]), 1_000_000)
+        self.assertEqual(self.balance(), 47_500_000)
+        self.assertEqual(projects.spent(self.con, self.mine, projects.view(self.con)["season"]), 2_500_000)
 
     def test_a_freeze_stops_performance_work_and_returns_the_money(self):
         projects.apply_choices(self.con, [start(), start(part=1, stat=15)])
@@ -224,12 +235,12 @@ class AutopilotTests(unittest.TestCase):
         file = (self.saves / "autosave.sav").read_bytes()
         reply = self.choose(kind="start", part=0, stat=10, push="normal").get_json()["programme"]
         self.assertTrue(reply["parts"][0]["project"]["waiting"])
-        self.assertEqual((reply["balance"], len(reply["waiting"])), (46_000_000, 1))
+        self.assertEqual((reply["balance"], len(reply["waiting"])), (40_000_000, 1))
         with mock.patch.object(autopilot, "game_running", return_value=True):
             self.assertEqual(self.run_once(check_game=True), [])
         self.assertEqual((self.saves / "autosave.sav").read_bytes(), file)
         self.assertEqual(self.run_once(), ["autosave"])
-        self.assertEqual(self.programme()["balance"], 46_000_000)
+        self.assertEqual(self.programme()["balance"], 40_000_000)
         self.assertEqual(self.choices.waiting(self.career), [])
         self.assertEqual(self.run_once(), [])  # and not twice
 

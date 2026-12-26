@@ -257,7 +257,7 @@
             });
         }
         const table = panel(parent, false, { flexShrink: "0" });
-        const cols = ["9rem", "22rem", "auto", "12rem"];
+        const cols = ["9rem", "32rem", "auto", "12rem"];
         const cell = (line, i, text, style) => label(line, text, Object.assign({ width: cols[i], flex: i === 2 ? "1 1 0" : "0 0 auto", minWidth: "0" }, style));
         const top = row(table, { backgroundColor: C.head, height: "2rem", padding: "0 0.9rem", marginBottom: "0.17rem" });
         ["Manufacturer", "Working on", "Latest results", "Spent in " + p.season].forEach((text, i) => cell(top, i, text, i === 3 ? { justifyContent: "flex-end" } : {}));
@@ -301,7 +301,7 @@
         press(set, "\u2212 $5M", { width: "6rem" }, IDLE, move(-CAP_STEP));
         label(set, money(p.cap), { fontSize: "1.7rem", fontWeight: "bold" });
         press(set, "+ $5M", { width: "6rem" }, IDLE, move(CAP_STEP));
-        label(cap, "The most each manufacturer can spend on engine projects in a season. The others follow it too.", { color: C.dim, marginTop: "0.8rem" });
+        label(cap, "The most each manufacturer can spend on engine projects in a season. The others follow it too." + (p.cap_real ? " This is the real one" + (p.cap_next !== p.cap ? ", and it goes up to " + money(p.cap_next) + " next season." : ".") : ""), { color: C.dim, marginTop: "0.8rem" });
         const help = panel(right, false, { flex: "1 1 auto" });
         for (const e of p.eras) {
             label(help, e.label, { fontWeight: "bold" });
@@ -316,16 +316,8 @@
             box(overlay, { position: "absolute", left: "0", top: at, width: "100%", height: "0.06rem", backgroundColor: "rgba(29, 29, 42, 0.10)" });
         }
         const head = row(overlay, { height: "3rem", flexShrink: "0", position: "relative" });
-        const back = clickable(box(head, { width: "2.9rem", height: "2.9rem", borderRadius: "0.33rem", alignItems: "center", justifyContent: "center",
-            borderBottom: "0.12rem solid " + C.edge, marginRight: "0.8rem" }), { backgroundColor: C.item }, { backgroundColor: "#4a4c68" }, hide);
-        back.setAttribute("data-f1mod", "close");
-        const arrow = box(back, { position: "relative", width: "1.2rem", height: "1.2rem", alignItems: "center" });
-        box(arrow, { width: "1.2rem", height: "0.2rem", backgroundColor: C.cream });
-        box(arrow, { position: "absolute", left: "0.12rem", top: "0.25rem", width: "0.7rem", height: "0.7rem", transform: "rotate(45deg)",
-            borderLeft: "0.2rem solid " + C.cream, borderBottom: "0.2rem solid " + C.cream });
         slashes(head, "1.5rem", C.red);
         heading(head, "Engines", "2rem", C.dark);
-        if (data) box(head, { color: C.dark, fontSize: "1.1rem", marginLeft: "1.5rem" }, [data.team, data.date, "Era: " + data.era, "from " + data.slot].join("  \u00b7  "));
 
         const tabs = row(overlay, { height: "2.3rem", margin: "1.3rem 0 0.6rem 0", flexShrink: "0", position: "relative" });
         for (const name of TABS) {
@@ -380,7 +372,7 @@
 
     // The game draws its menus as layers over a live 3D scene. To show that scene behind our page, as the game's own
     // screens do, the panels of the screen underneath are hidden and a see-through light sheet goes under the bar.
-    let backdrop = null, watching = 0, hidden = [], unlit = [], sceneReported = false;
+    let backdrop = null, watching = 0, hidden = [], unlit = [], litTab = null, sceneReported = false;
 
     const fullScreen = (node) => { const r = rect(node); return r.width >= window.innerWidth * 0.9 && r.height >= window.innerHeight * 0.9; };
 
@@ -427,14 +419,22 @@
     }
 
     // Only one tab should look chosen, so the game's own one is unlit while our page is open
+    const isLit = (node) => /(^|\s)toggled(\s|$)/.test(String(node.className || ""));
+
     function unlight(node) {
-        const was = String(node.className || "");
-        if (/(^|\s)toggled(\s|$)/.test(was)) {
-            const now = was.replace(/(^|\s)toggled(?=\s|$)/g, "$1untoggled");
-            unlit.push([node, was, now]);
-            node.className = now;
+        if (isLit(node)) {
+            node.className = node.className.replace(/(^|\s)toggled(?=\s|$)/g, "$1untoggled");
+            if (unlit.indexOf(node) < 0) unlit.push(node);
         }
         for (const child of kids(node)) unlight(child);
+    }
+
+    // Shortcut keys can change the game's screen without a click. Another tab lighting up means that happened: make way.
+    function gameMovedOn() {
+        const lit = kids(navBar).filter(isLit);
+        if (lit.some((t) => t !== litTab)) return true;
+        lit.forEach(unlight);  // the game redrew its tab, for example as the mouse went over it
+        return false;
     }
 
     function openScene() {
@@ -446,8 +446,9 @@
         backdrop.setAttribute("data-f1mod", "backdrop");
         above.parentNode.insertBefore(backdrop, above);
         const kept = hideScreen(layer);
+        litTab = kids(navBar).filter(isLit)[0] || null;
         unlight(navBar);
-        watching = setInterval(() => { try { hideScreen(layer); } catch (e) { /* the game is changing screen */ } }, 200);  // a screen that appears later
+        watching = setInterval(() => { try { if (gameMovedOn()) hide(); else hideScreen(layer); } catch (e) { /* the game is changing screen */ } }, 200);  // a screen that appears later
         if (!sceneReported) {
             sceneReported = true;
             const names = (nodes) => nodes.slice(0, 40).map((n) => n.className + " | " + place4(rect(n)));
@@ -471,7 +472,8 @@
             for (const [node] of stuck) { node.style.opacity = "1"; node.style.visibility = "visible"; }
             if (stuck.length) send({ stuck: stuck.map((h) => h[0].className) });
         }, 150);
-        for (const [node, was, now] of unlit) if (node.className === now) node.className = was;
+        const moved = navBar && inPage(navBar) && kids(navBar).some((t) => t !== litTab && isLit(t));
+        if (!moved) for (const node of unlit) if (!isLit(node)) node.className = node.className.replace(/(^|\s)untoggled(?=\s|$)/g, "$1toggled");
         if (backdrop && backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
         hidden = [];
         unlit = [];
