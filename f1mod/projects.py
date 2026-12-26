@@ -464,7 +464,7 @@ def turn_off(con: sqlite3.Connection) -> list[str]:
     mine, running = player_maker(con), _rows(con, "Status = 'running'")
     for p in running:
         _stop(con, p, p["Cost"], _today(con))
-    workshop.undo_top_speed(con)
+    workshop.undo_car(con)
     _set(con, "EngineProjects", 0)
     return [f"Engine projects are off. {len(running)} running project{'s' if len(running) != 1 else ''} stopped."] + \
         _pay(con, -sum(p["Cost"] for p in running if p["ManufacturerID"] == mine))
@@ -537,7 +537,7 @@ def _reached(con: sqlite3.Connection) -> int:
 def due(con: sqlite3.Connection) -> bool:
     """Whether `advance` has anything to do."""
     return starts_itself(con) or is_on(con) and (bool(_steps(con)) or not _setting(con, "EngineRivalsStarted") or _reached(con) < _season(con)
-                                          or bool(_frozen(con, _season(con))) or workshop.top_speed_due(con))
+                                          or bool(_frozen(con, _season(con))) or workshop.car_due(con))
 
 
 def _frozen(con: sqlite3.Connection, season: int) -> list[dict]:
@@ -764,8 +764,8 @@ def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
     groups, bill = groups + more, bill - back
     _set(con, "EngineSeason", current)
     match_editor(con)
-    if workshop.match_top_speed(con):
-        groups.append({"heading": "Top speed", "changes": ["Every car's top speed now matches how strong its engine is"]})
+    if workshop.match_car(con):
+        groups.append({"heading": "Engines and cars", "changes": ["Every car's top speed and cooling now match its engine"]})
     _set(con, "EngineRivalsStarted", 1)
     _set(con, "EngineProjectsDay", max([start, *(d for d, _ in steps)]))
     if arrived:
@@ -802,7 +802,7 @@ def view(con: sqlite3.Connection) -> dict:
     today, season, mine = _today(con), _season(con), player_maker(con)
     team = con.execute("SELECT TeamID FROM Player").fetchone()[0]
     balance = con.execute("SELECT Balance FROM Finance_TeamBalance WHERE TeamID = ?", (team,)).fetchone()
-    speeds = workshop.top_speed(con)
+    cars = workshop.on_the_car(con)
     overhaul, gaps = target_season(con, REGS, season), behind(con)
     labels = {NOW: f"{season} engine", NEXT: f"{season + 1} engine", REGS: f"{overhaul} new engine" if overhaul else "New engine"}
     targets = [{"key": t, "label": labels[t], "closed": closed(con, t, season),
@@ -813,7 +813,7 @@ def view(con: sqlite3.Connection) -> dict:
         rows = _rows(con, "ManufacturerID = ?", (maker_id,))
         finished = sorted((p for p in rows if p["Status"] == "done"), key=lambda p: (p["EndDay"], p["ProjectID"]))[-3:][::-1]
         used, allowed = upgrades(con, maker_id, season)
-        everyone.append({"name": name, "yours": maker_id == mine, "spent": spent(con, maker_id, season), "used": used, "allowed": allowed, "top_speed": speeds.get(workshop.works_team(con, maker_id), 0),
+        everyone.append({"name": name, "yours": maker_id == mine, "spent": spent(con, maker_id, season), "used": used, "allowed": allowed, **cars.get(workshop.works_team(con, maker_id), {"top_speed": 0, "cooling": 0}),
                          "index": round(index(con, maker_id), 1), "behind": round(gaps[maker_id] * 100, 1),
                          "research": round(sum(new_engine(con, maker_id, overhaul, k) for k in STATS) / len(STATS) / RESEARCH_FULL * 100) if overhaul else None,
                          "running": [NAMES[p["Key"]] + ("" if p["Target"] == NOW else f" ({p['For']})") for p in rows if p["Status"] == "running"],

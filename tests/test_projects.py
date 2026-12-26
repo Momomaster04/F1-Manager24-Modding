@@ -361,12 +361,30 @@ class ProjectTests(unittest.TestCase):
         self.assertLess(cars[min(power, key=power.get)], 500)
         self.assertGreater(cars[max(power, key=power.get)], 500)
         for _ in range(3):  # it isn't added again and again
-            workshop.match_top_speed(self.con)
+            workshop.match_car(self.con)
         self.assertEqual(read(), cars)
         shown = {d["design"]: d["stats"]["4"] for d in rnd.car_snapshot(self.con)["designs"] if 5000 <= d["design"] < 6000}
         self.assertEqual(set(shown.values()), {50})  # the charts show what the team developed
         projects.turn_off(self.con)
         self.assertEqual({round(v, 6) for v in read().values()}, {500})
+
+    def test_a_hot_engine_costs_cooling_and_older_saves_are_carried_over(self):
+        team = workshop.works_team(self.con, self.mine)
+        self.con.execute("INSERT INTO Parts_Designs (DesignID, TeamID, PartType, ValidFrom, DayCompleted) VALUES (5100, ?, 6, 2027, 1)", (team,))
+        self.con.execute("CREATE TABLE F1Mod_TopSpeed (DesignID INTEGER PRIMARY KEY, Added REAL)")
+        self.con.execute("INSERT INTO F1Mod_TopSpeed VALUES (5100, -30)")  # the first version's note: the part's own drag is 500
+        self.con.executemany("INSERT INTO Parts_Designs_StatValues (DesignID, PartStat, Value, UnitValue) VALUES (5100, ?, ?, ?)", [(4, 470, 47), (5, 500, 50)])
+        read = lambda: dict(self.con.execute("SELECT PartStat, Value FROM Parts_Designs_StatValues WHERE DesignID = 5100"))
+        engine = self.con.execute("SELECT MAX(DesignID) FROM Parts_Designs WHERE TeamID = ? AND PartType = 0", (team,)).fetchone()[0]
+        cooling = []
+        for heat in (0, 1000):
+            self.con.execute("UPDATE Parts_Designs_StatValues SET Value = ? WHERE DesignID = ? AND PartStat = 14", (heat, engine))
+            workshop.match_car(self.con)
+            cooling.append(read()[5])
+        self.assertLess(cooling[0], 500)
+        self.assertLess(cooling[0], cooling[1])
+        workshop.undo_car(self.con)
+        self.assertEqual({k: round(v, 6) for k, v in read().items()}, {4: 500, 5: 500})
 
     def test_calling_an_overhaul_off_refunds_its_research(self):
         season = new_season(self.con)

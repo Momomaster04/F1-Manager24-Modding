@@ -4,8 +4,9 @@ The game lists facilities and staff against engine parts, but always with an eff
 acceleration from engine power. Both are filled in here:
   - `ability` turns the real buildings (level and condition), the technical chief's skills and our own expertise into
     how well a manufacturer works on one stat, from 0 to 1.
-  - `match_top_speed` gives cars with a strong engine a little drag reduction, the stat behind top speed, and takes a
-    little from cars with a weak one. What was added to each part is written down, so it can always be taken off again.
+  - `match_car` gives cars with a strong engine drag reduction, the stat behind top speed, and takes some from cars with a
+    weak one. Engines that cope badly with heat cost cooling and drag on the body and sidepods. What was added to each
+    part is written down, so it can always be taken off again.
 """
 from __future__ import annotations
 
@@ -30,8 +31,13 @@ EXPERTISE_LIMIT = 1000
 EXPERTISE_START = (300, 0.3)  # to begin with: this, and this share of how good the part already is
 EXPERTISE_KEPT = {True: 0.4, False: 0.75}  # through an overhaul, in and out of its focus
 
-DRAG = 4  # Parts_Enum_Stats: DragReduction
-POWER_TO_DRAG = 0.06  # score of drag reduction for each point of power score above the field's average
+POWER, THERMAL, DRAG, COOLING = 10, 14, 4, 5  # Parts_Enum_Stats: Power, OperationalRange, DragReduction, EngineCooling
+BODY, SIDEPODS = 3, 6
+# What an engine does to the car: (engine stat, car stat, on these parts, score for each point of score above the field's average).
+# Power: Renault's real deficit was put at 15 to 30 hp, 2 to 3%, and it's 750 behind the others' average here, so 1000 is
+# about 3%. At top speed 3% more power is worth 3% less drag. Real cars differ by about 6% in drag, which is 100 here.
+# Heat: an engine that copes badly with it needs bigger openings, which cool less well for their size and add drag.
+EFFECTS = ((POWER, DRAG, (3, 5, 6, 7, 8), 0.05), (THERMAL, COOLING, (BODY, SIDEPODS), 0.06), (THERMAL, DRAG, (BODY, SIDEPODS), 0.03))
 
 
 def facilities(con: sqlite3.Connection, team_id: int) -> dict[int, dict]:
@@ -72,7 +78,11 @@ def works_team(con: sqlite3.Connection, maker_id: int) -> int:
 def make_tables(con: sqlite3.Connection) -> None:
     con.execute("CREATE TABLE IF NOT EXISTS F1Mod_EngineExpertise (ManufacturerID INTEGER, PartType INTEGER, PartStat INTEGER, Points REAL, "
                 "PRIMARY KEY (ManufacturerID, PartType, PartStat))")
-    con.execute("CREATE TABLE IF NOT EXISTS F1Mod_TopSpeed (DesignID INTEGER PRIMARY KEY, Added REAL)")
+    if not _has_table(con, "F1Mod_EngineEffects"):
+        earlier = added_to_parts(con)
+        con.execute("CREATE TABLE F1Mod_EngineEffects (DesignID INTEGER, PartStat INTEGER, Added REAL, PRIMARY KEY (DesignID, PartStat))")
+        con.executemany("INSERT INTO F1Mod_EngineEffects VALUES (?, ?, ?)", [(d, s, a) for (d, s), a in earlier.items()])
+        con.execute("DROP TABLE IF EXISTS F1Mod_TopSpeed")
 
 
 def expertise(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], score: float) -> float:
@@ -118,63 +128,82 @@ def summary(con: sqlite3.Connection, maker_id: int) -> list[dict]:
     return rows
 
 
-# ---- top speed ----
+# ---- what the engine does to the car's parts ----
 
-def _wanted(con: sqlite3.Connection) -> dict[int, float]:
-    """{team: drag reduction its engine is worth}, around zero for the field."""
-    powers = {}
+def _wanted(con: sqlite3.Connection) -> dict[int, dict[tuple[int, int], float]]:
+    """{team: {(part type, stat): score its engine is worth there}}, around zero for the field."""
+    engines = {}
     for team_id in f1_teams(con):
-        row = con.execute("SELECT s.Value FROM Parts_Designs_StatValues s WHERE s.PartStat = 10 AND s.DesignID = "
-                          "(SELECT MAX(DesignID) FROM Parts_Designs WHERE TeamID = ? AND PartType = 0)", (team_id,)).fetchone()
-        if row:
-            powers[team_id] = row[0]
-    average = sum(powers.values()) / len(powers) if powers else 0
-    return {t: (p - average) * POWER_TO_DRAG for t, p in powers.items()}
+        stats = dict(con.execute("SELECT PartStat, Value FROM Parts_Designs_StatValues WHERE DesignID = "
+                                 "(SELECT MAX(DesignID) FROM Parts_Designs WHERE TeamID = ? AND PartType = 0)", (team_id,)))
+        if POWER in stats and THERMAL in stats:
+            engines[team_id] = stats
+    average = {k: sum(e[k] for e in engines.values()) / len(engines) for k in (POWER, THERMAL)} if engines else {}
+    wanted = {}
+    for team_id, engine in engines.items():
+        wanted[team_id] = {}
+        for source, stat, parts, share in EFFECTS:
+            for part in parts:
+                wanted[team_id][(part, stat)] = wanted[team_id].get((part, stat), 0) + (engine[source] - average[source]) * share
+    return wanted
 
 
-def _top_speed_changes(con: sqlite3.Connection, wanted: dict[int, float]) -> list[tuple[int, float, float, float]]:
-    """(design, score now, already added, to be added) for every finished part of this season that's out of step."""
-    added = dict(con.execute("SELECT DesignID, Added FROM F1Mod_TopSpeed")) if _has_table(con, "F1Mod_TopSpeed") else {}
-    rows = con.execute("SELECT d.DesignID, d.TeamID, s.Value FROM Parts_Designs d JOIN Parts_Designs_StatValues s ON s.DesignID = d.DesignID AND s.PartStat = ? "
-                       "WHERE d.PartType BETWEEN 3 AND 8 AND d.ValidFrom = ? AND d.DayCompleted > 0", (DRAG, _current_season(con))).fetchall()
-    changes = []
-    for design, team_id, score in rows:
-        if team_id in wanted:
-            own = score - added.get(design, 0)
-            new = max(SCORE_LIMIT[0], min(SCORE_LIMIT[1], own + wanted[team_id])) - own
-            if abs(new - added.get(design, 0)) > 0.5:
-                changes.append((design, score, added.get(design, 0), new))
+def added_to_parts(con: sqlite3.Connection) -> dict[tuple[int, int], float]:
+    """{(design, stat): score that came from the engine, not from the team's own work}."""
+    if _has_table(con, "F1Mod_EngineEffects"):
+        return {(d, s): a for d, s, a in con.execute("SELECT DesignID, PartStat, Added FROM F1Mod_EngineEffects")}
+    if _has_table(con, "F1Mod_TopSpeed"):  # the first version only knew about drag
+        return {(d, DRAG): a for d, a in con.execute("SELECT DesignID, Added FROM F1Mod_TopSpeed")}
+    return {}
+
+
+def _changes(con: sqlite3.Connection) -> list[tuple[int, int, float, float]]:
+    """(design, stat, already added, to be added) for every finished part of this season that's out of step."""
+    wanted, added, changes = _wanted(con), added_to_parts(con), []
+    for design, team_id, part, stat, score in con.execute(
+            "SELECT d.DesignID, d.TeamID, d.PartType, s.PartStat, s.Value FROM Parts_Designs d JOIN Parts_Designs_StatValues s ON s.DesignID = d.DesignID "
+            "WHERE s.PartStat IN (?, ?) AND d.PartType BETWEEN 3 AND 8 AND d.ValidFrom = ? AND d.DayCompleted > 0", (DRAG, COOLING, _current_season(con))):
+        effect = wanted.get(team_id, {}).get((part, stat))
+        if effect is not None:
+            old = added.get((design, stat), 0)
+            new = max(SCORE_LIMIT[0], min(SCORE_LIMIT[1], score - old + effect)) - (score - old)
+            if abs(new - old) > 0.5:
+                changes.append((design, stat, old, new))
     return changes
 
 
-def _set_added(con: sqlite3.Connection, changes: list[tuple[int, float, float, float]]) -> None:
-    for design, score, old, new in changes:
+def _write(con: sqlite3.Connection, changes: list[tuple[int, int, float, float]]) -> None:
+    for design, stat, old, new in changes:
         con.execute("UPDATE Parts_Designs_StatValues SET Value = Value + ?, UnitValue = UnitValue + ? WHERE DesignID = ? AND PartStat = ?",
-                    (new - old, (new - old) / 10, design, DRAG))
-        con.execute("INSERT OR REPLACE INTO F1Mod_TopSpeed VALUES (?, ?)", (design, new))
+                    (new - old, (new - old) / 10, design, stat))
+        con.execute("INSERT OR REPLACE INTO F1Mod_EngineEffects VALUES (?, ?, ?)", (design, stat, new))
 
 
-def top_speed_due(con: sqlite3.Connection) -> bool:
-    return bool(_top_speed_changes(con, _wanted(con)))
+def car_due(con: sqlite3.Connection) -> bool:
+    return bool(_changes(con))
 
 
-def match_top_speed(con: sqlite3.Connection) -> int:
-    """Bring every car's top speed in line with its engine. Returns how many parts changed."""
+def match_car(con: sqlite3.Connection) -> int:
+    """Bring every car's parts in line with its engine. Returns how many numbers changed."""
     make_tables(con)
-    changes = _top_speed_changes(con, _wanted(con))
-    _set_added(con, changes)
-    con.execute("DELETE FROM F1Mod_TopSpeed WHERE DesignID NOT IN (SELECT DesignID FROM Parts_Designs)")
+    changes = _changes(con)
+    _write(con, changes)
+    con.execute("DELETE FROM F1Mod_EngineEffects WHERE DesignID NOT IN (SELECT DesignID FROM Parts_Designs)")
     return len(changes)
 
 
-def undo_top_speed(con: sqlite3.Connection) -> None:
-    """Take off everything that was added to the cars."""
-    if _has_table(con, "F1Mod_TopSpeed"):
-        _set_added(con, [(d, s, a, 0.0) for d, s, a in con.execute("SELECT t.DesignID, s.Value, t.Added FROM F1Mod_TopSpeed t JOIN Parts_Designs_StatValues s "
-                                                                  "ON s.DesignID = t.DesignID AND s.PartStat = ?", (DRAG,)).fetchall()])
-        con.execute("DELETE FROM F1Mod_TopSpeed")
+def undo_car(con: sqlite3.Connection) -> None:
+    """Take off everything the engines added to the cars."""
+    if added_to_parts(con):
+        make_tables(con)
+        _write(con, [(d, s, a, 0.0) for (d, s), a in added_to_parts(con).items()])
+        con.execute("DELETE FROM F1Mod_EngineEffects")
 
 
-def top_speed(con: sqlite3.Connection) -> dict[int, float]:
-    """{team: drag reduction its engine gives or costs it}, in the points the game shows."""
-    return {t: round(v / 10, 1) for t, v in _wanted(con).items()}
+def on_the_car(con: sqlite3.Connection) -> dict[int, dict[str, float]]:
+    """{team: {top_speed, cooling}}: what its engine gives or costs the car on average, in the points the game shows."""
+    result = {}
+    for team_id, effects in _wanted(con).items():
+        mean = lambda stat: sum(v for (_, s), v in effects.items() if s == stat) / sum(s == stat for _, s in effects) / 10
+        result[team_id] = {"top_speed": round(mean(DRAG), 1), "cooling": round(mean(COOLING), 1)}
+    return result
