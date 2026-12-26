@@ -241,11 +241,12 @@
     const inPage = (node) => !!(node && document.body.contains(node));
     const rect = (node) => node.getBoundingClientRect();
     const kids = (node) => Array.prototype.filter.call(node.childNodes, (n) => n.nodeType === 1 && n !== navTab);
+    const place4 = (r) => [r.left, r.top, r.width, r.height].map(Math.round).join(",");
     const seen = (r) => r.width > 0 && r.height > 0;
-    let navTab = null, navBar = null, everFound = false, problem = "no bar found", ticks = 0, reported = false;
+    let navTab = null, navBar = null, settled = false, failures = 0, everFound = false, problem = "no bar found", ticks = 0, reported = false;
 
     function barShown() {
-        if (!navTab || !inPage(navTab)) return null;
+        if (!settled || !inPage(navTab)) return null;
         const r = rect(navTab);
         return seen(r) && r.top > window.innerHeight * 0.8 && r.top < window.innerHeight ? r : null;
     }
@@ -277,44 +278,75 @@
     }
 
     function addTab() {
-        if (navTab && inPage(navTab)) return;
+        if (inPage(navTab) || failures >= 5) return;
+        navTab = null;
         const bar = findBar();
         if (!bar) return;
-        const last = kids(bar).filter((n) => seen(rect(n))).pop(), size = rect(last);
+        const shown = kids(bar).filter((n) => seen(rect(n))), last = shown[shown.length - 1], size = rect(last);
+        const gap = rect(shown[1]).left - rect(shown[0]).right;
         // The same kind of box as its neighbour, so the game's own styles space it, but never copying a lit-up look
         const node = last.cloneNode(false);
         node.removeAttribute("id");
-        node.className = String(last.className || "").split(/\s+/).filter((c) => !/active|select|focus|toggled|hover|disabled|locked|down/i.test(c)).join(" ");
+        node.className = String(last.className || "").split(/\s+/).filter((c) => !/^(first|last)$|active|select|focus|toggled|hover|disabled|locked|down|notification/i.test(c)).join(" ");
         const look = { display: "flex", boxSizing: "border-box", position: "relative", flex: "0 0 auto", width: size.width + "px", height: size.height + "px", alignItems: "center",
-            justifyContent: "center", cursor: "pointer", pointerEvents: "auto" };
+            justifyContent: "center", cursor: "pointer", pointerEvents: "auto", visibility: "hidden" };
         for (const key in look) node.style[key] = look[key];
         node.setAttribute("data-f1mod", "tab");
         const paintIcon = engineIcon(node);
         const label = box(node, { position: "absolute", left: "50%", bottom: "110%", marginLeft: "-3rem", width: "6rem", height: "1.9rem", alignItems: "center", justifyContent: "center",
             backgroundColor: C.panel, color: C.cream, fontFamily: "ParagraphFont, sans-serif", fontSize: "1rem", borderRadius: "0.33rem", pointerEvents: "none" }, "Engines");
-        node.f1modPaint = (over) => {
+        let over = false;
+        node.f1modPaint = () => {
             node.style.backgroundColor = overlay ? C.cream : over ? "rgba(248, 244, 240, 0.18)" : "rgba(0, 0, 0, 0)";
             paintIcon(overlay ? C.dark : C.cream);
             label.style.display = over && !overlay ? "flex" : "none";
         };
-        node.addEventListener("mouseenter", () => node.f1modPaint(true));
-        node.addEventListener("mouseleave", () => node.f1modPaint(false));
+        node.addEventListener("mouseenter", () => { over = true; node.f1modPaint(); });
+        node.addEventListener("mouseleave", () => { over = false; node.f1modPaint(); });
         node.addEventListener("click", (e) => { e.stopPropagation(); if (overlay) hide(); else show(); });
-        node.f1modPaint(false);
-        const whole = rect(bar).width;
+        node.f1modPaint();
         bar.insertBefore(node, last.nextSibling);
-        const fits = () => { const r = rect(node), b = rect(bar), n = rect(last); return Math.abs(r.top - n.top) < 4 && r.left >= n.right - 3 && r.right <= b.right + 3; };
-        if (!fits()) bar.style.width = whole + size.width + "px";  // a bar of a fixed width: make room
-        if (!fits()) {
-            problem = "the tab didn't fit: " + JSON.stringify([rect(node), rect(bar), rect(last)]);
-            bar.removeChild(node);
-            bar.style.width = "";
-            return;
-        }
         navTab = node;
         navBar = bar;
-        everFound = true;
-        problem = "";
+        settled = false;
+        settle(node, bar, last, gap, size.width + gap, [], 0);
+    }
+
+    // The game only works out where a new box goes when it next draws, so a box measured straight away has no size.
+    // The tab stays hidden while this waits for that, evens the gap, and widens whatever is too narrow to hold it.
+    function settle(node, bar, last, gap, step, widened, tries) {
+        setTimeout(() => {
+            if (navTab !== node || !inPage(node)) return;  // the game rebuilt its bar: the next tick starts again
+            const again = () => settle(node, bar, last, gap, step, widened, tries + 1);
+            const r = rect(node), n = rect(last);
+            const inRow = seen(r) && seen(n) && Math.abs(r.top - n.top) < 4 && r.left >= n.right - 3;
+            if (tries < 20) {
+                if (!inRow) return again();
+                if (!node.style.marginLeft && Math.abs(r.left - n.right - gap) > 0.5) {
+                    node.style.marginLeft = gap - (r.left - n.right) + "px";
+                    return again();
+                }
+                for (let up = bar; up && up !== document.body && rect(up).width < window.innerWidth * 0.9; up = up.parentNode) {
+                    if (r.right <= rect(up).right + 1 || widened.some((w) => w[0] === up)) continue;
+                    widened.push([up, up.style.width]);
+                    up.style.width = rect(up).width + step + "px";
+                    return again();
+                }
+            }
+            if (inRow && r.right <= window.innerWidth) {
+                node.style.visibility = "visible";
+                settled = everFound = true;
+                problem = "";
+                failures = 0;
+            } else {
+                problem = "the tab didn't fit: " + [r, n, rect(bar)].map(place4).join(" / ");
+                for (const [up, width] of widened) up.style.width = width;
+                bar.removeChild(node);
+                navTab = navBar = null;
+                failures++;
+            }
+            updateButtons();
+        }, 100);
     }
 
     // Used only if the bar can't be found
@@ -332,21 +364,19 @@
 
     function updateButtons() {
         if (button) button.style.display = overlay || everFound ? "none" : "flex";
-        if (navTab) navTab.f1modPaint(false);
+        if (navTab) navTab.f1modPaint();
     }
 
     // How the bar is built, sent once to the panel, so a problem can be fixed without guessing
     function report() {
         reported = true;
-        const about = (node) => { const r = rect(node); return [node.tagName, String(node.className), [r.left, r.top, r.width, r.height].map(Math.round).join(",")].join(" | "); };
+        const about = (node) => [node.tagName, String(node.className), place4(rect(node))].join(" | ");
         const above = [];
         for (let node = navBar; node && node !== document.documentElement && above.length < 12; node = node.parentNode) above.push(about(node));
         const low = [];
-        if (!navBar) {
-            for (const node of document.querySelectorAll("div")) {
-                const r = rect(node);
-                if (low.length < 150 && seen(r) && r.top > window.innerHeight * 0.88 && r.height < window.innerHeight * 0.12) low.push(node.childNodes.length + " | " + about(node));
-            }
+        for (const node of document.querySelectorAll("div")) {
+            const r = rect(node);
+            if (low.length < 150 && seen(r) && r.top > window.innerHeight * 0.88 && r.height < window.innerHeight * 0.12) low.push(node.childNodes.length + " | " + about(node));
         }
         const x = new XMLHttpRequest();
         x.open("POST", PANEL.replace("engines.json", "report"));
@@ -361,7 +391,7 @@
         addTab();
         if (!everFound && ticks > 15) addButton();
         updateButtons();
-        if (!reported && (everFound || ticks > 20)) report();
+        if (!reported && (settled || ticks > 20)) report();
     }
 
     // Choosing another tab in the game's bar closes our page
