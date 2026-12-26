@@ -1893,11 +1893,43 @@ class CarsTests(unittest.TestCase):
         self.assertEqual(list(floor[5]), [7, 8, 15])
         self.assertIsNone(self.cars.overview(self.con, 99)["part"])
 
+    def values(self, design):
+        return {s: (v, u) for s, v, u in self.con.execute("SELECT PartStat, Value, UnitValue FROM Parts_Designs_StatValues WHERE DesignID = ?", (design,))}
+
+    def add_weekend(self, rows=0):
+        self.con.executescript("DROP TABLE IF EXISTS Save_Weekend; DROP TABLE IF EXISTS Races; CREATE TABLE Save_Weekend (ID INTEGER); CREATE TABLE Races (RaceID INTEGER, State INTEGER);")
+        self.con.executemany("INSERT INTO Save_Weekend VALUES (?)", [(i,) for i in range(rows)])
+
+    def test_edit(self):
+        self.add_weekend()
+        data = self.cars.car(self.con, 5)
+        self.assertEqual([(c["label"], c["design"]) for c in data["columns"]], [("Body", 903), ("Floor (car 1)", 901), ("Floor (car 2)", 902)])
+        self.con.execute("UPDATE Parts_Designs_StatValues SET Value = 600.4 WHERE DesignID = 901 AND PartStat = 8")
+        lines = self.cars.set_stats(self.con, 5, {(901, 7): 75, (901, 8): 60.0, (901, 15): 50, (902, 7): 60})
+        self.assertEqual(lines, ["Floor (car 1) low-speed downforce: 40.0 → 75.0", "Floor (car 1) durability: 5 → 50"])
+        # both forms change together: 75 is 4.5 G in slow corners, and an unchanged stat keeps its exact value
+        self.assertEqual(self.values(901), {7: (750, 4.5), 8: (600.4, 0), 15: (500, 3550)})
+        self.assertEqual(self.values(902), {7: (600, 0), 8: (800, 0), 15: (50, 0)})
+        self.assertIsNone(self.cars.car(self.con, 99))
+
+    def test_bad_edits_change_nothing(self):
+        self.add_weekend()
+        before = list(self.con.iterdump())
+        for scores in [{(901, 7): 50, (901, 8): 101}, {(901, 7): 9}, {(901, 15): 45}, {(904, 7): 50}, {(901, 4): 50}, {(901, 7): float("nan")}]:
+            with self.assertRaises(ValueError):
+                self.cars.set_stats(self.con, 5, scores)
+        self.add_weekend(rows=1)
+        with self.assertRaisesRegex(ValueError, "race weekend"):
+            self.cars.set_stats(self.con, 5, {(901, 7): 50})
+        self.con.execute("DELETE FROM Save_Weekend")
+        self.assertEqual(list(self.con.iterdump()), before)
+
     def test_a_save_with_nothing_fitted(self):
         self.con.execute("DELETE FROM Parts_CarLoadout")
         self.assertEqual(self.cars.overview(self.con)["by_part"], [])
 
     def test_page(self):
+        self.add_weekend()
         with tempfile.TemporaryDirectory() as tmp:
             self.con.commit()
             db = self.con.serialize()
@@ -1906,6 +1938,17 @@ class CarsTests(unittest.TestCase):
             client = create_app(tmp, backup_dir=Path(tmp) / "b", check_game=False).test_client()
             self.assertIn("Car 1: 50.0, car 2: 70.0", client.get("/s/save12/teams/cars").get_data(as_text=True))
             self.assertIn("Every stat: floor", client.get("/s/save12/teams/cars?part=7").get_data(as_text=True))
+            url, path = "/s/save12/teams/5/car", Path(tmp) / "save12.sav"
+            before, html = path.read_bytes(), client.get(url).get_data(as_text=True)
+            self.assertIn("different versions", html)
+            token = form_values(html)["token"]
+            post = lambda **v: client.post(url, data={"token": token, **v}, follow_redirects=True).get_data(as_text=True)
+            self.assertIn("Nothing to save", post(**{"stat-901-7": "40.0", "stat-901-15": "5"}))
+            self.assertIn("between 10 and 100", post(**{"stat-901-7": "400"}))
+            self.assertEqual(client.post(url, data={"stat-901-7": "50"}).status_code, 403)
+            self.assertEqual(client.get("/s/save12/teams/99/car").status_code, 404)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertIn("low-speed downforce: 40.0 → 55.5", post(**{"stat-901-7": "55.5"}))
 
 
 class RndTests(unittest.TestCase):

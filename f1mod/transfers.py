@@ -49,7 +49,7 @@ def _engineer(con: sqlite3.Connection, driver: int) -> int | None:
     return row[0] if row else None
 
 
-def _no_race_weekend(con: sqlite3.Connection) -> None:
+def no_race_weekend(con: sqlite3.Connection) -> None:
     if con.execute("SELECT COUNT(*) FROM Save_Weekend").fetchone()[0] or con.execute(
             "SELECT COUNT(*) FROM Races WHERE State = 1").fetchone()[0]:
         raise ValueError("A race weekend is in progress. Finish it in the game, save, then try again")
@@ -63,7 +63,7 @@ def plan_swap(con: sqlite3.Connection, first: int, second: int) -> dict:
     """Both drivers and where each would go. Raises ValueError if the swap isn't allowed."""
     if first == second:
         raise ValueError("Pick two different drivers")
-    _no_race_weekend(con)
+    no_race_weekend(con)
     staff = {p["id"]: p for p in everyone(con)}
     people = [p for p in (staff.get(first), staff.get(second)) if p and p["job"] == DRIVER and p["at_f1"]]
     if len(people) != 2:
@@ -189,7 +189,7 @@ _OFFERS = "FROM Staff_ContractOffers WHERE OfferType = 0 AND ContractState = 0 A
 
 def plan_signing(con: sqlite3.Connection, driver: int, team: int, pos: int) -> dict:
     """What signing this driver would do, with suggested terms. Raises ValueError if it isn't allowed."""
-    _no_race_weekend(con)
+    no_race_weekend(con)
     season, people = _season(con), everyone(con)
     who = next((p for p in people if p["id"] == driver and p["job"] == DRIVER), None)
     if who is None:

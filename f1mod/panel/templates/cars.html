@@ -2,7 +2,7 @@
 {% block title %}Cars · FIA Control{% endblock %}
 {% macro cell(c, start=false) %}<td class="num {{ 'group-start' if start }} {{ 'level-' ~ c.level if c }}" data-v="{{ c.value if c }}"{% if c and c.each %} title="Car 1: {{ '%.1f' % c.each[0] }}, car 2: {{ '%.1f' % c.each[-1] }}"{% endif %}>{% if c %}{{ '%.1f' % c.value }}{% if c.each %}<sup>•</sup>{% endif %}{% else %}–{% endif %}</td>{% endmacro %}
 {% block content %}
-<div class="race-head"><h1>Teams</h1><p class="readonly">View only.</p></div>
+<div class="race-head"><h1>Teams</h1><p class="readonly">Press a team's name to edit its car.</p></div>
 {% include "_teamtabs.html" %}
 {% if data.by_part %}
 <section class="card">
@@ -12,7 +12,7 @@
     <thead><tr><th>Team</th><th class="num" aria-sort="descending">Whole car</th>{% for name in data.parts.values() %}<th class="num {{ 'group-start' if loop.first }}">{{ name }}</th>{% endfor %}</tr></thead>
     <tbody>
       {% for t in data.by_part %}
-      <tr class="{{ 'highlight' if t.id == data.player_team }}"><td><span class="team"><i style="background: {{ t.colour }}"></i>{{ t.name }}</span></td>{{ cell(t.cells['all']) }}{% for k in data.parts %}{{ cell(t.cells.get(k), loop.first) }}{% endfor %}</tr>
+      <tr class="{{ 'highlight' if t.id == data.player_team }}"><td><a class="team" href="{{ url_for('car_page', slot=slot, team_id=t.id) }}"><i style="background: {{ t.colour }}"></i>{{ t.name }}</a></td>{{ cell(t.cells['all']) }}{% for k in data.parts %}{{ cell(t.cells.get(k), loop.first) }}{% endfor %}</tr>
       {% endfor %}
     </tbody>
   </table></div>
@@ -28,7 +28,7 @@
     <thead><tr><th>Team</th>{% for short, name in data.stats.values() %}<th class="num {{ 'group-start' if loop.first }}" title="{{ name }}">{{ short }}</th>{% endfor %}</tr></thead>
     <tbody>
       {% for t in data.by_stat %}
-      <tr class="{{ 'highlight' if t.id == data.player_team }}"><td><span class="team"><i style="background: {{ t.colour }}"></i>{{ t.name }}</span></td>{% for s in data.stats %}{{ cell(t.cells.get(s), loop.first) }}{% endfor %}</tr>
+      <tr class="{{ 'highlight' if t.id == data.player_team }}"><td><a class="team" href="{{ url_for('car_page', slot=slot, team_id=t.id) }}"><i style="background: {{ t.colour }}"></i>{{ t.name }}</a></td>{% for s in data.stats %}{{ cell(t.cells.get(s), loop.first) }}{% endfor %}</tr>
       {% endfor %}
     </tbody>
   </table></div>

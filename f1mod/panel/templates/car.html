@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}{{ data.team.name }} car · FIA Control{% endblock %}
+{% block content %}
+<p><a class="link" href="{{ url_for('cars_page', slot=slot) }}">Back to cars</a></p>
+<h1>{{ data.team.name }} car</h1>
+<form method="post" id="edit-form">
+<input type="hidden" name="token" value="{{ token }}">
+<section class="card">
+  <div class="race-head">
+    <p class="muted">Whole car <strong class="big-number" id="total"></strong> out of 100</p>
+    <div class="toolbar"><button type="button" class="btn" data-all="1">Everything +1</button><button type="button" class="btn" data-all="-1">Everything −1</button></div>
+  </div>
+  <p class="muted">Every stat is a score out of 100, and the small text is the real unit if it has one. A part's stats belong to its design, so every copy the team has built changes too. Edits last until the team designs a new version of that part.{% if data.split %} The two cars have different versions of some parts, so those have a column each.{% endif %}</p>
+  <div class="scroll"><table class="carparts">
+    <thead><tr><th>Stat</th>{% for c in data.columns %}<th class="num">{{ c.name }}{% if c.cars %}<br><small>{{ c.cars }}</small>{% endif %}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for stat, name in data.stats.items() %}{% set durability = stat == data.durability %}
+      <tr><td>{{ name }}</td>
+        {% for c in data.columns %}{% set s = c.stats.get(stat) %}
+        <td class="num">{% if s %}<input type="number" step="{{ 10 if durability else 0.1 }}" min="{{ data.limits[1 if durability else 0][0] }}" max="{{ data.limits[1 if durability else 0][1] }}" required name="stat-{{ c.design }}-{{ stat }}" value="{{ '%.0f' % s.score if durability else '%.1f' % s.score }}" data-label="{{ c.label }} {{ name | lower }}" aria-label="{{ c.label }} {{ name | lower }}" data-part="{{ c.part }}"{% if durability %} data-durability{% endif %}{% if s.scale %} data-low="{{ s.scale[0] }}" data-high="{{ s.scale[1] }}"{% endif %}>{% if s.scale %}<small class="muted unit"></small>{% endif %}{% endif %}</td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+      <tr class="totals"><td>Score</td>{% for c in data.columns %}<td class="num"><strong data-score="{{ c.design }}" data-part="{{ c.part }}"></strong></td>{% endfor %}</tr>
+    </tbody>
+  </table></div>
+  <p class="muted">Durability goes in steps of 10 and doesn't count towards the score.</p>
+</section>
+{% include "_savebox.html" %}
+</form>
+<script>
+// Keep the real units, part scores and the car's total in step with what's typed.
+(function () {
+  const form = document.getElementById("edit-form"), inputs = [...form.querySelectorAll("input[data-part]")];
+  const mean = list => list.reduce((a, b) => a + b, 0) / list.length;
+  const refresh = () => {
+    inputs.filter(i => i.dataset.low).forEach(i => {
+      const low = Number(i.dataset.low), value = low + (Number(i.dataset.high) - low) * Number(i.value) / 100;
+      i.nextElementSibling.textContent = "durability" in i.dataset ? Math.round(value).toLocaleString("en-US") : value.toFixed(2) + " G";
+    });
+    const parts = {};
+    form.querySelectorAll("[data-score]").forEach(cell => {
+      const score = mean(inputs.filter(i => i.name.startsWith(`stat-${cell.dataset.score}-`) && !("durability" in i.dataset)).map(i => Number(i.value)));
+      cell.textContent = score.toFixed(1);
+      (parts[cell.dataset.part] ??= []).push(score);
+    });
+    document.getElementById("total").textContent = mean(Object.values(parts).map(mean)).toFixed(1);
+  };
+  form.querySelectorAll("[data-all]").forEach(button => button.addEventListener("click", () => {
+    inputs.filter(i => !("durability" in i.dataset)).forEach(i => {
+      i.value = Math.max(Number(i.min), Math.min(Number(i.max), Number(i.value) + Number(button.dataset.all))).toFixed(1);
+    });
+    form.dispatchEvent(new Event("change", { bubbles: true }));
+  }));
+  form.addEventListener("input", refresh);
+  form.addEventListener("change", refresh);
+  form.addEventListener("reset", () => setTimeout(refresh));
+  refresh();
+})();
+</script>
+{% endblock %}

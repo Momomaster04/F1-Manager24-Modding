@@ -266,6 +266,12 @@ main:has(.sortable) { max-width: 1500px; }
 .buildings .group-row th { padding-top: 18px; color: var(--text); }
 .buildings input[type=number] { width: 76px; text-align: right; }
 
+.carparts input[type=number] { width: 74px; text-align: right; padding: 4px 6px; }
+.carparts td { padding-top: 4px; padding-bottom: 4px; vertical-align: top; }
+.carparts td:first-child { padding-top: 10px; }
+.carparts .unit { display: block; padding-right: 8px; }
+.carparts .totals td { padding-top: 10px; }
+
 /* Narrow screens */
 @media (max-width: 1350px) {
   .sortable .long { display: none; }

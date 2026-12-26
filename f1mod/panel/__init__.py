@@ -406,6 +406,25 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     def cars_page(slot):
         return page("cars.html", slot, lambda con: cars.overview(con, request.args.get("part", type=int)))
 
+    @app.route("/s/<slot>/teams/<int:team_id>/car", methods=["GET", "POST"])
+    def car_page(slot, team_id):
+        if request.method == "GET":
+            return page("car.html", slot, lambda con: cars.car(con, team_id) or abort(404))
+        form = request.form
+
+        def change(con):
+            data = cars.car(con, team_id) or abort(404)
+            scores = {}
+            for field, raw in form.items():
+                bits = field.split("-")
+                if bits[0] == "stat" and len(bits) == 3 and bits[1].isdigit() and bits[2].isdigit() and raw.strip():
+                    stat = int(bits[2])
+                    scores[int(bits[1]), stat] = parse_number(raw, cars.CAR_STATS.get(stat, "Stat"), whole=False)
+            lines = cars.set_stats(con, team_id, scores)
+            return [{"heading": f"{data['team']['name']} car", "changes": lines}] if lines else []
+
+        return save_and_report(slot, change, "car_page", team_id=team_id)
+
     @app.route("/s/<slot>/teams/sponsors")
     def sponsors_page(slot):
         return page("sponsors.html", slot, sponsors.overview)
