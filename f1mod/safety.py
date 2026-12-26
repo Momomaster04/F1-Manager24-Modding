@@ -23,7 +23,7 @@ def game_running() -> bool:
         return False
     out = subprocess.run(
         ["tasklist", "/FI", f"IMAGENAME eq {GAME_PROCESS}", "/NH"],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, check=False, creationflags=subprocess.CREATE_NO_WINDOW,  # or a window flashes up each time
     ).stdout
     return GAME_PROCESS.lower() in out.lower()
 
