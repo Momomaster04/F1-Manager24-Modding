@@ -186,7 +186,7 @@
             borderLeft: "0.2rem solid " + C.cream, borderBottom: "0.2rem solid " + C.cream });
         slashes(head, "1.5rem", C.red);
         heading(head, "Engines", "2rem", C.dark);
-        if (data) box(head, { color: C.dark, fontSize: "1.1rem", marginLeft: "1.5rem" }, [data.team, data.date, data.era, "from " + data.slot].join("  \u00b7  "));
+        if (data) box(head, { color: C.dark, fontSize: "1.1rem", marginLeft: "1.5rem" }, [data.team, data.date, "Era: " + data.era, "from " + data.slot].join("  \u00b7  "));
 
         const tabs = row(overlay, { height: "2.3rem", margin: "1.3rem 0 0.6rem 0", flexShrink: "0", position: "relative" });
         for (const name of ["OVERVIEW", "DEVELOPMENT"]) {
@@ -211,9 +211,10 @@
     function show() {
         if (overlay) return;
         pin();
-        overlay = column(document.body, { position: "absolute", left: "0", top: "0", width: "100%", height: "100%", zIndex: "99999", overflow: "hidden",
-            padding: "1.5rem 2.4rem 1.2rem 2.4rem", backgroundColor: "#d5d8dd", backgroundImage: "linear-gradient(120deg, #f1f3f4 0%, #d9dce0 45%, #a5a7ab 100%)",
-            fontFamily: "ParagraphFont, sans-serif", pointerEvents: "auto" });
+        const bar = barShown();  // leave the game's own bar in view under the page, as its other screens do
+        overlay = column(document.body, { position: "absolute", left: "0", top: "0", width: "100%", height: bar ? Math.round(bar.top - 6) + "px" : "100%",
+            zIndex: "99999", overflow: "hidden", padding: "1.5rem 2.4rem 0.6rem 2.4rem", backgroundColor: "#d5d8dd",
+            backgroundImage: "linear-gradient(120deg, #f1f3f4 0%, #d9dce0 45%, #a5a7ab 100%)", fontFamily: "ParagraphFont, sans-serif", pointerEvents: "auto" });
         overlay.setAttribute("data-f1mod", "page");
         for (const name of ["click", "mousedown", "mouseup", "mousemove"]) overlay.addEventListener(name, (e) => e.stopPropagation());
         overlay.addEventListener("wheel", (e) => {  // scroll our own list, never the menu behind it
@@ -223,7 +224,7 @@
             if (list) list.scrollTop += e.deltaY > 0 ? 60 : -60;
             pin();
         }, { passive: false });
-        button.style.display = "none";
+        updateButtons();
         refresh();
     }
 
@@ -231,13 +232,93 @@
         request++;
         if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
         overlay = null;
-        button.style.display = "flex";
+        updateButtons();
         pin();
     }
 
-    // Sits in the bottom bar, just after the settings button
+    // ---- the tab in the game's bottom bar ----
+
+    const inPage = (node) => !!(node && document.body.contains(node));
+    const rect = (node) => node.getBoundingClientRect();
+    const kids = (node) => Array.prototype.filter.call(node.childNodes, (n) => n.nodeType === 1 && n !== navTab);
+    const seen = (r) => r.width > 0 && r.height > 0;
+    let navTab = null, navBar = null, everFound = false, problem = "no bar found", ticks = 0, reported = false;
+
+    function barShown() {
+        if (!navTab || !inPage(navTab)) return null;
+        const r = rect(navTab);
+        return seen(r) && r.top > window.innerHeight * 0.8 && r.top < window.innerHeight ? r : null;
+    }
+
+    // The bar is the row of eight or more equal boxes at the bottom of the screen
+    function findBar() {
+        let best = null, most = 7;
+        for (const node of document.querySelectorAll("div")) {
+            const count = node.childNodes.length;
+            if (count <= most || count > 40) continue;
+            const r = rect(node);
+            if (!seen(r) || r.top < window.innerHeight * 0.85 || r.height > window.innerHeight * 0.12) continue;
+            const boxes = kids(node).map(rect).filter(seen);
+            if (boxes.length <= most) continue;
+            const wide = boxes.map((b) => b.width), top = boxes[0].top;
+            if (Math.max.apply(null, wide) > 1.4 * Math.min.apply(null, wide) || boxes.some((b) => Math.abs(b.top - top) > 3)) continue;
+            best = node;
+            most = boxes.length;
+        }
+        return best;
+    }
+
+    // An engine drawn from small boxes, so it needs no picture file
+    function engineIcon(parent) {
+        const icon = box(parent, { position: "relative", width: "1.5rem", height: "1.3rem" });
+        const parts = [[0.27, 0.42, 0.92, 0.76], [0.45, 0.06, 0.6, 0.18], [0.67, 0.2, 0.16, 0.24], [0, 0.5, 0.15, 0.6], [0.12, 0.72, 0.2, 0.16], [1.16, 0.56, 0.34, 0.5]];
+        const drawn = parts.map((p) => box(icon, { position: "absolute", left: p[0] + "rem", top: p[1] + "rem", width: p[2] + "rem", height: p[3] + "rem", borderRadius: "0.05rem" }));
+        return (colour) => { for (const part of drawn) part.style.backgroundColor = colour; };
+    }
+
+    function addTab() {
+        if (navTab && inPage(navTab)) return;
+        const bar = findBar();
+        if (!bar) return;
+        const last = kids(bar).filter((n) => seen(rect(n))).pop(), size = rect(last);
+        // The same kind of box as its neighbour, so the game's own styles space it, but never copying a lit-up look
+        const node = last.cloneNode(false);
+        node.removeAttribute("id");
+        node.className = String(last.className || "").split(/\s+/).filter((c) => !/active|select|focus|toggled|hover|disabled|locked|down/i.test(c)).join(" ");
+        const look = { display: "flex", boxSizing: "border-box", position: "relative", flex: "0 0 auto", width: size.width + "px", height: size.height + "px", alignItems: "center",
+            justifyContent: "center", cursor: "pointer", pointerEvents: "auto" };
+        for (const key in look) node.style[key] = look[key];
+        node.setAttribute("data-f1mod", "tab");
+        const paintIcon = engineIcon(node);
+        const label = box(node, { position: "absolute", left: "50%", bottom: "110%", marginLeft: "-3rem", width: "6rem", height: "1.9rem", alignItems: "center", justifyContent: "center",
+            backgroundColor: C.panel, color: C.cream, fontFamily: "ParagraphFont, sans-serif", fontSize: "1rem", borderRadius: "0.33rem", pointerEvents: "none" }, "Engines");
+        node.f1modPaint = (over) => {
+            node.style.backgroundColor = overlay ? C.cream : over ? "rgba(248, 244, 240, 0.18)" : "rgba(0, 0, 0, 0)";
+            paintIcon(overlay ? C.dark : C.cream);
+            label.style.display = over && !overlay ? "flex" : "none";
+        };
+        node.addEventListener("mouseenter", () => node.f1modPaint(true));
+        node.addEventListener("mouseleave", () => node.f1modPaint(false));
+        node.addEventListener("click", (e) => { e.stopPropagation(); if (overlay) hide(); else show(); });
+        node.f1modPaint(false);
+        const whole = rect(bar).width;
+        bar.insertBefore(node, last.nextSibling);
+        const fits = () => { const r = rect(node), b = rect(bar), n = rect(last); return Math.abs(r.top - n.top) < 4 && r.left >= n.right - 3 && r.right <= b.right + 3; };
+        if (!fits()) bar.style.width = whole + size.width + "px";  // a bar of a fixed width: make room
+        if (!fits()) {
+            problem = "the tab didn't fit: " + JSON.stringify([rect(node), rect(bar), rect(last)]);
+            bar.removeChild(node);
+            bar.style.width = "";
+            return;
+        }
+        navTab = node;
+        navBar = bar;
+        everFound = true;
+        problem = "";
+    }
+
+    // Used only if the bar can't be found
     function addButton() {
-        if (!document.body) return;
         if (!button) {
             button = row(null, { position: "absolute", left: "50.6rem", bottom: "1.1rem", height: "2.3rem", padding: "0 0.9rem 0 0.5rem", zIndex: "99998",
                 borderRadius: "0.33rem", borderBottom: "0.12rem solid " + C.edge, pointerEvents: "auto", fontFamily: "ParagraphFont, sans-serif", fontSize: "1.05rem" });
@@ -246,10 +327,47 @@
             button.setAttribute("data-f1mod", "button");
             clickable(button, IDLE, LIT, show);
         }
-        if (!button.parentNode || !document.body.contains(button)) document.body.appendChild(button);
+        if (!inPage(button)) document.body.appendChild(button);
     }
 
-    addButton();
+    function updateButtons() {
+        if (button) button.style.display = overlay || everFound ? "none" : "flex";
+        if (navTab) navTab.f1modPaint(false);
+    }
+
+    // How the bar is built, sent once to the panel, so a problem can be fixed without guessing
+    function report() {
+        reported = true;
+        const about = (node) => { const r = rect(node); return [node.tagName, String(node.className), [r.left, r.top, r.width, r.height].map(Math.round).join(",")].join(" | "); };
+        const above = [];
+        for (let node = navBar; node && node !== document.documentElement && above.length < 12; node = node.parentNode) above.push(about(node));
+        const low = [];
+        if (!navBar) {
+            for (const node of document.querySelectorAll("div")) {
+                const r = rect(node);
+                if (low.length < 150 && seen(r) && r.top > window.innerHeight * 0.88 && r.height < window.innerHeight * 0.12) low.push(node.childNodes.length + " | " + about(node));
+            }
+        }
+        const x = new XMLHttpRequest();
+        x.open("POST", PANEL.replace("engines.json", "report"));
+        x.setRequestHeader("Content-Type", "text/plain");
+        x.send(JSON.stringify({ found: everFound, problem: problem, layout: layout(), above: above, low: low, html: navBar ? String(navBar.outerHTML).slice(0, 30000) : "" }));
+    }
+
+    function tick() {
+        if (!document.body) return;
+        ticks++;
+        pin();
+        addTab();
+        if (!everFound && ticks > 15) addButton();
+        updateButtons();
+        if (!reported && (everFound || ticks > 20)) report();
+    }
+
+    // Choosing another tab in the game's bar closes our page
+    document.addEventListener("click", (e) => {
+        if (overlay && navBar && navBar.contains(e.target) && !navTab.contains(e.target)) hide();
+    }, true);
     window.addEventListener("scroll", pin, true);
-    setInterval(() => { try { addButton(); pin(); } catch (e) { /* the menu is being rebuilt: try again next time */ } }, 1000);
+    setInterval(() => { try { tick(); } catch (e) { problem = String(e); /* the menu is being rebuilt: try again next time */ } }, 1000);
 })();

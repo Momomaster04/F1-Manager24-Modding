@@ -6,6 +6,7 @@ import tempfile
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit
 
 from flask import Flask, abort, jsonify, redirect, render_template, request, url_for
 
@@ -18,6 +19,7 @@ from ..safety import GameRunningError, game_running, install_save
 from ..savefile import Save
 
 NOT_CAREERS = {"player", "customisation", "scenario"}  # the game's settings files, not careers
+REPORT_LIMIT = 200_000  # bytes, for a report from our page inside the game
 EDITS_SHOWN = 100  # on the Changes page; older ones are still kept
 DEFAULT_BACKUP_DIR = Path(__file__).resolve().parents[2] / "work" / "backups"
 DEFAULT_ARCHIVE = Path(__file__).resolve().parents[2] / "work" / "results.sqlite"
@@ -158,6 +160,18 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         response.headers["Access-Control-Allow-Origin"] = "*"  # the game's menus aren't on this address; it's only game data
         response.headers["Cache-Control"] = "no-store"
         return response, status
+
+    @app.post("/ingame/report")
+    def ingame_report():
+        """How the game's bottom bar is built, from our page in the game. Kept in one small file, to fix problems with."""
+        origin = request.headers.get("Origin", "")
+        if origin.startswith("http") and urlsplit(origin).hostname not in ("127.0.0.1", "localhost"):
+            abort(403)  # a website, not the game
+        if (request.content_length or 0) > REPORT_LIMIT:
+            abort(413)
+        backup_dir.parent.mkdir(parents=True, exist_ok=True)
+        (backup_dir.parent / "ingame-report.txt").write_text(f"origin: {origin}\n{request.get_data(as_text=True)}", encoding="utf-8")
+        return "", 204
 
     @app.route("/s/<slot>/changes")
     def changes_page(slot):

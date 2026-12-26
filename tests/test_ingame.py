@@ -113,6 +113,21 @@ class EnginePageTests(unittest.TestCase):
             self.assertEqual((reply.status_code, reply.json["slot"]), (200, "autosave"))
             self.assertEqual(reply.headers["Access-Control-Allow-Origin"], "*")
 
+    def test_a_report_is_taken_from_the_game_but_not_from_websites(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = create_app(tmp, backup_dir=Path(tmp) / "work" / "backups", check_game=False).test_client()
+            report = Path(tmp) / "work" / "ingame-report.txt"
+
+            def send(origin, body="{}"):
+                return client.post("/ingame/report", data=body, headers={"Origin": origin} if origin else {}).status_code
+            self.assertEqual(send("https://example.com"), 403)
+            self.assertEqual(send("http://127.0.0.1.example.com"), 403)
+            self.assertEqual(send("", "x" * 300_000), 413)
+            self.assertFalse(report.exists())
+            for origin in ("", "coui://uiresources", "null"):
+                self.assertEqual(send(origin, '{"found": true}'), 204)
+            self.assertIn('{"found": true}', report.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
