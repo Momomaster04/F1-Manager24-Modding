@@ -78,7 +78,10 @@ class EnginePageTests(unittest.TestCase):
         self.assertEqual([m["name"] for m in data["makers"]], names)
         self.assertEqual(sum(m["yours"] for m in data["makers"]), 1)
         self.assertEqual((data["era"], data["runs"]), ("Development", []))
+        teams = [t["name"] for m in data["makers"] for t in m["supplies"]]
+        self.assertEqual(len(teams), len(set(teams)))
         for m in data["makers"]:
+            self.assertEqual(m["supplies"][0]["name"], m["works"])
             self.assertEqual([s["label"] for s in m["stats"]], [s[2] for s in ingame.STATS])
             self.assertTrue(all(s["bar"] is None or 0 <= s["bar"] <= 1 for s in m["stats"]))
 

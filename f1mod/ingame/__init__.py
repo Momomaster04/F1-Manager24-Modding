@@ -60,7 +60,8 @@ def engine_page(con: sqlite3.Connection) -> dict:
             stats.append({"label": label, "value": None if value is None else round(value, 1), "bar": bar,
                           "change": latest.get(label, 0)})
         makers.append({"name": m["name"], "colour": colours.get(m["works_team"], "#888888"), "works": m["works_team"],
-                       "customers": m["customers"], "yours": player in [m["works_team"], *m["customers"]], "stats": stats})
+                       "supplies": [{"name": t, "colour": colours.get(t, "#888888")} for t in [m["works_team"], *m["customers"]]],
+                       "yours": player in [m["works_team"], *m["customers"]], "stats": stats})
     return {"team": player, "season": data["season"], "era": development.ERAS[development.current_era(con)][0],
             "makers": makers,
             "runs": [{"date": f"{queries.game_date(r['day']):%d %b %Y}".lstrip("0"),
