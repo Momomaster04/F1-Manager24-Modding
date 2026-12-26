@@ -10,6 +10,7 @@ The game's scripts are never kept in this repository: they are read from the pla
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import sqlite3
 import struct
@@ -24,6 +25,7 @@ HOST_SCRIPT = "js/project/modules/staff/StaffPerformanceRow.js"  # loaded as soo
 MOD_FILE = "pakchunk99-F1Mod_9_P.pak"  # "_9_P" makes it win over other mods of the same file
 MARK = "/* F1Mod page */"
 GAME_FOLDER = "F1 Manager 2024"
+START_PAGE = "FrontEnd.html"  # the start menu, which is a page of its own
 RUNS_SHOWN = 5
 # (key in queries.engines, (part type, stat), label, the shown values where the game's score is 0 and 1000)
 STATS = [
@@ -142,11 +144,36 @@ def find_host(paks: Path) -> tuple[str, str, bytes, Path]:
     return found[-1]
 
 
-def build_mod(paks: Path, record: bool = False) -> tuple[bytes, Path]:
-    """Our mod file, and the installed mod whose script it builds on. `record` adds the screen recorder."""
+def recorded_start_page(folder: Path) -> str | None:
+    """The game's start menu page, if the screen recorder has been given it. It stays on this PC: it isn't ours to share."""
+    for path in sorted(folder.glob("*.json"), reverse=True):
+        try:
+            found = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        text = str(found.get("text")) if isinstance(found, dict) and found.get("file") == START_PAGE else ""
+        if "</html>" in text and MARK not in text:  # once installed, the game gives back our version of the page
+            return text
+    return None
+
+
+def add_to_page(page: str, script: str) -> str:
+    """The page with our script as its last one."""
+    before, end, after = page.rpartition("</html>")
+    if "</script" in script:
+        raise ValueError("the script would end its own tag early")
+    return f"{before}<script>\n{MARK}\n{script}\n</script>\n{end}{after}"
+
+
+def build_mod(paks: Path, record: bool = False, start_page: str | None = None) -> tuple[bytes, Path]:
+    """Our mod file, and the installed mod whose script it builds on. `record` adds the screen recorder,
+    to the start menu as well if we have its page."""
     mount, name, script, source = find_host(paks)
     page = b"\n".join((Path(__file__).parent / n).read_bytes() for n in (["page.js", "recorder.js"] if record else ["page.js"]))
-    return build_pak(mount, [(name, script + b"\n" + MARK.encode() + b"\n" + page)]), source
+    files = [(name, script + b"\n" + MARK.encode() + b"\n" + page)]
+    if record and start_page:
+        files.append((START_PAGE, add_to_page(start_page, (Path(__file__).parent / "recorder.js").read_text(encoding="utf-8")).encode()))
+    return build_pak(mount, files), source
 
 
 def find_game() -> Path:
@@ -169,11 +196,11 @@ def mods_folder(game: Path) -> Path:
     return game / "F1Manager24" / "Content" / "Paks" / "~mods"
 
 
-def install(game: Path, check_game: bool = True, record: bool = False) -> tuple[Path, Path]:
+def install(game: Path, check_game: bool = True, record: bool = False, start_page: str | None = None) -> tuple[Path, Path]:
     """Add our page to the game, or update it. Returns (the file installed, the mod it builds on)."""
     if check_game and game_running():
         raise GameRunningError("F1 Manager 24 is running; close it first")
-    data, source = build_mod(mods_folder(game).parent, record)
+    data, source = build_mod(mods_folder(game).parent, record, start_page)
     target = mods_folder(game) / MOD_FILE
     target.parent.mkdir(exist_ok=True)
     part = target.with_suffix(".tmp")

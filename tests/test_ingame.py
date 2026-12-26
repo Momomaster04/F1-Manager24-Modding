@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -121,6 +122,30 @@ class EnginePageTests(unittest.TestCase):
         self.assertNotIn(b"/ingame/screen", plain)
         self.assertIn(b"/ingame/screen", recording)
         self.assertIn(b"/ingame/engines.json", recording)
+
+    def test_the_start_menu_page_is_the_games_own_with_our_script_added(self):
+        page = "<!DOCTYPE html>\n<html>\n<script src=\"js/game.js\"></script>\n</html>\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            screens, paks = Path(tmp) / "screens", Path(tmp) / "paks"
+            for folder in (screens, paks):
+                folder.mkdir()
+            self.assertIsNone(ingame.recorded_start_page(screens))
+            (screens / "001.json").write_text(json.dumps({"file": "FrontEnd.html", "text": page}), encoding="utf-8")
+            (screens / "002.json").write_text("not json", encoding="utf-8")
+            (screens / "004.json").write_text(json.dumps({"file": "FrontEnd.html", "text": ingame.add_to_page(page, "ours();")}), encoding="utf-8")
+            (screens / "003.json").write_text(json.dumps({"parts": ["Home_root"]}), encoding="utf-8")
+            self.assertEqual(ingame.recorded_start_page(screens), page)
+            (paks / "ui.pak").write_bytes(ingame.build_pak(MOUNT, [(ingame.HOST_SCRIPT, SCRIPT)]))
+            out = Path(tmp) / "ours.pak"
+            out.write_bytes(ingame.build_mod(paks, True, page)[0])
+            mount, files = ingame.read_pak(out)
+            plain = ingame.build_mod(paks, False, page)[0]
+        self.assertEqual((mount, [n for n, _ in files]), (MOUNT, [ingame.HOST_SCRIPT, "FrontEnd.html"]))
+        ours = files[1][1].decode()
+        self.assertTrue(ours.startswith(page.split("</html>")[0]))
+        self.assertTrue(ours.rstrip().endswith("</html>"))
+        self.assertIn("__f1modRecorder", ours)
+        self.assertNotIn(b"FrontEnd.html", plain)  # an ordinary install leaves the start menu alone
 
     def test_recorded_screens_are_kept_one_by_one(self):
         with tempfile.TemporaryDirectory() as tmp:

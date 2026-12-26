@@ -3,7 +3,9 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import find_game, install, remove
+from . import find_game, install, recorded_start_page, remove
+
+SCREENS = Path(__file__).resolve().parents[2] / "work" / "screens"  # where the panel keeps what the recorder sends
 
 
 def main() -> None:
@@ -15,8 +17,11 @@ def main() -> None:
     try:
         game = args.game_dir or find_game()
         if args.action == "install":
-            target, source = install(game, record=args.record)
+            start_page = recorded_start_page(SCREENS) if args.record else None
+            target, source = install(game, record=args.record, start_page=start_page)
             print(f"Installed {target}\n  built on {source.name}")
+            if args.record:
+                print("  also on the start menu" if start_page else "  not on the start menu yet: load a career once, then install again")
         else:
             print("Removed." if remove(game) else "It wasn't installed.")
     except (OSError, RuntimeError) as e:

@@ -59,54 +59,28 @@
         send({ parts: names, engines: engines.yes, html: engines.yes ? engines.html.slice(0, MOST_HTML) : "", modules: engines.yes ? modules() : [] });
     }
 
-    // ---- the start menu's page, which our code doesn't run on yet ----
-
-    // The career's own page comes first: if even that can't be read, the game is refusing, whatever the others are called
-    const PAGES = ["TeamManagement", "FrontEnd", "FrontEndMenu", "MainMenu", "Main", "StartMenu", "StartScreen", "Start", "Title", "TitleScreen", "Menu", "Menus",
-        "MainMenus", "Home", "Lobby", "Shell", "Boot", "Splash", "Launch", "Index", "Game", "UI", "Default", "Career", "CareerSetup", "NewCareer", "CareerStart",
-        "CareerMode", "CreateATeam", "CreateTeam", "TeamCreator", "CreateYourTeam", "CustomTeam", "TeamCustomisation", "TeamSelect", "TeamSelection", "PreSeason",
-        "SeasonStart", "PreGame", "OutGame", "NonCareer", "RaceWeekend", "Loading"];
-    const MOST_SCRIPTS = 2;  // for each page: only the ones that start it, not the whole menu
-
-    function read(file, then) {
+    // The start menu is a page of its own. The installer needs that page to add our code to it, so ask the game for it.
+    function askForStartPage() {
         const x = new XMLHttpRequest();
-        let finished = false;
-        const done = (problem) => { if (!finished) { finished = true; then(problem ? "" : String(x.responseText || ""), problem || String(x.status)); } };
-        x.onload = () => done("");
-        x.onerror = () => done("error");
-        try { x.open("GET", file); x.send(); } catch (e) { done(String(e)); }
-        setTimeout(() => done("no answer"), 4000);
+        x.onload = () => { if (x.responseText && x.status !== 404) send({ file: "FrontEnd.html", text: String(x.responseText) }); };
+        x.open("GET", "FrontEnd.html");
+        x.send();
     }
 
-    function starters(html) {
-        const found = [];
-        for (const tag of html.match(/<script[^>]*>/gi) || []) {
-            for (const name of ["data-main", "src"]) {
-                const value = (tag.match(new RegExp(name + "\\s*=\\s*[\"']([^\"']+)", "i")) || [])[1];
-                if (value && !/\/lib\/|require|:\/\//i.test(value)) found.push(/\.js$/i.test(value) ? value : value + ".js");
-            }
-        }
-        return found.slice(0, MOST_SCRIPTS);
+    // On the start menu: a small label, to show that our code runs there
+    function label() {
+        if (!document.body || document.querySelector("[data-f1mod=label]")) return;
+        const node = document.createElement("div");
+        const look = { position: "absolute", left: "1rem", bottom: "1rem", padding: "0.3rem 0.8rem", zIndex: "99999", backgroundColor: "#e8002d", color: "#f8f4f0",
+            fontFamily: "ParagraphFont, sans-serif", fontSize: "1.2rem", pointerEvents: "none" };
+        for (const key in look) node.style[key] = look[key];
+        node.setAttribute("data-f1mod", "label");
+        node.textContent = "F1MOD";
+        document.body.appendChild(node);
     }
-
-    function askForPages() {
-        const queue = PAGES.map((p) => p + ".html"), answers = [];
-        const next = () => {
-            const file = queue.shift();
-            if (!file) return send({ answers: answers });
-            read(file, (text, status) => {
-                answers.push(file + " | " + status + " | " + text.length);
-                if (text && /^(0|200)$/.test(status)) {
-                    send({ file: file, text: text.slice(0, 1200000) });
-                    if (/\.html$/.test(file)) queue.unshift.apply(queue, starters(text));
-                }
-                next();
-            });
-        };
-        next();
-    }
+    const atStart = /frontend/i.test(String(window.location && window.location.href));
 
     send({ parts: ["(the recorder started)"], engines: false, html: "", modules: [] });
-    setTimeout(askForPages, 3000);
-    setInterval(() => { try { look(); } catch (e) { /* the menu is being rebuilt: try again next time */ } }, 1000);
+    if (!atStart) askForStartPage();
+    setInterval(() => { try { if (atStart) label(); look(); } catch (e) { /* the menu is being rebuilt: try again next time */ } }, 1000);
 })();
