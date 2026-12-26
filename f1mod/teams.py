@@ -8,7 +8,7 @@ from .queries import f1_teams, team_colours, team_names
 # Staff_Enum_PerformanceStatTypes, in the order of a pit stop
 PIT_SKILLS = {32: "Jacks", 40: "Wheel gun", 41: "Wheel off", 42: "Wheel on", 34: "Front wing", 35: "Release",
               36: "Speed", 39: "Car setup"}
-FATIGUE = 38  # not a skill: it isn't out of 100, and the game moves it with training and races
+FATIGUE = 38  # not a skill: it's out of 1,000, and the game moves it with training and races
 GOALS = {0: "Win the championship", 1: "Top 3", 2: "Top 5"}  # Board_Enum_ObjectiveTypes and its ExpectedRank
 ONGOING = 0
 LIMITS = {"pit": (1, 100), "target": (1, 10), "confidence": (1, 100)}  # the board has given up on you at 0
@@ -45,7 +45,7 @@ def pit_crews(con: sqlite3.Connection) -> dict:
         skills = {s: round(mine[s]) for s in PIT_SKILLS if s in mine}
         if len(skills) == len(PIT_SKILLS):
             rows.append({**t, "skills": skills, "average": sum(skills.values()) / len(skills),
-                         "fatigue": round(mine.get(FATIGUE, 0))})
+                         "fatigue": round(mine.get(FATIGUE, 0) / 10)})
     rows.sort(key=lambda r: (-r["average"], r["name"]))
     return {"view": "pit", "teams": rows, "skills": PIT_SKILLS, "limit": LIMITS["pit"], "player_team": _player(con)}
 
@@ -62,7 +62,9 @@ def set_pit_crew(con: sqlite3.Connection, team_id: int, skills: dict[int, int]) 
         if value != row["skills"][stat]:
             changes[stat] = value
     for stat, value in changes.items():
-        con.execute("UPDATE Staff_PitCrew_PerformanceStats SET Val = ? WHERE TeamID = ? AND StatID = ?", (value, team_id, stat))
+        # The game's training screen forecasts from the start-of-month value, so an edit has to move that too.
+        con.execute("UPDATE Staff_PitCrew_PerformanceStats SET Val = ?, MonthStartVal = ? WHERE TeamID = ? AND StatID = ?",
+                    (value, value, team_id, stat))
     return [f"{PIT_SKILLS[s]}: {row['skills'][s]} → {v}" for s, v in changes.items()]
 
 

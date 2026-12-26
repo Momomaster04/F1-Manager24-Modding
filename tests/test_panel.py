@@ -1764,9 +1764,11 @@ class TeamsTests(unittest.TestCase):
 
     def test_pit_crews(self):
         rows = self.teams.pit_crews(self.con)["teams"]
-        self.assertEqual([(r["id"], r["average"], r["fatigue"]) for r in rows], [(1, 70, 527), (5, 60, 527)])
+        self.assertEqual([(r["id"], r["average"], r["fatigue"]) for r in rows], [(1, 70, 53), (5, 60, 53)])
         self.assertEqual(self.teams.set_pit_crew(self.con, 5, {40: 95, 41: 60}), ["Wheel gun: 60 → 95"])
         values = dict(self.con.execute("SELECT StatID, Val FROM Staff_PitCrew_PerformanceStats WHERE TeamID = 5"))
+        month_start = dict(self.con.execute("SELECT StatID, MonthStartVal FROM Staff_PitCrew_PerformanceStats WHERE TeamID = 5"))
+        self.assertEqual((month_start[40], month_start[41], month_start[38]), (95, 50, 50))  # the game's forecast starts from this one
         self.assertEqual((values[40], values[41], values[38]), (95, 60.4, 527))  # the exact number is kept if it wasn't changed
         self.assertEqual(self.con.execute("SELECT DISTINCT Val FROM Staff_PitCrew_PerformanceStats WHERE TeamID = 1 AND StatID != 38").fetchall(), [(70,)])
 
