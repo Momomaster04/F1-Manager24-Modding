@@ -14,6 +14,10 @@ wrong direction: the research looks fine, and is worth much less than it seems u
 How many performance upgrades a manufacturer gets in a season depends on how far its engine is behind the best one,
 like Formula 1's ADUO rules. What can be worked on follows the calendar in `rules`.
 
+Projects also use hours on the test bench, and those depend on the engine being tested, as in the real rules. For the two
+years before an overhaul the new engine gets a huge allowance and any number of designs, under a lower cost cap. An engine
+that's already racing gets few hours and few upgrades, under a higher cap.
+
 The game has no power stat for the ERS, only durability, so electric power is a rating of our own: when it moves, it
 moves the engine's power and fuel efficiency in the game with it.
 
@@ -48,6 +52,12 @@ SMALL_PART_COST = 0.5  # an ERS or gearbox project costs this share of an engine
 SIDE_LOSS = (40, 120)  # score that a project going the wrong way costs another stat
 CANCEL_REFUND = 0.5  # once a race has gone by; before that it's all of it
 REAL_CAP = ((2026, 130_000_000), (0, 95_000_000))  # the real one for engine makers, from each season on
+BUILD_UP, BUILD_UP_CAP = 2, 95_000_000  # the years before an overhaul when everyone builds the new engine, and the cap in them
+# Hours on the test bench in a season, for the engine and for the ERS. From the FIA's 2026 Power Unit Sporting Regulations
+# (issue 7, article 3.7 of the testing appendix): 300 and 200 in 2022, 5400 and 3400 over 2023 to 2025, 700 and 500 in 2026, then 400
+EARLY_HOURS, BUILD_UP_HOURS, FIRST_YEAR_HOURS, HOURS = (300, 200), (1800, 1130), (700, 500), (400, 400)
+BEHIND_HOURS = 1.3  # more engine hours for a manufacturer far enough behind to get extra upgrades
+PROJECT_HOURS = {"safe": 60, "normal": 100, "aggressive": 160}  # ours; a gearbox takes half, out of the engine's hours
 CAP_LIMITS = (0, 500_000_000)
 ENGINE_PAYMENT = 0  # Finance_Enum_TransactionType: EnginePurchase, shown under Powertrain in the game's finances
 
@@ -128,9 +138,11 @@ def turn_on(con: sqlite3.Connection, day: int | None = None) -> None:
 
 
 def cap(con: sqlite3.Connection, season: int | None = None) -> int:
-    """The engine cost cap: the player's own, or the real one for that season."""
+    """The engine cost cap: the player's own, or the real one for that season. It's lower while a new engine is being built."""
     chosen = _setting(con, "EngineCostCap")
     season = season or game_date(_today(con)).year
+    if not chosen and building_up(con, season):
+        return BUILD_UP_CAP
     return int(chosen) if chosen else next(value for start, value in REAL_CAP if season >= start)
 
 
@@ -142,6 +154,34 @@ def player_maker(con: sqlite3.Connection) -> int | None:
 
 def cost(part_type: int, push: str) -> int:
     return int(PUSHES[push][2] * (1 if part_type == 0 else SMALL_PART_COST))
+
+
+def building_up(con: sqlite3.Connection, season: int) -> bool:
+    """Whether an overhaul is close enough for the new engine to get its big allowance."""
+    overhaul = rules.next_overhaul(con, season)
+    return overhaul is not None and overhaul - season <= BUILD_UP
+
+
+def project_hours(part_type: int, push: str) -> int:
+    return PROJECT_HOURS[push] // (2 if part_type == 2 else 1)
+
+
+def hours(con: sqlite3.Connection, maker_id: int, season: int, target: str, part_type: int) -> tuple[int, int]:
+    """(used, allowed) test bench hours in a season. A new engine has its own, and so does the ERS."""
+    new, ers = target == REGS, part_type == 1
+    used = 0.0
+    for p in _rows(con, "ManufacturerID = ? AND Season = ?", (maker_id, season)):
+        if (p["Target"] == REGS) == new and (p["PartType"] == 1) == ers:
+            share = races_done(con, p, p["EndDay"]) / p["Races"] if p["Status"] == "cancelled" else 1  # unused hours come back
+            used += project_hours(p["PartType"], p["Push"]) * share
+    if new:
+        allowed = (BUILD_UP_HOURS if building_up(con, season) else EARLY_HOURS)[ers]
+    else:
+        name = rules.rule(con, season)[0]
+        allowed = (FIRST_YEAR_HOURS if name == rules.OVERHAUL else HOURS)[ers]
+        if not ers and upgrades(con, maker_id, season)[1] > UPGRADES[-1][1] + (name == rules.MINOR):
+            allowed = round(allowed * BEHIND_HOURS)
+    return round(used), allowed
 
 
 def _rows(con: sqlite3.Connection, where: str = "1", values: tuple = ()) -> list[dict]:
@@ -388,6 +428,9 @@ def _start(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], push: s
     price, left = cost(key[0], push), cap(con, season) - spent(con, maker_id, season)
     if price > left:
         raise ValueError(f"that costs {_money(price)}, but only {_money(max(0, left))} is left under the engine cost cap")
+    needed, (used, allowed) = project_hours(key[0], push), hours(con, maker_id, season, target, key[0])
+    if used + needed > allowed:
+        raise ValueError(f"that takes {needed} test hours, but only {max(0, allowed - used)} are left")
     con.execute("INSERT INTO F1Mod_EngineProjects (ManufacturerID, PartType, PartStat, Push, Cost, Season, StartDay, Races, Seed, Status) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running')", (maker_id, *key, push, price, season, day, PUSHES[push][1], seed))
     number = con.execute("SELECT last_insert_rowid()").fetchone()[0]
@@ -712,8 +755,10 @@ def _rival_starts(con: sqlite3.Connection, maker_id: int, day: int, season: int,
             key = rng.choices(keys, [max(0.01, _value(con, maker_id, k, target, season)) ** (0.5 + traits["RnD"] / 8) for k in keys])[0]
             spare = 1 - spent(con, maker_id, season) / allowed if allowed else 0  # money left over is wasted, so it pushes harder
             push = rng.choices(list(PUSHES), [(11 - traits["Risk"]) * (1 - spare), 8, traits["Risk"] * (1 + spare)])[0]
+            used, limit = hours(con, maker_id, season, target, part_type)
+            limit *= min(1.0, progress + 0.4)
             for option in dict.fromkeys((push, "normal", "safe")):
-                if spent(con, maker_id, season) + cost(part_type, option) <= allowed:
+                if spent(con, maker_id, season) + cost(part_type, option) <= allowed and used + project_hours(part_type, option) <= limit:
                     _start(con, maker_id, key, option, target, day, rng.randrange(2**31))
                     break
 
@@ -802,7 +847,8 @@ def _part_view(con: sqlite3.Connection, mine: int, part_type: int, target: str, 
             done = races_done(con, p, today)
             project = {"id": p["ProjectID"], "stat": p["PartStat"], "push": PUSHES[p["Push"]][0], "done": done, "needed": p["Races"], "cost": p["Cost"],
                        "refund": refund(con, p), "ready": done >= p["Races"]}
-    return {"part": part_type, "label": PARTS[part_type], "stats": stats, "project": project, "cost": {push: cost(part_type, push) for push in PUSHES}}
+    return {"part": part_type, "label": PARTS[part_type], "stats": stats, "project": project, "cost": {push: cost(part_type, push) for push in PUSHES},
+            "hours": {push: project_hours(part_type, push) for push in PUSHES}, "bench": hours(con, mine, season, target, part_type)}
 
 
 def view(con: sqlite3.Connection) -> dict:
@@ -820,13 +866,15 @@ def view(con: sqlite3.Connection) -> dict:
         rows = _rows(con, "ManufacturerID = ?", (maker_id,))
         finished = sorted((p for p in rows if p["Status"] == "done"), key=lambda p: (p["EndDay"], p["ProjectID"]))[-3:][::-1]
         used, allowed = upgrades(con, maker_id, season)
-        everyone.append({"name": name, "yours": maker_id == mine, "spent": spent(con, maker_id, season), "used": used, "allowed": allowed, **cars.get(workshop.works_team(con, maker_id), {"top_speed": 0, "cooling": 0}),
+        everyone.append({"name": name, "yours": maker_id == mine, "spent": spent(con, maker_id, season), "used": used, "allowed": allowed,
+                         "hours": sum(hours(con, maker_id, season, t, p)[0] for t in (NOW, REGS) for p in (0, 1)), **cars.get(workshop.works_team(con, maker_id), {"top_speed": 0, "cooling": 0}),
                          "index": round(index(con, maker_id), 1), "behind": round(gaps[maker_id] * 100, 1),
                          "research": round(sum(new_engine(con, maker_id, overhaul, k) for k in STATS) / len(STATS) / RESEARCH_FULL * 100) if overhaul else None,
                          "running": [NAMES[p["Key"]] + ("" if p["Target"] == NOW else f" ({p['For']})") for p in rows if p["Status"] == "running"],
                          "latest": [{"key": NAMES[p["Key"]] + ("" if p["Target"] == NOW else f" ({p['For']})"), "change": round(p["After"] - p["Before"], 1),
                                      "unit": "%" if p["Target"] == REGS else "", "note": p["Note"] or "", "date": f"{game_date(p['EndDay']):%d %b}".lstrip("0")} for p in finished]})
-    return {"on": is_on(con), "behind_engine": [] if mine is None else workshop.summary(con, mine), "automatic": is_on(con) or starts_itself(con), "season": season, "cap": cap(con), "cap_real": not _setting(con, "EngineCostCap"), "cap_next": cap(con, season + 1), "cap_limits": CAP_LIMITS,
+    return {"on": is_on(con), "behind_engine": [] if mine is None else workshop.summary(con, mine), "automatic": is_on(con) or starts_itself(con), "season": season, "cap": cap(con), "cap_real": not _setting(con, "EngineCostCap"), "cap_next": cap(con, season + 1), "building_up": building_up(con, season),
+            "bench": {"build_up": BUILD_UP_HOURS, "first_year": FIRST_YEAR_HOURS, "later": HOURS}, "cap_limits": CAP_LIMITS,
             "balance": balance[0] if balance else None, "targets": targets, "everyone": everyone, "overhaul": overhaul, "locked": rules.rule(con, season)[0] == rules.LOCKED,
             "pushes": [{"key": k, "label": v[0], "races": v[1], "risk": round((v[4] if mine is None else risk(con, mine, k)) * 100)} for k, v in PUSHES.items()],
             "calendar": rules.calendar(con, today), "rules": [{"key": k, "label": rules.RULES[k][0], "help": rules.RULES[k][1]} for k in (rules.SAME, rules.MINOR, rules.FREEZE, rules.OVERHAUL)],

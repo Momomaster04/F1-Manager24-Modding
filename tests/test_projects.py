@@ -152,6 +152,46 @@ class ProjectTests(unittest.TestCase):
         projects.apply_choices(self.con, [{"kind": "cap", "value": 60_000_000}])
         self.assertEqual([projects.cap(self.con, s) for s in (2025, 2026)], [60_000_000, 60_000_000])
 
+    def test_a_racing_engine_has_few_hours_and_a_new_one_has_its_own(self):
+        season = projects._season(self.con)
+        allowed = projects.hours(self.con, self.mine, season, "now", 0)[1]
+        self.assertIn(allowed, (400, 520))  # more when it's far behind
+        _, problems = projects.apply_choices(self.con, [start(push="aggressive")])
+        self.assertEqual(problems, [])
+        self.assertEqual(projects.hours(self.con, self.mine, season, "now", 0), (160, allowed))
+        self.assertEqual(projects.hours(self.con, self.mine, season, "now", 1), (0, 400))
+        self.assertEqual(projects.hours(self.con, self.mine, season, "regs", 0)[0], 0)
+        with mock.patch.object(projects, "hours", return_value=(350, 400)):
+            _, problems = projects.apply_choices(self.con, [start(part=1, stat=15, push="normal")])
+        self.assertEqual(problems, ["that takes 100 test hours, but only 50 are left"])
+
+    def test_cancelled_projects_only_use_the_hours_they_ran(self):
+        season = projects._season(self.con)
+        projects.apply_choices(self.con, [start(push="aggressive")])
+        race(self.con)
+        projects.apply_choices(self.con, [{"kind": "cancel", "project": 1}])
+        self.assertEqual(projects.hours(self.con, self.mine, season, "now", 0)[0], 32)
+
+    def test_the_two_years_before_an_overhaul_bring_hours_and_a_lower_cap(self):
+        self.con.execute("DELETE FROM F1Mod_EngineRules") if projects._has_table(self.con, "F1Mod_EngineRules") else None
+        self.assertEqual([projects.hours(self.con, self.mine, s, "regs", 0)[1] for s in (2023, 2024, 2025)], [300, 1800, 1800])
+        self.assertEqual([projects.hours(self.con, self.mine, s, "regs", 1)[1] for s in (2023, 2024, 2025)], [200, 1130, 1130])
+        self.assertEqual(projects.hours(self.con, self.mine, 2026, "now", 1)[1], 500)
+        self.assertEqual(projects.cap(self.con, 2028), 130_000_000)
+        with mock.patch.object(rules, "next_overhaul", return_value=2030):
+            self.assertEqual([projects.cap(self.con, s) for s in (2027, 2028, 2029)], [130_000_000, 95_000_000, 95_000_000])
+
+    def test_rivals_keep_to_their_hours(self):
+        projects.apply_choices(self.con, [start()])
+        season = projects._season(self.con)
+        for _ in range(12):
+            race(self.con)
+            projects.advance(self.con, 5)
+        for maker, _, _ in development.makers(self.con):
+            for part in (0, 1):
+                used, allowed = projects.hours(self.con, maker, season, "now", part)
+                self.assertLessEqual(used, allowed)
+
     def test_cancelling_before_a_race_gives_everything_back(self):
         projects.apply_choices(self.con, [start()])
         projects.apply_choices(self.con, [{"kind": "cancel", "project": 1}])

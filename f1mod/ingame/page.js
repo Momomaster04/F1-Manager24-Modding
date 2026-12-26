@@ -46,7 +46,7 @@
     }
     const IDLE = { backgroundColor: C.item, color: C.cream }, LIT = { backgroundColor: C.cream, color: C.dark };
 
-    const signed = (n) => (n > 0 ? "+" : "\u2212") + Math.abs(n);
+    const signed = (n) => (n > 0 ? "+" : n < 0 ? "\u2212" : "") + Math.abs(n);
     const place = (n) => n + (["th", "st", "nd", "rd"][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || "th");
 
     // ---- keeping the menu still ----
@@ -245,13 +245,14 @@
             box(top, { fontSize: "1.1rem", fontWeight: "bold" }, push.label);
             box(top, { fontSize: "1.1rem", fontWeight: "bold" }, range(stat.gain[push.key], unit));
             const under = row(line, { justifyContent: "space-between", opacity: "0.75" });
-            box(under, { fontSize: "0.95rem" }, push.races + " races  \u00b7  " + money(part.cost[push.key]));
+            box(under, { fontSize: "0.95rem" }, push.races + " races  \u00b7  " + money(part.cost[push.key]) + "  \u00b7  " + part.hours[push.key] + " hours");
             box(under, { fontSize: "0.95rem" }, !push.risk ? "No risk" : push.risk + (stat.side ? "% risk of a failure" : "% risk of no gain"));
             clickable(line, look, chosen ? LIT : { backgroundColor: "#4a4c68", color: C.cream }, () => { pick.push = push.key; draw(data); });
         }
         box(card, { flex: "1 1 auto" });
         if (stat.upgrade && me.used >= me.allowed) label(card, "All " + me.allowed + " upgrades for " + p.season + " are used", { color: C.down, marginTop: "0.8rem" });
         else if (part.cost[pick.push] > left) label(card, "Over the cost cap: " + money(Math.max(0, left)) + " left", { color: C.down, marginTop: "0.8rem" });
+        else if (part.bench[0] + part.hours[pick.push] > part.bench[1]) label(card, "Not enough test hours: " + Math.max(0, part.bench[1] - part.bench[0]) + " left", { color: C.down, marginTop: "0.8rem" });
         else press(card, "Start for " + money(part.cost[pick.push]), { marginTop: "0.8rem", height: "2.6rem", fontWeight: "bold" }, { backgroundColor: C.red, color: C.cream },
             () => choose({ kind: "start", target: where.key, part: part.part, stat: pick.stat, push: pick.push }));
     }
@@ -263,15 +264,17 @@
             const note = panel(parent, true, { marginBottom: "1rem" });
             label(note, "You're a customer team, so your supplier develops this engine. You get its upgrades one race after its own team.", { fontSize: "1.15rem" });
         } else {
+            if (!p.targets.some((t) => t.key === target)) target = (p.targets.filter((t) => !t.closed)[0] || p.targets[0]).key;
+            const where = p.targets.filter((t) => t.key === target)[0], big = (n) => String(n).replace(/(\d)(\d{3})$/, "$1,$2");
             const bar = panel(parent, false, { marginBottom: "0.7rem", flexShrink: "0" });
             const top = row(bar, { justifyContent: "space-between", marginBottom: "0.5rem" });
-            label(top, "Engine cost cap " + p.season + ":  " + money(mine.spent) + " of " + money(p.cap) + " spent", { fontSize: "1.15rem" });
-            if (!p.locked) label(top, "Upgrades used:  " + mine.used + " of " + mine.allowed + (mine.behind ? "  (" + mine.behind.toFixed(1) + "% behind the best engine)" : "  (best engine)"), { fontSize: "1.15rem" });
+            label(top, "Engine cost cap " + p.season + ":  " + money(mine.spent) + " of " + money(p.cap), { fontSize: "1.15rem" });
+            if (!where.closed) label(top, "Test hours:  engine " + big(where.parts[0].bench[0]) + " of " + big(where.parts[0].bench[1]) + "  \u00b7  ERS " + big(where.parts[1].bench[0]) + " of " + big(where.parts[1].bench[1]), { fontSize: "1.15rem" });
+            if (where.key === "regs") label(top, "Upgrades:  no limit", { fontSize: "1.15rem" });
+            else if (!p.locked) label(top, "Upgrades used:  " + mine.used + " of " + mine.allowed + (mine.behind ? "  (" + mine.behind.toFixed(1) + "% behind the best)" : "  (best engine)"), { fontSize: "1.15rem" });
             label(top, "Team balance  " + money(p.balance), { fontSize: "1.15rem", color: p.balance < 0 ? C.down : C.cream });
             meter(bar, p.cap ? mine.spent / p.cap : 1, mine.spent > p.cap ? C.down : colour, { width: "100%" });
 
-            if (!p.targets.some((t) => t.key === target)) target = (p.targets.filter((t) => !t.closed)[0] || p.targets[0]).key;
-            const where = p.targets.filter((t) => t.key === target)[0];
             const pickers = row(parent, { marginBottom: "0.5rem", flexShrink: "0" });
             for (const t of p.targets) {
                 const busy = t.parts.filter((part) => part.project).length;
@@ -352,11 +355,22 @@
         press(set, "\u2212 $5M", { width: "6rem" }, IDLE, move(-CAP_STEP));
         label(set, money(p.cap), { fontSize: "1.7rem", fontWeight: "bold" });
         press(set, "+ $5M", { width: "6rem" }, IDLE, move(CAP_STEP));
-        label(cap, "The most each manufacturer can spend on engine projects in a season." + (p.cap_real ? " This is the real one" + (p.cap_next !== p.cap ? ", and it goes up to " + money(p.cap_next) + " next season." : ".") : ""), { color: C.dim, marginTop: "0.8rem" });
+        label(cap, "The most each manufacturer can spend on engine projects in a season." + (p.cap_real ? " This is the real one" + (p.cap_next !== p.cap ? ", and it goes " + (p.cap_next > p.cap ? "up" : "down") + " to " + money(p.cap_next) + " next season." : ".") : ""), { color: C.dim, marginTop: "0.8rem" });
+        const bench = panel(right, false, { marginBottom: "1.1rem" });
+        const benchTitle = row(bench, { marginBottom: "0.8rem" });
+        slashes(benchTitle, "1.1rem", C.red);
+        heading(benchTitle, "Test hours a year", "1.4rem", C.cream);
+        const big = (n) => String(n).replace(/(\d)(\d{3})$/, "$1,$2");
+        for (const [text, h] of [["New engine, 2 years before", p.bench.build_up], ["Its first season", p.bench.first_year], ["Seasons after that", p.bench.later]]) {
+            const line = row(bench, { justifyContent: "space-between", marginBottom: "0.25rem" });
+            label(line, text);
+            label(line, big(h[0]) + "  \u00b7  ERS " + big(h[1]), { fontWeight: "bold" });
+        }
+        label(bench, "New engines have no upgrade limit, but the cost cap is lower while they're built.", { color: C.dim, marginTop: "0.5rem" });
         const help = panel(right, false, { flex: "1 1 auto" });
         for (const e of p.rules) {
             label(help, e.label, { fontWeight: "bold" });
-            label(help, e.help + ".", { color: C.dim, marginBottom: "0.6rem" });
+            label(help, e.help + ".", { color: C.dim, marginBottom: "0.35rem" });
         }
         label(help, "Overhauls need 4 years between them and 2 years' notice.", { color: C.dim });
     }
