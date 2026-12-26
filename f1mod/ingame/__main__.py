@@ -1,0 +1,26 @@
+"""Add our page to the game, or take it out: python -m f1mod.ingame install (or remove)"""
+import argparse
+import sys
+from pathlib import Path
+
+from . import find_game, install, remove
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="F1Mod's page inside the game")
+    parser.add_argument("action", choices=["install", "remove"])
+    parser.add_argument("--game-dir", type=Path, help="the game's folder (found through Steam if not given)")
+    args = parser.parse_args()
+    try:
+        game = args.game_dir or find_game()
+        if args.action == "install":
+            target, source = install(game)
+            print(f"Installed {target}\n  built on {source.name}")
+        else:
+            print("Removed." if remove(game) else "It wasn't installed.")
+    except (OSError, RuntimeError) as e:
+        sys.exit(str(e))
+
+
+if __name__ == "__main__":
+    main()

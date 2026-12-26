@@ -22,6 +22,8 @@ The game can't run new logic, so the tool works on the save file between session
 - A development model: traits for each manufacturer (R&D strength, budget, consistency, risk-taking), gains with some luck, and diminishing returns so the field converges. Works teams get upgrades first, and a risky big jump can cost reliability.
 - Regulation eras: new regs reshuffle the order, development years bring steady gains, freezes allow reliability fixes only, and a catch-up allowance helps manufacturers far behind
 
+- An Engines page inside the game itself: a button opens every manufacturer's engine side by side, with live numbers from the panel
+
 **Read-only views:**
 - Season results for every career season: standings, a season grid, and every practice, qualifying, sprint and race session
 - A permanent record: the game deletes old results and car designs, so the panel keeps its own copy of each career's results, R&D and engine changes in `work/results.sqlite` without touching the saves. That file is backed up daily and restored by itself if it goes missing or gets damaged (`--results-backup-dir` puts the backups on another drive)
@@ -80,6 +82,14 @@ python -m f1mod.panel --label save12="Test save"
 Then open http://127.0.0.1:5000. It lists the career saves in your save folder and shows each one's results, history, R&D, engines, engine development, suppliers, regulations and money. It only runs on your own machine.
 
 Pages that change a save have a **Save** button. Saving refuses while the game is running, keeps a copy of the save first (in `work/backups`, or `--backup-dir`), checks the edited database, writes it back into the same slot and shows exactly what changed. Then you load that save in game. Use `--save-dir` to point the panel at another folder.
+
+### Engines page inside the game
+
+```bash
+python -m f1mod.ingame install   # or: remove
+```
+
+The game's menus are web pages, so this adds one of our own as a small mod file. It needs the panel running for its numbers, and a UI mod that includes the driver ratings script (the mentality mod's UI file does), because it builds on that script. None of the game's files are kept in this repository. Close the game first.
 
 ### Package
 

@@ -7,9 +7,9 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Callable
 
-from flask import Flask, abort, redirect, render_template, request, url_for
+from flask import Flask, abort, jsonify, redirect, render_template, request, url_for
 
-from .. import cars, changelog, development, edits, facilities, people, queries, rnd, sponsors, teams, transfers
+from .. import cars, changelog, development, edits, facilities, ingame, people, queries, rnd, sponsors, teams, transfers
 from .. import history as career
 from .. import results as race_results
 from ..archive import Archive
@@ -141,6 +141,23 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         saves, unreadable = list_saves(save_dir, summaries)
         return render_template("saves.html", saves=saves, unreadable=unreadable, labels=labels,
                                save_dir=save_dir, archive=archive, notice=notice, archive_backups=archive.backups() if archive else [])
+
+    @app.route("/ingame/engines.json")
+    def ingame_engines():
+        """The numbers for our page inside the game. The save written last is the career being played:
+        the game autosaves as soon as a career is loaded."""
+        saves = list_saves(save_dir, summaries)[0]
+        if not saves:
+            reply, status = {"error": "No career saves were found."}, 404
+        else:
+            slot = saves[0]["slot"]
+            with Save.load(save_dir / f"{slot}.sav").read() as con:
+                day = queries.game_date(con.execute("SELECT Day FROM Player_State").fetchone()[0])
+                reply, status = {**ingame.engine_page(con), "slot": slot, "date": f"{day:%d %b %Y}".lstrip("0")}, 200
+        response = jsonify(reply)
+        response.headers["Access-Control-Allow-Origin"] = "*"  # the game's menus aren't on this address; it's only game data
+        response.headers["Cache-Control"] = "no-store"
+        return response, status
 
     @app.route("/s/<slot>/changes")
     def changes_page(slot):

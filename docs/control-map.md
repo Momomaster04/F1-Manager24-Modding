@@ -55,7 +55,7 @@ Safety levels:
 ## Harder goals
 
 - **New engine manufacturers.** The game ships with 4 supplier slots in `Parts_Enum_EngineManufacturers`. A 5th needs a new row plus its own engine, ERS and gearbox designs, and whether the game accepts it is untested. If it doesn't, the fallback is to rebrand an existing slot.
-- **Engine info in game.** No new screens are possible. Text can be renamed with a `.locres` pak mod, and UE4SS scripting may be able to add info to existing screens but is unverified for F1 Manager 24.
+- **Engine info in game.** The game's menus are web pages (HTML, CSS and JavaScript), and UI mods replace those files, so a page of our own can be added. `f1mod/ingame` does this: it adds an Engines page to a menu script from an installed UI mod, and the page asks the panel for its numbers. A test label was seen in game, and the game's request reached the panel.
 - **Manufacturers entering and leaving, and works versus customer bonuses.** These build on the two points above.
 - **The player's own engine programme.** This uses everything above.
 
