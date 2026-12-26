@@ -58,6 +58,7 @@ RESEARCH_FULL = 600  # score of research after which there's nothing left to fin
 FOCUS_STATS = {"power": {POWER}, "ers": {ELECTRIC, ERS_LIFE}, "fuel": {FUEL}, "reliability": {ERS_LIFE, GEARBOX_LIFE}}
 # An overhaul: how much of the old order survives, and how strongly luck, R&D and research count, in and out of the focus
 OVERHAUL_KEEP, OVERHAUL_WEIGHT = {True: 0.15, False: 0.6}, {True: 1.6, False: 0.5}
+RELIABILITY_WORTH = 0.12  # a rival looks after reliability more than INDEX alone would tell it to
 OVERHAUL_RESEARCH = {True: 1.0, False: 0.5}
 OVERHAUL_LUCK, OVERHAUL_RND, OVERHAUL_WEAR = 110, 20, (80, 220)
 
@@ -676,6 +677,15 @@ def _new_season(con: sqlite3.Connection, season: int, day: int, rng: random.Rand
     return groups, back
 
 
+def _value(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], target: str, season: int) -> float:
+    """What a rival expects from working on a stat: the likely gain, times how much that stat matters to an engine."""
+    worth = sum(INDEX[k] * share for k, share in ELECTRIC_TO.items()) if key == ELECTRIC else max(INDEX[key], RELIABILITY_WORTH)
+    gain = _mean_gain(con, maker_id, key, "normal", target, season)[0]
+    if target == REGS:
+        gain *= OVERHAUL_RESEARCH[key in FOCUS_STATS[rules.rule(con, target_season(con, REGS, season))[1]]]
+    return gain * worth
+
+
 def _rival_starts(con: sqlite3.Connection, maker_id: int, day: int, season: int, rng: random.Random) -> None:
     """A rival starts a project on every free part it can afford, spreading its money over the season."""
     traits = get_traits(con)[maker_id]
@@ -684,7 +694,7 @@ def _rival_starts(con: sqlite3.Connection, maker_id: int, day: int, season: int,
     allowed = cap(con, season) * (0.5 + 0.05 * traits["Budget"]) * min(1.0, progress + 0.3)
     busy = {(p["Target"], p["PartType"]) for p in _rows(con, "ManufacturerID = ? AND Status = 'running'", (maker_id,))}
     overhaul = target_season(con, REGS, season)
-    first = REGS if overhaul and rng.random() < (0.75 if overhaul == season + 1 else 0.5) else NOW  # the closer it is, the more it matters
+    first = REGS if overhaul and rng.random() < (0.9 if overhaul == season + 1 else 0.6) else NOW  # the closer it is, the more it matters
     for key in STATS if overhaul else ():
         if direction(con, maker_id, overhaul, key) == (True, True):
             _redirect(con, maker_id, overhaul, key)
@@ -698,13 +708,10 @@ def _rival_starts(con: sqlite3.Connection, maker_id: int, day: int, season: int,
                 keys = [k for k in keys if k not in PERFORMANCE or used < limit]
             if (target, part_type) in busy or not keys:
                 continue
-            if target == REGS:
-                focus = FOCUS_STATS[rules.rule(con, overhaul)[1]]
-                weights = [(4 if k in focus else 1) * (RESEARCH_FULL * 1.05 - new_engine(con, maker_id, overhaul, k)) for k in keys]
-            else:
-                weights = [max(1, SCORE_LIMIT[1] - reading(con, maker_id, k)[1]) for k in keys]  # mostly what it's worst at
-            key = rng.choices(keys, weights)[0]
-            push = rng.choices(list(PUSHES), [11 - traits["Risk"], 8, traits["Risk"]])[0]
+            # The better its R&D, the more often it finds the best choice. It's never certain, so nobody is perfect
+            key = rng.choices(keys, [max(0.01, _value(con, maker_id, k, target, season)) ** (0.5 + traits["RnD"] / 8) for k in keys])[0]
+            spare = 1 - spent(con, maker_id, season) / allowed if allowed else 0  # money left over is wasted, so it pushes harder
+            push = rng.choices(list(PUSHES), [(11 - traits["Risk"]) * (1 - spare), 8, traits["Risk"] * (1 + spare)])[0]
             for option in dict.fromkeys((push, "normal", "safe")):
                 if spent(con, maker_id, season) + cost(part_type, option) <= allowed:
                     _start(con, maker_id, key, option, target, day, rng.randrange(2**31))

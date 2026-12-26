@@ -27,6 +27,7 @@ RECORDS = {
     "Toyota": (0, 0, 6, 0.9),
     "Alfa Romeo": (12, 0, 4, 0.6),
     "Peugeot": (0, 0, 3, 0.6),
+    "Bentley": (0, 0, 6, 0.4),
     "Cadillac": (0, 0, 0, 0.7),
     "Lamborghini": (0, 0, 0, 0.4),
 }

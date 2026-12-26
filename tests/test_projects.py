@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import sqlite3
 import struct
 import tempfile
@@ -385,6 +386,22 @@ class ProjectTests(unittest.TestCase):
         self.assertLess(cooling[0], cooling[1])
         workshop.undo_car(self.con)
         self.assertEqual({k: round(v, 6) for k, v in read().items()}, {4: 500, 5: 500})
+
+    def test_rivals_mostly_choose_what_helps_most_but_not_always(self):
+        projects._tables(self.con)
+        rival = next(m for m, _, _ in development.makers(self.con) if m != self.mine)
+        for key in projects.PERFORMANCE_STATS:
+            projects._change(self.con, rival, key, 500)
+        value = {k: projects._value(self.con, rival, k, "now", 2027) for k in projects.PERFORMANCE_STATS}
+        self.assertEqual(max(value, key=value.get), POWER)
+        picked = []
+        for seed in range(60):
+            self.con.execute("SAVEPOINT try")
+            projects._rival_starts(self.con, rival, projects._today(self.con), 2027, random.Random(seed))
+            picked += [p["PartStat"] for p in projects._rows(self.con, "ManufacturerID = ? AND PartType = 0", (rival,)) if p["Target"] == "now"]
+            self.con.execute("ROLLBACK TO try")
+        self.assertGreater(picked.count(POWER[1]), len(picked) * 0.4)
+        self.assertLess(picked.count(POWER[1]), len(picked))
 
     def test_heritage_follows_the_real_record_and_helps_development(self):
         order = [heritage.rating(n) for n in ("Ferrari", "Mercedes", "Honda", "Porsche", "Audi", "BMW", "Lamborghini", "Somebody new")]
