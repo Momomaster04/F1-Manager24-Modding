@@ -1862,6 +1862,52 @@ class SponsorsTests(unittest.TestCase):
             self.assertIn(text, page)
 
 
+class CarsTests(unittest.TestCase):
+    """Stats are 0-1000 in the save and 0-100 on the page."""
+
+    def setUp(self):
+        from f1mod import cars
+        self.cars, self.con = cars, open_db()
+        self.con.executescript("DELETE FROM Parts_CarLoadout;")
+        designs = [(5, 7, 1, 901, 400, 600), (5, 7, 2, 902, 600, 800), (5, 3, 1, 903, 300, 300), (5, 3, 2, 903, 300, 300),
+                   (1, 7, 1, 904, 900, 900), (1, 7, 2, 904, 900, 900), (1, 3, 1, 905, 700, 700), (1, 3, 2, 905, 700, 700)]
+        for team, part, car, design, low, medium in designs:
+            self.con.execute("INSERT INTO Parts_CarLoadout VALUES (?, ?, ?, ?)", (team, car, part, design))
+            self.con.execute("DELETE FROM Parts_Designs_StatValues WHERE DesignID = ?", (design,))
+            self.con.executemany("INSERT INTO Parts_Designs_StatValues VALUES (?, ?, ?, 0)", [(design, 7, low), (design, 8, medium), (design, 15, 50)])
+
+    def tearDown(self):
+        self.con.close()
+
+    def test_scores(self):
+        first, second = self.cars.overview(self.con)["by_part"]
+        self.assertEqual((first["id"], second["id"]), (1, 5))
+        self.assertEqual(second["cells"][7], {"value": 60, "each": [50, 70], "level": 1})  # different floors: both shown, and averaged
+        self.assertEqual((second["cells"][3]["value"], second["cells"][3]["each"]), (30, None))  # durability doesn't count
+        self.assertEqual((second["cells"]["all"]["value"], first["cells"]["all"]["level"]), (45, 5))
+
+    def test_stats(self):
+        whole = {t["id"]: t["cells"] for t in self.cars.overview(self.con)["by_stat"]}
+        floor = {t["id"]: t["cells"] for t in self.cars.overview(self.con, 7)["by_stat"]}
+        self.assertEqual((whole[5][7]["value"], floor[5][7]["value"], floor[5][7]["each"]), (40, 50, [40, 60]))
+        self.assertEqual(list(floor[5]), [7, 8, 15])
+        self.assertIsNone(self.cars.overview(self.con, 99)["part"])
+
+    def test_a_save_with_nothing_fitted(self):
+        self.con.execute("DELETE FROM Parts_CarLoadout")
+        self.assertEqual(self.cars.overview(self.con)["by_part"], [])
+
+    def test_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.con.commit()
+            db = self.con.serialize()
+            compressed = zlib.compress(db * 3, 6)
+            (Path(tmp) / "save12.sav").write_bytes(b"GVAS" + bytes(60) + struct.pack("<4I", len(compressed), *[len(db)] * 3) + compressed)
+            client = create_app(tmp, backup_dir=Path(tmp) / "b", check_game=False).test_client()
+            self.assertIn("Car 1: 50.0, car 2: 70.0", client.get("/s/save12/teams/cars").get_data(as_text=True))
+            self.assertIn("Every stat: floor", client.get("/s/save12/teams/cars?part=7").get_data(as_text=True))
+
+
 class RndTests(unittest.TestCase):
     START, TODAY = 45658, 45873
 

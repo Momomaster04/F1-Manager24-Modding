@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Cars · FIA Control{% endblock %}
+{% macro cell(c, start=false) %}<td class="num {{ 'group-start' if start }} {{ 'level-' ~ c.level if c }}" data-v="{{ c.value if c }}"{% if c and c.each %} title="Car 1: {{ '%.1f' % c.each[0] }}, car 2: {{ '%.1f' % c.each[-1] }}"{% endif %}>{% if c %}{{ '%.1f' % c.value }}{% if c.each %}<sup>•</sup>{% endif %}{% else %}–{% endif %}</td>{% endmacro %}
+{% block content %}
+<div class="race-head"><h1>Teams</h1><p class="readonly">View only.</p></div>
+{% include "_teamtabs.html" %}
+{% if data.by_part %}
+<section class="card">
+  <h2>What's on the cars now</h2>
+  <p class="muted">Each part's score is the average of its performance stats, out of 100. It's our own summary, so it shows where a car is strong, not exact lap time. The greener the box, the better it is next to the other teams. A small mark means the two cars have different versions, and the number is their average.</p>
+  <div class="scroll"><table class="sortable facilities">
+    <thead><tr><th>Team</th><th class="num" aria-sort="descending">Whole car</th>{% for name in data.parts.values() %}<th class="num {{ 'group-start' if loop.first }}">{{ name }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for t in data.by_part %}
+      <tr class="{{ 'highlight' if t.id == data.player_team }}"><td><span class="team"><i style="background: {{ t.colour }}"></i>{{ t.name }}</span></td>{{ cell(t.cells['all']) }}{% for k in data.parts %}{{ cell(t.cells.get(k), loop.first) }}{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+<section class="card" id="stats">
+  <h2>Every stat: {{ data.part_name | lower }}</h2>
+  <nav class="sessions" aria-label="Part">
+    <a href="{{ url_for('cars_page', slot=slot) }}#stats" class="{{ 'active' if not data.part }}">Whole car</a>
+    {% for k, name in data.parts.items() %}<a href="{{ url_for('cars_page', slot=slot, part=k) }}#stats" class="{{ 'active' if k == data.part }}">{{ name }}</a>{% endfor %}
+  </nav>
+  <p class="muted">{% if data.part %}The stats this part gives.{% else %}Each stat is averaged over the parts that have it. Pick a part to see where it comes from.{% endif %} Durability doesn't count towards the score.</p>
+  <div class="scroll"><table class="sortable facilities">
+    <thead><tr><th>Team</th>{% for short, name in data.stats.values() %}<th class="num {{ 'group-start' if loop.first }}" title="{{ name }}">{{ short }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for t in data.by_stat %}
+      <tr class="{{ 'highlight' if t.id == data.player_team }}"><td><span class="team"><i style="background: {{ t.colour }}"></i>{{ t.name }}</span></td>{% for s in data.stats %}{{ cell(t.cells.get(s), loop.first) }}{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% else %}<section class="card"><p class="muted">This save has no car parts fitted yet.</p></section>{% endif %}
+<script src="{{ url_for('static', filename='sort.js') }}"></script>
+{% endblock %}

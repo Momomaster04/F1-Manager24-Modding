@@ -9,7 +9,7 @@ from typing import Callable
 
 from flask import Flask, abort, redirect, render_template, request, url_for
 
-from .. import development, edits, facilities, people, queries, rnd, sponsors, teams, transfers
+from .. import cars, development, edits, facilities, people, queries, rnd, sponsors, teams, transfers
 from .. import history as career
 from .. import results as race_results
 from ..archive import Archive
@@ -401,6 +401,10 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             return groups
 
         return save_and_report(slot, change, "board_page")
+
+    @app.route("/s/<slot>/teams/cars")
+    def cars_page(slot):
+        return page("cars.html", slot, lambda con: cars.overview(con, request.args.get("part", type=int)))
 
     @app.route("/s/<slot>/teams/sponsors")
     def sponsors_page(slot):
