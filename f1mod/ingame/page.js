@@ -172,7 +172,7 @@
 
     function draw(data, problem) {
         while (overlay.firstChild) overlay.removeChild(overlay.firstChild);
-        for (const at of ["18%", "42%", "66%", "90%"]) {  // the faint panel lines of the game's menu background
+        if (!backdrop) for (const at of ["18%", "42%", "66%", "90%"]) {  // the faint panel lines of the game's menu background
             box(overlay, { position: "absolute", left: at, top: "0", width: "0.06rem", height: "100%", backgroundColor: "rgba(29, 29, 42, 0.10)" });
             box(overlay, { position: "absolute", left: "0", top: at, width: "100%", height: "0.06rem", backgroundColor: "rgba(29, 29, 42, 0.10)" });
         }
@@ -212,9 +212,9 @@
         if (overlay) return;
         pin();
         const bar = barShown();  // leave the game's own bar in view under the page, as its other screens do
-        overlay = column(document.body, { position: "absolute", left: "0", top: "0", width: "100%", height: bar ? Math.round(bar.top - 6) + "px" : "100%",
-            zIndex: "99999", overflow: "hidden", padding: "1.5rem 2.4rem 0.6rem 2.4rem", backgroundColor: "#d5d8dd",
-            backgroundImage: "linear-gradient(120deg, #f1f3f4 0%, #d9dce0 45%, #a5a7ab 100%)", fontFamily: "ParagraphFont, sans-serif", pointerEvents: "auto" });
+        overlay = column(document.body, Object.assign({ position: "absolute", left: "0", top: "0", width: "100%", height: bar ? Math.round(bar.top - 6) + "px" : "100%",
+            zIndex: "99999", overflow: "hidden", padding: "1.5rem 2.4rem 0.6rem 2.4rem", fontFamily: "ParagraphFont, sans-serif", pointerEvents: "auto" },
+            bar && openScene() ? {} : { backgroundColor: "#d5d8dd", backgroundImage: "linear-gradient(120deg, #f1f3f4 0%, #d9dce0 45%, #a5a7ab 100%)" }));
         overlay.setAttribute("data-f1mod", "page");
         for (const name of ["click", "mousedown", "mouseup", "mousemove"]) overlay.addEventListener(name, (e) => e.stopPropagation());
         overlay.addEventListener("wheel", (e) => {  // scroll our own list, never the menu behind it
@@ -232,8 +232,83 @@
         request++;
         if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
         overlay = null;
+        closeScene();
         updateButtons();
         pin();
+    }
+
+    // ---- the game's moving background ----
+
+    // The game draws its menus as layers over a live 3D scene. To show that scene behind our page, as the game's own
+    // screens do, the panels of the screen underneath are hidden and a see-through light sheet goes under the bar.
+    let backdrop = null, watching = 0, hidden = [], unlit = [], sceneReported = false;
+
+    const fullScreen = (node) => { const r = rect(node); return r.width >= window.innerWidth * 0.9 && r.height >= window.innerHeight * 0.9; };
+
+    // The full-screen layer that holds the bar; its neighbours are the game's other layers
+    function barLayer() {
+        let node = navBar;
+        while (node && node !== document.body && !fullScreen(node)) node = node.parentNode;
+        return node && node !== document.body ? node : null;
+    }
+
+    // Full-screen boxes with no words in them are the game's background, so they stay
+    function hidePanels(node, kept) {
+        if (node === backdrop || node === overlay || node === button || hidden.some((h) => h[0] === node)) return;
+        const words = /\S/.test(node.textContent || "");
+        if (fullScreen(node)) {
+            if (words) for (const child of kids(node)) hidePanels(child, kept);
+            else kept.push(node);
+            return;
+        }
+        hidden.push([node, node.style.opacity, node.style.visibility]);
+        node.style.opacity = "0";
+        node.style.visibility = "hidden";
+    }
+
+    function hideScreen(layer) {
+        const kept = [];
+        for (const other of kids(layer.parentNode)) if (other !== layer) hidePanels(other, kept);
+        return kept;
+    }
+
+    // Only one tab should look chosen, so the game's own one is unlit while our page is open
+    function unlight(node) {
+        const was = String(node.className || "");
+        if (/(^|\s)toggled(\s|$)/.test(was)) {
+            const now = was.replace(/(^|\s)toggled(?=\s|$)/g, "$1untoggled");
+            unlit.push([node, was, now]);
+            node.className = now;
+        }
+        for (const child of kids(node)) unlight(child);
+    }
+
+    function openScene() {
+        const layer = barLayer();
+        if (!layer) return false;
+        backdrop = box(null, { position: "absolute", left: "0", top: "0", width: "100%", height: "100%", pointerEvents: "none", zIndex: getComputedStyle(layer).zIndex || "auto",
+            backgroundImage: "linear-gradient(105deg, rgba(241, 243, 244, 0.9) 0%, rgba(228, 230, 233, 0.78) 45%, rgba(200, 203, 208, 0.3) 100%)" });
+        backdrop.setAttribute("data-f1mod", "backdrop");
+        layer.parentNode.insertBefore(backdrop, layer);
+        const kept = hideScreen(layer);
+        unlight(navBar);
+        watching = setInterval(() => { try { hideScreen(layer); } catch (e) { /* the game is changing screen */ } }, 200);  // a screen that appears later
+        if (!sceneReported) {
+            sceneReported = true;
+            const names = (nodes) => nodes.slice(0, 40).map((n) => n.className + " | " + place4(rect(n)));
+            send({ kept: names(kept), hidden: names(hidden.map((h) => h[0])), layers: names(kids(layer.parentNode)) });
+        }
+        return true;
+    }
+
+    function closeScene() {
+        clearInterval(watching);
+        for (const [node, opacity, visibility] of hidden) { node.style.opacity = opacity; node.style.visibility = visibility; }
+        for (const [node, was, now] of unlit) if (node.className === now) node.className = was;
+        if (backdrop && backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
+        hidden = [];
+        unlit = [];
+        backdrop = null;
     }
 
     // ---- the tab in the game's bottom bar ----
@@ -378,10 +453,14 @@
             const r = rect(node);
             if (low.length < 150 && seen(r) && r.top > window.innerHeight * 0.88 && r.height < window.innerHeight * 0.12) low.push(node.childNodes.length + " | " + about(node));
         }
+        send({ found: everFound, problem: problem, layout: layout(), above: above, low: low, html: navBar ? String(navBar.outerHTML).slice(0, 30000) : "" });
+    }
+
+    function send(what) {
         const x = new XMLHttpRequest();
         x.open("POST", PANEL.replace("engines.json", "report"));
         x.setRequestHeader("Content-Type", "text/plain");
-        x.send(JSON.stringify({ found: everFound, problem: problem, layout: layout(), above: above, low: low, html: navBar ? String(navBar.outerHTML).slice(0, 30000) : "" }));
+        x.send(JSON.stringify(what));
     }
 
     function tick() {
