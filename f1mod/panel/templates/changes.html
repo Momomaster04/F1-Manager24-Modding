@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Changes · FIA Control{% endblock %}
+{% block content %}
+<div class="race-head"><h1>Changes</h1><p class="readonly">Every edit made to {{ slot }} in this panel.</p></div>
+{% if not data.on %}
+<section class="card"><p class="muted">The panel was started without a results file, so edits aren't being recorded.</p></section>
+{% elif not data.edits %}
+<section class="card"><p class="empty">Nothing yet. Edits show up here from now on.</p></section>
+{% else %}
+<p class="muted">Undo puts back only what that edit changed, and a copy of the save is kept first. Close the game before you press it. If the game, or a later edit, has changed the same thing again, there's nothing safe to put back, so the button isn't there.</p>
+{% for e in data.edits %}
+<section class="card edit">
+  <div class="race-head">
+    <h2>{{ e.summary | map(attribute='heading') | join(', ') or 'Edit' }}</h2>
+    {% if e.undone %}<span class="tag-soft">Undone</span>
+    {% elif e.changes is none %}<span class="muted">Can't be undone</span>
+    {% elif e.stuck %}<span class="muted">Can't undo: {{ 'it has' if e.total == 1 else e.stuck ~ ' of ' ~ e.total ~ ' values have' }} changed since</span>
+    {% else %}<form method="post" action="{{ url_for('undo_edit', slot=slot, code=e.code) }}"><input type="hidden" name="token" value="{{ token }}"><button type="submit" class="btn" aria-label="Undo {{ e.summary | map(attribute='heading') | join(', ') }}">Undo</button></form>{% endif %}
+  </div>
+  <p class="muted">Saved {{ e.made.strftime('%d %b %Y, %H:%M') }} · {{ e.game_date.strftime('%d %b %Y') }} in the game</p>
+  {% set lines = e.lines %}
+  <ul class="{{ 'undone' if e.undone }}">{% for line in lines[:8] %}<li>{{ line }}</li>{% endfor %}</ul>
+  {% if lines | length > 8 %}<details><summary>{{ lines | length - 8 }} more</summary><ul class="{{ 'undone' if e.undone }}">{% for line in lines[8:] %}<li>{{ line }}</li>{% endfor %}</ul></details>{% endif %}
+</section>
+{% endfor %}
+{% if data.older %}<p class="muted">Showing the newest {{ data.edits | length }}. {{ data.older }} older {{ 'edit is' if data.older == 1 else 'edits are' }} kept too.</p>{% endif %}
+{% endif %}
+{% endblock %}

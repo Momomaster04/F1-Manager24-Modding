@@ -15,10 +15,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import sqlite3
 import threading
 import time
+import zlib
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
@@ -39,8 +41,10 @@ CREATE TABLE IF NOT EXISTS SlotSeasons (Slot TEXT, Season INTEGER, Final INTEGER
 CREATE TABLE IF NOT EXISTS SlotCars (Slot TEXT, Season INTEGER, Data TEXT, PRIMARY KEY (Slot, Season));
 CREATE TABLE IF NOT EXISTS SlotEngines (StepID INTEGER PRIMARY KEY, Slot TEXT, Date TEXT, RunID INTEGER, Data TEXT,
     Season INTEGER);
+CREATE TABLE IF NOT EXISTS SlotEdits (EditID INTEGER PRIMARY KEY, Slot TEXT, Code TEXT, Made TEXT, Date TEXT, Summary TEXT,
+    Changes BLOB, UndoOf TEXT);
 """
-TABLES = ("Slots", "SlotWeekends", "SlotSeasons", "SlotCars", "SlotEngines")
+TABLES = ("Slots", "SlotWeekends", "SlotSeasons", "SlotCars", "SlotEngines", "SlotEdits")
 KEEP_DAILY = 7  # plus the last backup of every month
 SETTLE_SECONDS = 10  # leave a file alone until the game has clearly finished writing it
 
@@ -213,7 +217,28 @@ class Archive:
                    "WHERE Slot = ? AND Season < ?", (slot, source, current))
         db.execute("INSERT INTO SlotEngines (Slot, Date, Season, RunID, Data) SELECT ?, Date, Season, RunID, Data FROM SlotEngines "
                    "WHERE Slot = ? AND Date <= ? AND Season <= ? ORDER BY StepID", (slot, source, today, current))
+        db.execute("INSERT INTO SlotEdits (Slot, Code, Made, Date, Summary, Changes, UndoOf) SELECT ?, Code, Made, Date, Summary, Changes, UndoOf "
+                   "FROM SlotEdits WHERE Slot = ? AND Date <= ? ORDER BY EditID", (slot, source, today))
         return min(db.execute("SELECT StartSeason FROM Slots WHERE Slot = ?", (source,)).fetchone()[0], current)
+
+    def record_edit(self, slot: str, game_date: str, summary: list[dict], changes: list[dict] | None, undo_of: str | None = None) -> None:
+        """Add one edit made in the panel. Edits are only ever added: undoing one is recorded as an edit of its own."""
+        with self._open() as db:
+            db.execute("INSERT INTO SlotEdits (Slot, Code, Made, Date, Summary, Changes, UndoOf) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       (slot, secrets.token_hex(8), datetime.now().isoformat(timespec="seconds"), game_date, json.dumps(summary),
+                        zlib.compress(json.dumps(changes).encode()), undo_of))
+
+    def edits(self, slot: str) -> list[dict]:
+        """Every edit made to this save, newest first. `undone` follows undos of undos."""
+        with self._open() as db:
+            rows = db.execute("SELECT Code, Made, Date, Summary, Changes, UndoOf FROM SlotEdits WHERE Slot = ? ORDER BY EditID DESC", (slot,)).fetchall()
+        edits, undone = [], set()
+        for code, made, day, summary, changes, undo_of in rows:
+            if undo_of and code not in undone:
+                undone.add(undo_of)
+            edits.append({"code": code, "made": datetime.fromisoformat(made), "game_date": date.fromisoformat(day), "summary": json.loads(summary),
+                          "changes": json.loads(zlib.decompress(changes)), "undone": code in undone})
+        return edits
 
     @staticmethod
     def _keep_weekend(db: sqlite3.Connection, slot: str, season: int, weekend: dict, code: str) -> None:

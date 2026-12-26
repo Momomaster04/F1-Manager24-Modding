@@ -9,7 +9,7 @@ from typing import Callable
 
 from flask import Flask, abort, redirect, render_template, request, url_for
 
-from .. import cars, development, edits, facilities, people, queries, rnd, sponsors, teams, transfers
+from .. import cars, changelog, development, edits, facilities, people, queries, rnd, sponsors, teams, transfers
 from .. import history as career
 from .. import results as race_results
 from ..archive import Archive
@@ -18,6 +18,7 @@ from ..safety import GameRunningError, game_running, install_save
 from ..savefile import Save
 
 NOT_CAREERS = {"player", "customisation", "scenario"}  # the game's settings files, not careers
+EDITS_SHOWN = 100  # on the Changes page; older ones are still kept
 DEFAULT_BACKUP_DIR = Path(__file__).resolve().parents[2] / "work" / "backups"
 DEFAULT_ARCHIVE = Path(__file__).resolve().parents[2] / "work" / "results.sqlite"
 DEFAULT_ARCHIVE_BACKUPS = DEFAULT_ARCHIVE.with_name("results-backups")
@@ -70,6 +71,8 @@ def apply_changes(save_dir: Path, slot: str, backup_dir: Path, change: Callable,
             raise RuntimeError("the edited database failed its integrity check; nothing was saved")
     with before.read() as a, after.read() as b:
         diffs = diff_databases(a, b)
+        changes = changelog.row_changes(diffs, a, b)
+        game_date = b.execute("SELECT DATE('1899-12-30', '+' || Day || ' days') FROM Player_State").fetchone()[0]
     if not diffs:
         return {"summary": summary, "diffs": [], "backup": None}
     backup_dir.mkdir(parents=True, exist_ok=True)
@@ -77,7 +80,7 @@ def apply_changes(save_dir: Path, slot: str, backup_dir: Path, change: Callable,
         new_file = Path(tmp) / f"{slot}.sav"
         after.write(new_file)
         backup = install_save(new_file, slot, save_dir, backup_dir, check_game=check_game, whole_folder=False)
-    return {"summary": summary, "diffs": diffs, "backup": backup}
+    return {"summary": summary, "diffs": diffs, "backup": backup, "changes": changes, "game_date": game_date}
 
 
 def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
@@ -113,13 +116,20 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         return render_template(template, slot=slot, info=info, label=labels.get(slot), data=data,
                                token=form_token, **extra)
 
-    def save_and_report(slot: str, change: Callable, back: str, **back_to):
+    def save_and_report(slot: str, change: Callable, back: str, undo_of: str | None = None, **back_to):
         if request.form.get("token") != form_token:
             abort(403)
         open_save(slot)
         try:
             with archive.lock if archive else nullcontext():  # don't read a save while it's being replaced
                 result = apply_changes(save_dir, slot, backup_dir, change, check_game)
+                if archive and result["diffs"]:
+                    try:
+                        archive.record_edit(slot, result["game_date"], result["summary"] or [], result["changes"], undo_of)
+                        result["logged"] = True
+                    except Exception:  # the save itself went fine
+                        app.logger.exception("Couldn't record an edit to %s", slot)
+                        result["logged"] = False
         except (GameRunningError, ValueError, RuntimeError) as e:
             result = {"error": str(e)}
         key = secrets.token_urlsafe(8)
@@ -131,6 +141,30 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         saves, unreadable = list_saves(save_dir, summaries)
         return render_template("saves.html", saves=saves, unreadable=unreadable, labels=labels,
                                save_dir=save_dir, archive=archive, notice=notice, archive_backups=archive.backups() if archive else [])
+
+    @app.route("/s/<slot>/changes")
+    def changes_page(slot):
+        def view(con):
+            every = archive.edits(slot) if archive else []
+            shown = every[:EDITS_SHOWN]
+            for e in shown:
+                e["total"] = len(e["changes"] or [])
+                e["stuck"] = 0 if e["undone"] or e["changes"] is None else changelog.conflicts(con, e["changes"])
+                e["lines"] = [line for group in e["summary"] for line in group["changes"]]
+            return {"on": archive is not None, "edits": shown, "older": len(every) - len(shown)}
+        return page("changes.html", slot, view)
+
+    @app.route("/s/<slot>/changes/<code>/undo", methods=["POST"])
+    def undo_edit(slot, code):
+        edit = next((e for e in (archive.edits(slot) if archive else []) if e["code"] == code), None) or abort(404)
+
+        def change(con):
+            if edit["undone"]:
+                raise ValueError("this edit has already been undone")
+            changelog.undo(con, edit["changes"])
+            return [{"heading": f"Undid: {g['heading']}", "changes": [f"{line} (put back)" for line in g["changes"]]} for g in edit["summary"]]
+
+        return save_and_report(slot, change, "changes_page", undo_of=code)
 
     @app.route("/s/<slot>/")
     def save_home(slot):

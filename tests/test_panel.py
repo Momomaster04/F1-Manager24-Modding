@@ -2004,6 +2004,158 @@ class CarsTests(unittest.TestCase):
             self.assertIn("Ferrari car: 80.0 → 77.0", post(**{"adjust-1": "-3"}))
 
 
+class ChangelogTests(unittest.TestCase):
+    def setUp(self):
+        from f1mod import changelog
+        from f1mod.diff import diff_databases
+        self.log, self.diff = changelog, diff_databases
+        self.con = sqlite3.connect(":memory:")
+        self.con.executescript("""
+            CREATE TABLE Save_Weekend (ID INTEGER); CREATE TABLE Races (RaceID INTEGER, State INTEGER);
+            CREATE TABLE Staff (ID INTEGER PRIMARY KEY, Name TEXT, Number INTEGER UNIQUE, Skill REAL);
+            CREATE TABLE Jobs (StaffID INTEGER REFERENCES Staff (ID), Team INTEGER, PRIMARY KEY (StaffID, Team));
+            CREATE TABLE Money (Team INTEGER, Balance INTEGER);
+            INSERT INTO Staff VALUES (1, 'A', 10, 70.123456789), (2, 'B', 20, 60), (3, 'C', NULL, 50);
+            INSERT INTO Jobs VALUES (1, 5), (2, 6); INSERT INTO Money VALUES (5, 100), (5, 100), (6, 200);""")
+
+    def tearDown(self):
+        self.con.close()
+
+    def edit(self, script):
+        """Run some SQL and return what it changed, after a trip through JSON like the real log."""
+        before = sqlite3.connect(":memory:")
+        self.con.commit()
+        self.con.backup(before)
+        self.con.executescript(script)
+        changes = self.log.row_changes(self.diff(before, self.con), before, self.con)
+        before.close()
+        return json.loads(json.dumps(changes))
+
+    def rows(self):
+        return [self.con.execute(f"SELECT * FROM {t} ORDER BY 1, 2").fetchall() for t in ("Staff", "Jobs", "Money")]
+
+    def test_only_the_cells_that_changed_are_kept(self):
+        self.assertEqual(self.edit("UPDATE Staff SET Skill = 99 WHERE ID = 1"),
+                         [{"table": "Staff", "key": {"ID": 1}, "before": {"Skill": 70.123456789}, "after": {"Skill": 99}}])
+
+    def test_undo_restores_everything_exactly(self):
+        before = self.rows()
+        changes = self.edit("""UPDATE Staff SET Number = NULL WHERE ID = 1; UPDATE Staff SET Number = 10 WHERE ID = 2; UPDATE Staff SET Number = 20, Skill = 1 WHERE ID = 1;
+            DELETE FROM Jobs WHERE StaffID = 2; INSERT INTO Jobs VALUES (3, 6); UPDATE Money SET Balance = 250 WHERE Team = 6;""")
+        self.assertEqual(self.log.conflicts(self.con, changes), 0)
+        self.log.undo(self.con, changes)
+        self.assertEqual(self.rows(), before)
+
+    def test_newer_changes_to_other_things_survive(self):
+        changes = self.edit("UPDATE Staff SET Skill = 99 WHERE ID = 1")
+        self.con.execute("UPDATE Staff SET Name = 'New' WHERE ID = 1")
+        self.con.execute("UPDATE Staff SET Skill = 80 WHERE ID = 2")
+        self.log.undo(self.con, changes)
+        self.assertEqual(self.rows()[0], [(1, "New", 10, 70.123456789), (2, "B", 20, 80), (3, "C", None, 50)])
+
+    def test_nothing_is_undone_if_anything_changed_again(self):
+        changes = self.edit("UPDATE Staff SET Skill = 99 WHERE ID IN (1, 2); INSERT INTO Jobs VALUES (3, 6); DELETE FROM Jobs WHERE StaffID = 1; UPDATE Money SET Balance = 1 WHERE Team = 6")
+        for later, back in [("UPDATE Staff SET Skill = 98 WHERE ID = 1", "UPDATE Staff SET Skill = 99 WHERE ID = 1"),
+                            ("DELETE FROM Jobs WHERE StaffID = 3", "INSERT INTO Jobs VALUES (3, 6)"),
+                            ("INSERT INTO Jobs VALUES (1, 5)", "DELETE FROM Jobs WHERE StaffID = 1"),
+                            ("UPDATE Money SET Balance = 2 WHERE Team = 6", "UPDATE Money SET Balance = 1 WHERE Team = 6"),
+                            ("ALTER TABLE Money RENAME TO Gone", "ALTER TABLE Gone RENAME TO Money")]:
+            self.con.execute(later)
+            self.assertEqual(self.log.conflicts(self.con, changes), 1, later)
+            with self.assertRaisesRegex(ValueError, "changed again since"):
+                self.log.undo(self.con, changes)
+            self.con.execute(back)
+        self.con.execute("INSERT INTO Save_Weekend VALUES (1)")
+        with self.assertRaisesRegex(ValueError, "race weekend"):
+            self.log.undo(self.con, changes)
+
+    def test_undo_never_breaks_a_link(self):
+        changes = self.edit("INSERT INTO Staff VALUES (4, 'D', 40, 1)")
+        self.con.execute("INSERT INTO Jobs VALUES (4, 7)")
+        with self.assertRaisesRegex(ValueError, "depends on this edit"):
+            self.log.undo(self.con, changes)
+
+    def test_identical_rows_and_changed_columns(self):
+        changes = [{"table": "Money", "key": None, "before": None, "after": {"Team": 5, "Balance": 100}}]
+        self.log.undo(self.con, changes)
+        self.assertEqual(self.rows()[2], [(5, 100), (6, 200)])  # only one of the two went
+        self.assertIsNone(self.edit("ALTER TABLE Money ADD COLUMN Extra INTEGER; UPDATE Money SET Extra = 1"))
+
+    def panel(self, tmp):
+        from f1mod.archive import Archive
+        con = open_db()
+        con.executescript("DROP TABLE IF EXISTS Save_Weekend; CREATE TABLE Save_Weekend (ID INTEGER);")
+        con.commit()
+        db = con.serialize()
+        con.close()
+        compressed = zlib.compress(db * 3, 6)
+        self.path = Path(tmp) / "save12.sav"
+        self.path.write_bytes(b"GVAS" + bytes(60) + struct.pack("<4I", len(compressed), *[len(db)] * 3) + compressed)
+        self.archive = Archive(Path(tmp) / "results.sqlite")
+        self.client = create_app(tmp, backup_dir=Path(tmp) / "b", check_game=False, archive=self.archive).test_client()
+        self.token = form_values(self.client.get("/s/save12/money").get_data(as_text=True))["token"]
+
+    def post(self, url, **data):
+        return self.client.post(url, data={"token": self.token, **data}, follow_redirects=True).get_data(as_text=True)
+
+    def dump(self):
+        from f1mod import Save
+        with Save.load(self.path).read() as con:
+            return sorted(con.iterdump())
+
+    def test_the_whole_way_round(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.panel(tmp)
+            self.assertIn("Nothing yet", self.client.get("/s/save12/changes").get_data(as_text=True))
+            values = form_values(self.client.get("/s/save12/money").get_data(as_text=True))
+            before = self.dump()
+            field = next(k for k in values if k.startswith("balance-"))
+            self.assertIn("where you can undo it", self.post("/s/save12/money", **{**values, field: "123"}))
+            edited = self.dump()
+            self.assertNotEqual(edited, before)
+            first = self.archive.edits("save12")[0]
+            self.assertEqual((first["undone"], bool(first["summary"]), str(first["game_date"])[:4]), (False, True, "2025"))
+            undo = lambda e: self.post(f"/s/save12/changes/{e['code']}/undo")
+            self.assertIn("(put back)", undo(first))
+            self.assertEqual(self.dump(), before)
+            self.assertIn("already been undone", undo(first))
+            second, first = self.archive.edits("save12")
+            self.assertEqual((second["undone"], first["undone"]), (False, True))
+            undo(second)  # undoing the undo brings the edit back
+            self.assertEqual(self.dump(), edited)
+            self.assertEqual([e["undone"] for e in self.archive.edits("save12")], [False, True, False])
+            page = self.client.get("/s/save12/changes").get_data(as_text=True)
+            self.assertEqual((page.count(">Undone<"), page.count(">Undo<")), (1, 2))
+
+    def test_who_can_undo_what(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.panel(tmp)
+            values = form_values(self.client.get("/s/save12/money").get_data(as_text=True))
+            field = next(k for k in values if k.startswith("balance-"))
+            self.post("/s/save12/money", **{**values, field: "123"})
+            code = self.archive.edits("save12")[0]["code"]
+            self.post("/s/save12/money", **{**values, field: "456"})
+            self.assertIn("Can't undo", self.client.get("/s/save12/changes").get_data(as_text=True).replace("&#39;", "'"))
+            before = self.path.read_bytes()
+            self.assertIn("changed again since", self.post(f"/s/save12/changes/{code}/undo"))
+            self.assertEqual(self.client.post(f"/s/save12/changes/{code}/undo").status_code, 403)
+            self.assertEqual(self.client.post("/s/save12/changes/nope/undo", data={"token": self.token}).status_code, 404)
+            self.assertEqual(self.client.get(f"/s/save12/changes/{code}/undo").status_code, 405)
+            self.assertEqual(self.path.read_bytes(), before)
+            self.assertEqual(len(self.archive.edits("save12")), 2)  # a refused undo isn't an edit
+
+    def test_a_failed_record_never_stops_a_save(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.panel(tmp)
+            values = form_values(self.client.get("/s/save12/money").get_data(as_text=True))
+            field = next(k for k in values if k.startswith("balance-"))
+            self.archive.record_edit = lambda *a: 1 / 0
+            with self.assertLogs("f1mod.panel", "ERROR"):
+                page = self.post("/s/save12/money", **{**values, field: "123"})
+            self.assertIn("Saved to save12", page)
+            self.assertIn("couldn", page)
+
+
 class RndTests(unittest.TestCase):
     START, TODAY = 45658, 45873
 

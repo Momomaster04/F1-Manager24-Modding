@@ -23,6 +23,8 @@
   </section>
   <section class="card">
     <h2>Safety</h2>
+    {% if r.logged %}<p>This edit is on the <a class="link" href="{{ url_for('changes_page', slot=slot) }}">Changes</a> page, where you can undo it.</p>
+    {% elif r.logged is defined %}<p class="warn-text">The save is fine, but this edit couldn't be added to the Changes page.</p>{% endif %}
     <p>The previous version of {{ slot }} is kept in <code>{{ r.backup }}</code>.</p>
     <details>
       <summary>Every row changed in the save ({{ r.diffs | length }} table{{ 's' if r.diffs | length != 1 }})</summary>
