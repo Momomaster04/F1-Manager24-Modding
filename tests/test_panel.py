@@ -1731,6 +1731,93 @@ class FacilitiesTests(unittest.TestCase):
             self.assertIn("Wind tunnel: level 3 → 4", post(**{"level-5": "4", "condition-5": "83"}))
 
 
+class TeamsTests(unittest.TestCase):
+    """The player is Alpine (5), the season is 2025."""
+
+    def setUp(self):
+        from f1mod import teams
+        self.teams = teams
+        self.con = open_db()
+        self.con.executescript("""
+            DROP TABLE IF EXISTS Board_SeasonObjectives;
+            CREATE TABLE Staff_PitCrew_PerformanceStats (TeamID INTEGER, StatID INTEGER, Val REAL, MonthStartVal REAL, PRIMARY KEY (TeamID, StatID));
+            CREATE TABLE Board_Confidence (Season INTEGER PRIMARY KEY, Confidence INTEGER);
+            CREATE TABLE Board_SeasonObjectives (TeamID INTEGER, SeasonID INTEGER, TargetPos INTEGER, State INTEGER DEFAULT 0);
+            CREATE TABLE Board_Objectives (TeamID INTEGER, Type INTEGER, StartYear INTEGER, TargetEndYear INTEGER, State INTEGER, EndYear INTEGER);
+            CREATE TABLE Board_Enum_ConfidenceLevels (Value INTEGER, Name TEXT, UpperBound INTEGER);
+            CREATE TABLE Board_TeamRating (TeamID INTEGER, SeasonID INTEGER, PtsFromConstructorResults INTEGER, PtsFromDriverResults INTEGER,
+                PtsFromSeasonsEntered INTEGER, PtsFromChampionshipsWon INTEGER, PtsFromNewTeamHype INTEGER);
+            INSERT INTO Board_Enum_ConfidenceLevels VALUES (0, 'LostConfidence', 0), (1, 'Low', 34), (2, 'Medium', 70), (3, 'High', 100);
+            INSERT INTO Board_Confidence VALUES (2024, 32), (2025, 60);
+            INSERT INTO Board_SeasonObjectives VALUES (5, 2024, 8, 1), (5, 2025, 7, 0), (1, 2025, 1, 0);
+            INSERT INTO Board_Objectives VALUES (1, 0, 2024, 2026, 1, 2024), (1, 0, 2025, 2027, 0, NULL), (5, 1, 2024, 2027, 0, NULL);
+            INSERT INTO Board_TeamRating VALUES (5, 2024, 1, 1, 1, 1, 1), (5, 2025, 500, 20, 9, 7, 0), (1, 2025, 700, 200, 25, 100, 0);""")
+        for team, value in [(1, 70), (5, 60.4)]:
+            self.con.executemany("INSERT INTO Staff_PitCrew_PerformanceStats VALUES (?, ?, ?, 50)",
+                                 [(team, s, value) for s in teams.PIT_SKILLS] + [(team, 38, 527)])
+
+    def tearDown(self):
+        self.con.close()
+
+    def dump(self):
+        return list(self.con.iterdump())
+
+    def test_pit_crews(self):
+        rows = self.teams.pit_crews(self.con)["teams"]
+        self.assertEqual([(r["id"], r["average"], r["fatigue"]) for r in rows], [(1, 70, 527), (5, 60, 527)])
+        self.assertEqual(self.teams.set_pit_crew(self.con, 5, {40: 95, 41: 60}), ["Wheel gun: 60 → 95"])
+        values = dict(self.con.execute("SELECT StatID, Val FROM Staff_PitCrew_PerformanceStats WHERE TeamID = 5"))
+        self.assertEqual((values[40], values[41], values[38]), (95, 60.4, 527))  # the exact number is kept if it wasn't changed
+        self.assertEqual(self.con.execute("SELECT DISTINCT Val FROM Staff_PitCrew_PerformanceStats WHERE TeamID = 1 AND StatID != 38").fetchall(), [(70,)])
+
+    def test_board(self):
+        data = self.teams.board(self.con)
+        self.assertEqual((data["confidence"], data["level"]), (60, "Medium"))
+        self.assertEqual([(t["id"], t["rating"], t["target"], t["goal"]) for t in data["teams"] if t["rating"]],
+                         [(1, 1025, 1, {"start": 2025, "kind": 0, "end": 2027}), (5, 536, 7, {"start": 2024, "kind": 1, "end": 2027})])
+        self.assertEqual(self.teams.set_confidence(self.con, 90), ["Board confidence: 60 → 90"])
+        self.assertEqual(self.teams.set_targets(self.con, 1, target=4, goal=2, end=2028),
+                         ["Target in 2025: P1 → P4", "Long-term goal: Win the championship → Top 5", "Goal deadline: 2027 → 2028"])
+        self.assertEqual(self.con.execute("SELECT Confidence FROM Board_Confidence ORDER BY Season").fetchall(), [(32,), (90,)])
+        self.assertEqual(self.con.execute("SELECT TargetPos FROM Board_SeasonObjectives").fetchall(), [(8,), (7,), (4,)])
+        self.assertEqual(self.con.execute("SELECT * FROM Board_Objectives WHERE TeamID = 1").fetchall(),
+                         [(1, 0, 2024, 2026, 1, 2024), (1, 2, 2025, 2028, 0, None)])  # a finished goal isn't touched
+
+    def test_bad_values_change_nothing(self):
+        t, before = self.teams, self.dump()
+        for call in [lambda: t.set_pit_crew(self.con, 5, {40: 90, 41: 101}), lambda: t.set_pit_crew(self.con, 5, {40: 0}), lambda: t.set_pit_crew(self.con, 5, {38: 1}),
+                     lambda: t.set_pit_crew(self.con, 99, {40: 50}), lambda: t.set_confidence(self.con, 0), lambda: t.set_confidence(self.con, 101),
+                     lambda: t.set_targets(self.con, 5, target=0), lambda: t.set_targets(self.con, 5, target=11), lambda: t.set_targets(self.con, 5, target=3, goal=9),
+                     lambda: t.set_targets(self.con, 5, target=3, end=2024), lambda: t.set_targets(self.con, 5, end=2031), lambda: t.set_targets(self.con, 6, target=3),
+                     lambda: t.set_targets(self.con, 6, goal=1), lambda: t.set_targets(self.con, 99, target=1)]:
+            with self.assertRaises(ValueError):
+                call()
+        self.assertEqual(self.dump(), before)
+
+    def test_pages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.con.commit()
+            db = self.con.serialize()
+            compressed = zlib.compress(db * 3, 6)
+            path = Path(tmp) / "save12.sav"
+            path.write_bytes(b"GVAS" + bytes(60) + struct.pack("<4I", len(compressed), *[len(db)] * 3) + compressed)
+            before = path.read_bytes()
+            client = create_app(tmp, backup_dir=Path(tmp) / "b", check_game=False).test_client()
+            pit, board = "/s/save12/teams/pit-crews", "/s/save12/teams/board"
+            token = form_values(client.get(pit).get_data(as_text=True))["token"]
+            post = lambda url, **v: client.post(url, data={"token": token, **v}, follow_redirects=True).get_data(as_text=True)
+            self.assertIn("medium now", client.get(board).get_data(as_text=True))
+            self.assertIn("Nothing to save", post(pit, **{"pit-5-40": "60"}))
+            self.assertIn("Nothing to save", post(board, **{"confidence": "60", "target-5": "7", "goal-5": "1", "end-5": "2027"}))
+            self.assertIn("between 1 and 100", post(pit, **{"pit-1-40": "80", "pit-5-40": "200"}))
+            self.assertIn("between 1 and 100", post(board, **{"target-5": "3", "confidence": "0"}))
+            for url in (pit, board):
+                self.assertEqual(client.post(url, data={"confidence": "5"}).status_code, 403)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertIn("Wheel gun: 60 → 80", post(pit, **{"pit-5-40": "80"}))
+            self.assertIn("Target in 2025: P7 → P3", post(board, **{"target-5": "3"}))
+
+
 class RndTests(unittest.TestCase):
     START, TODAY = 45658, 45873
 

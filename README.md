@@ -28,7 +28,7 @@ The game can't run new logic, so the tool works on the save file between session
 - Career history: past champions, final standings with each team's engine, and all-time driver and team records
 - R&D charts: every team's car and part development through the season as an overall score, a single stat or a gap to the leader, plus upgrade lists and every engine change
 - People: every driver's and staff member's skills and contracts, sortable, with a side-by-side driver comparison and a list of contracts about to end. Ratings and contracts can be edited, two drivers can swap seats, and a driver can be signed for next season
-- Teams: every F1 team's buildings, with their level, condition and running cost, all editable
+- Teams: every F1 team's buildings, with their level, condition and running cost, plus pit crew skills, board targets and confidence, all editable, and team ratings
 - Season comparison: what changed in each team's car, stats, engines and engine supplier from one season to the next
 
 **Planned:**

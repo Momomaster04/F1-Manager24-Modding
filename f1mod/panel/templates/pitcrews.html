@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Pit crews · FIA Control{% endblock %}
+{% block content %}
+<div class="race-head"><h1>Teams</h1></div>
+{% include "_teamtabs.html" %}
+<form method="post" id="edit-form">
+<input type="hidden" name="token" value="{{ token }}">
+<section class="card">
+  <h2>Pit crews</h2>
+  <p class="muted">Every skill is out of 100, and you can change any of them here. Fatigue isn't out of 100: the game raises and lowers it with training and races, so it's view only.</p>
+  <div class="scroll"><table class="sortable pit">
+    <thead><tr><th>Team</th><th class="num" aria-sort="descending">Average</th>{% for label in data.skills.values() %}<th class="num">{{ label }}</th>{% endfor %}<th class="num">Fatigue</th></tr></thead>
+    <tbody>
+      {% for t in data.teams %}
+      <tr class="{{ 'highlight' if t.id == data.player_team }}">
+        <td><span class="team"><i style="background: {{ t.colour }}"></i>{{ t.name }}</span></td>
+        <td class="num average" data-v="{{ t.average }}"><strong>{{ '%.0f' % t.average }}</strong></td>
+        {% for s, label in data.skills.items() %}<td class="num" data-v="{{ t.skills[s] }}"><input type="number" step="1" min="{{ data.limit[0] }}" max="{{ data.limit[1] }}" required name="pit-{{ t.id }}-{{ s }}" value="{{ t.skills[s] }}" data-label="{{ t.name }} {{ label | lower }}" aria-label="{{ t.name }} {{ label | lower }}"></td>{% endfor %}
+        <td class="num muted">{{ t.fatigue }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% include "_savebox.html" %}
+</form>
+<script src="{{ url_for('static', filename='sort.js') }}"></script>
+<script>
+// Keep each team's average, and the numbers the table sorts by, in step with what's typed.
+(function () {
+  const form = document.getElementById("edit-form");
+  const refresh = () => form.querySelectorAll("tbody tr").forEach(row => {
+    const inputs = [...row.querySelectorAll("input")], cell = row.querySelector(".average");
+    inputs.forEach(i => { i.closest("td").dataset.v = i.value; });
+    const average = inputs.reduce((sum, i) => sum + Number(i.value), 0) / inputs.length;
+    cell.dataset.v = average;
+    cell.firstElementChild.textContent = Math.round(average);
+  });
+  form.addEventListener("input", refresh);
+  form.addEventListener("reset", () => setTimeout(refresh));
+})();
+</script>
+{% endblock %}

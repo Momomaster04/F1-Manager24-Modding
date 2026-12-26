@@ -261,6 +261,8 @@ main:has(.sortable) { max-width: 1500px; }
 .facilities .group-start { border-left: 2px solid var(--line); }
 .facilities a.team:hover { text-decoration: underline; }
 .facilities sup { color: var(--warn); margin-left: 1px; }
+.pit input[type=number] { width: 60px; text-align: right; padding: 4px 6px; }
+.pit td { padding-top: 4px; padding-bottom: 4px; }
 .buildings .group-row th { padding-top: 18px; color: var(--text); }
 .buildings input[type=number] { width: 76px; text-align: right; }
 

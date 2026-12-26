@@ -2,6 +2,7 @@
 {% block title %}Teams · FIA Control{% endblock %}
 {% block content %}
 <div class="race-head"><h1>Teams</h1><p class="readonly">Press Edit on any row to change that team's buildings.</p></div>
+{% include "_teamtabs.html" %}
 <section class="card">
   <h2>Facilities</h2>
   <p class="muted">Each number is a building's level, from 0 (not built) to 5. A small mark means work is going on. Click a heading to sort. Better buildings help a team develop, but they also cost more to run, and that counts towards the cost cap.</p>

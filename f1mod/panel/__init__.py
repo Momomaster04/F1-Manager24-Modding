@@ -9,7 +9,7 @@ from typing import Callable
 
 from flask import Flask, abort, redirect, render_template, request, url_for
 
-from .. import development, edits, facilities, people, queries, rnd, transfers
+from .. import development, edits, facilities, people, queries, rnd, teams, transfers
 from .. import history as career
 from .. import results as race_results
 from ..archive import Archive
@@ -360,6 +360,47 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             return [{"heading": f"{data['team']['name']} facilities", "changes": lines}] if lines else []
 
         return save_and_report(slot, change, "facilities_page", team_id=team_id)
+
+    @app.route("/s/<slot>/teams/pit-crews", methods=["GET", "POST"])
+    def pit_crews_page(slot):
+        if request.method == "GET":
+            return page("pitcrews.html", slot, teams.pit_crews)
+        form = request.form
+
+        def change(con):
+            groups = []
+            for row in teams.pit_crews(con)["teams"]:
+                skills = {s: parse_number(form[f"pit-{row['id']}-{s}"], f"{row['name']} {label.lower()}")
+                          for s, label in teams.PIT_SKILLS.items() if form.get(f"pit-{row['id']}-{s}", "").strip()}
+                changes = teams.set_pit_crew(con, row["id"], skills)
+                if changes:
+                    groups.append({"heading": f"{row['name']} pit crew", "changes": changes})
+            return groups
+
+        return save_and_report(slot, change, "pit_crews_page")
+
+    @app.route("/s/<slot>/teams/board", methods=["GET", "POST"])
+    def board_page(slot):
+        if request.method == "GET":
+            return page("board.html", slot, teams.board)
+        form = request.form
+
+        def change(con):
+            groups = []
+            if form.get("confidence", "").strip():
+                changes = teams.set_confidence(con, parse_number(form["confidence"], "Board confidence"))
+                if changes:
+                    groups.append({"heading": "Your board", "changes": changes})
+            for row in teams.board(con)["teams"]:
+                chosen = {key: parse_number(form[f"{field}-{row['id']}"], f"{row['name']} {label}")
+                          for key, field, label in [("target", "target", "target"), ("goal", "goal", "goal"), ("end", "end", "deadline")]
+                          if form.get(f"{field}-{row['id']}", "").strip()}
+                changes = teams.set_targets(con, row["id"], **chosen)
+                if changes:
+                    groups.append({"heading": row["name"], "changes": changes})
+            return groups
+
+        return save_and_report(slot, change, "board_page")
 
     @app.route("/s/<slot>/suppliers", methods=["GET", "POST"])
     def suppliers(slot):

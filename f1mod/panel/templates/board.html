@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Rating and board · FIA Control{% endblock %}
+{% block content %}
+<div class="race-head"><h1>Teams</h1></div>
+{% include "_teamtabs.html" %}
+<form method="post" id="edit-form">
+<input type="hidden" name="token" value="{{ token }}">
+{% if data.confidence is not none %}
+<section class="card contract">
+  <h2>Your board</h2>
+  <label class="field"><span>Confidence in {{ data.season }} <small class="muted">{{ {'LostConfidence': 'lost', 'Low': 'low', 'Medium': 'medium', 'High': 'high'}.get(data.level, '') }} now</small></span>
+    <input type="number" step="1" min="{{ data.limit[0] }}" max="{{ data.limit[1] }}" required name="confidence" value="{{ data.confidence }}" data-label="Board confidence"></label>
+  <p class="muted">Up to 34 is low, up to 70 is medium, and above that is high. At 0 the board has given up on you, so 1 is the lowest you can pick.</p>
+</section>
+{% endif %}
+<section class="card">
+  <h2>What every board expects</h2>
+  <p class="muted">Team rating is worked out by the game from past results, so it's view only. For your own team, a harder target means a bigger board payment, shown in brackets.</p>
+  <div class="scroll"><table class="board">
+    <thead><tr><th>Team</th><th class="num">Team rating</th><th>Target in {{ data.season }}</th><th>Long-term goal</th><th>By the end of</th></tr></thead>
+    <tbody>
+      {% for t in data.teams %}{% set mine = t.id == data.player_team %}
+      <tr class="{{ 'highlight' if mine }}">
+        <td><span class="team"><i style="background: {{ t.colour }}"></i>{{ t.name }}</span></td><td class="num">{{ t.rating if t.rating is not none else '–' }}</td>
+        <td>{% if t.target is not none %}<select name="target-{{ t.id }}" data-label="{{ t.name }} target" aria-label="{{ t.name }} target">{% for p in data.places %}<option value="{{ p }}" {{ 'selected' if p == t.target }}>P{{ p }}{% if p > 1 %} or better{% endif %}{% if mine and data.payments.get(p) %} ({{ data.payments[p] | money }}){% endif %}</option>{% endfor %}</select>{% else %}<span class="muted">–</span>{% endif %}</td>
+        {% if t.goal %}
+        <td><select name="goal-{{ t.id }}" data-label="{{ t.name }} long-term goal" aria-label="{{ t.name }} long-term goal">{% for k, label in data.goals.items() %}<option value="{{ k }}" {{ 'selected' if k == t.goal.kind }}>{{ label }}</option>{% endfor %}</select></td>
+        <td><select name="end-{{ t.id }}" data-label="{{ t.name }} goal deadline" aria-label="{{ t.name }} goal deadline">{% if t.goal.end not in data.years %}<option value="{{ t.goal.end }}" selected>{{ t.goal.end }}</option>{% endif %}{% for y in data.years %}<option value="{{ y }}" {{ 'selected' if y == t.goal.end }}>{{ y }}</option>{% endfor %}</select></td>
+        {% else %}<td class="muted">–</td><td class="muted">–</td>{% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% include "_savebox.html" %}
+</form>
+{% endblock %}
