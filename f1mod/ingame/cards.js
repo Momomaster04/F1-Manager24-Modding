@@ -12,7 +12,6 @@
     const CREAM = "#f8f4f0", DIM = "#a9adbb", RED = "#e8002d", DARK = "#1c1c29", CYAN = "#00fff7";
     const TINTS = { alone: "#7a1fa0", partner: "#0f6e8c" };
     let holder = null, data = null, problem = "", place = "", asked = 0, latest = 0, asking = false, open = false, over = "", drawn = "";
-    let supplier = "", since = 0;  // the supplier picked on the game's own cards, and when we first saw it
     let pressed = 0;  // when the mouse button went down, while it's still down
 
     function box(parent, style, text) {
@@ -83,12 +82,9 @@
             const front = document.elementFromPoint(cards[0].left + cards[0].width / 2, cards[0].top + cards[0].height / 2);
             if (front && front !== document.body && front !== document.documentElement && !screen.contains(front)) return null;
         }
-        // The supplier that's picked on the game's own cards, and whose attributes are on the right
-        const picked = screen.querySelector(".SupplierButton_root.ticked"), named = (node) => node ? String(node.textContent).trim() : "";
-        const on = picked && seen(rect(picked)) ? rect(picked) : null, about = screen.querySelector(".EngineChoice_statsTitle");
-        const supplier = on && { name: named(picked.querySelector(".SupplierButton_manufacturerNameBox")), left: on.left, top: on.top, width: on.width, height: on.height,
-            shown: named(screen.querySelector(".EngineChoice_focusInfoTitle")), stats: about ? rect(about).top : null };
-        return { supplier: supplier, statsLeft: end, left: right + gap, width: width, tops: [cards[0].top, last.top], height: cards[0].height, below: last.bottom + gap * 0.7, end: rect(stats).right };
+        // The supplier that's ticked on the game's own cards
+        const name = screen.querySelector(".SupplierButton_root.ticked .SupplierButton_manufacturerNameBox"), supplier = name ? String(name.textContent).trim() : "";
+        return { supplier: supplier, left: right + gap, width: width, tops: [cards[0].top, last.top], height: cards[0].height, below: last.bottom + gap * 0.7, end: rect(stats).right };
     }
 
     // ---- drawing ----
@@ -100,7 +96,7 @@
         return node;
     }
 
-    // Only one tick on the screen: with an engine of your own picked, the supplier's is hidden and its label says how long it's for.
+    // The six cards are one choice, so there's only one tick: with an engine of your own picked, the supplier's is hidden.
     // A style rule does it, so the game's own cards are never changed.
     function oneTick(on) {
         const old = document.getElementById("f1mod-one-tick");
@@ -112,19 +108,9 @@
         (document.head || document.body).appendChild(style);
     }
 
-    function badge(card, text, quiet) {
+    function badge(card, text) {
         const line = box(card, { position: "absolute", left: "0", bottom: "0.6rem", width: "100%", justifyContent: "center", pointerEvents: "none" });
-        title(line, text, { pointerEvents: "none", backgroundColor: quiet ? "rgba(28, 28, 41, 0.85)" : CREAM, color: quiet ? CREAM : DARK, fontSize: "1.05rem", padding: "0.2rem 0.8rem", borderRadius: "0.33rem" });
-    }
-
-    function markSupplier(at) {
-        const s = at.supplier, until = data.debut ? "Until " + data.debut : "Until yours is ready";
-        if (!s) return;
-        badge(box(holder, { position: "absolute", left: s.left + "px", top: s.top + "px", width: s.width + "px", height: s.height + "px", pointerEvents: "none" }), until, true);
-        if (s.stats !== null && s.shown === s.name) {
-            const line = box(holder, { position: "absolute", left: at.statsLeft + "px", top: s.stats + "px", width: at.end - at.statsLeft + "px", justifyContent: "flex-end", pointerEvents: "none" });
-            words(line, s.name + ", " + until.toLowerCase(), { color: CYAN });
-        }
+        title(line, text, { pointerEvents: "none", backgroundColor: CREAM, color: DARK, fontSize: "1.05rem", padding: "0.2rem 0.8rem", borderRadius: "0.33rem" });
     }
 
     function remove(parent, action) {
@@ -133,6 +119,13 @@
         node.addEventListener("mouseleave", () => { node.style.backgroundColor = "#2f3044"; });
         node.setAttribute("data-f1mod", "remove");
         press(node, action);
+    }
+
+    function pick(on, partner) {
+        open = false;
+        data.chosen = on ? { partner: partner } : null;  // shown at once; the panel's answer follows
+        ask({ on: on, partner: partner });
+        draw();
     }
 
     function card(at, top, key, name, under, ticked, action) {
@@ -194,11 +187,10 @@
             return line;
         };
         if (problem) note(problem, { color: "#fe4767" });
-        oneTick(Boolean(data && !data.mine && data.chosen && at.supplier));
+        oneTick(Boolean(data && !data.mine && data.chosen));
         if (!data) return;
 
         if (data.mine) {  // already being built: nothing to choose
-            if (data.mine.debut) markSupplier(at);
             head(data.mine.name);
             note("Your own engine is in development" + (data.mine.debut ? " and races in " + data.mine.debut + "." : "."));
             note("Factory paid: " + money(data.mine.paid) + " of " + money(data.mine.total) + ". Pick who you race with until then.");
@@ -207,13 +199,11 @@
         if (data.cant_start) { note(data.cant_start + "."); return; }
 
         const chosen = data.chosen, alone = Boolean(chosen && !chosen.partner), partner = chosen && chosen.partner;
-        const pick = (on, who) => { open = false; ask({ on: on, partner: who }); };
         card(at, at.tops[0], "alone", "Create your own", alone ? "In development" : money(data.costs.alone.upfront + data.costs.alone.rest), alone, () => { if (!alone) pick(true, null); });
         card(at, at.tops[1], "partner", partner || "Partner", partner ? "In development" : money(data.costs.partner.upfront + data.costs.partner.rest), Boolean(partner), () => { if (!partner) { open = !open; draw(); } });
-        if (chosen) markSupplier(at);
 
         const late = data.seasons === 1 ? " That's a late start, so expect to begin behind." : "";
-        const meanwhile = "Until then you race with " + (chosen && at.supplier ? at.supplier.name + "." : "the supplier you pick.");
+        const meanwhile = "Until then you race with " + (chosen && at.supplier ? at.supplier + "." : "the supplier you pick.");
         const showing = open || over === "partner" ? "partner" : over === "alone" || alone ? "alone" : partner ? "partner" : "";
         let line;
         if (showing === "alone") {
@@ -237,19 +227,14 @@
         }
     }
 
-    // Clicking the supplier you already have goes back to just that one: its tick is hidden, so nothing else would happen.
-    // A supplier picked a moment ago doesn't count, or a double click would do it by accident.
+    // Clicking any of the game's suppliers picks that one instead of an engine of your own
     document.addEventListener("click", (e) => {
-        if (!holder || !data || data.mine || !data.chosen || !supplier || Date.now() - since < 700) return;
-        for (const card of document.querySelectorAll(".SupplierButton_root")) {
-            const name = card.querySelector(".SupplierButton_manufacturerNameBox");
-            if (card.contains(e.target) && name && String(name.textContent).trim() === supplier) { open = false; ask({ on: false, partner: null }); }
-        }
+        if (!holder || !data || data.mine || !data.chosen) return;
+        for (const card of document.querySelectorAll(".SupplierButton_root")) if (card.contains(e.target)) { pick(false, null); return; }
     }, true);
 
     function look() {
-        const at = document.body && measure(), named = at && at.supplier ? at.supplier.name : "";
-        if (named !== supplier) { supplier = named; since = Date.now(); }
+        const at = document.body && measure();
         const now = at ? JSON.stringify(at) : "";
         if (now !== place) { place = now; if (now) return; }  // wait until the screen has stopped moving
         if (!now) {
