@@ -29,7 +29,7 @@ from __future__ import annotations
 import random
 import sqlite3
 
-from . import contracts, development, lineup, programme, rules, workshop
+from . import contracts, development, future, lineup, programme, rules, workshop
 from .development import DEV_STATS, DURABILITY_STATS, FULL_GAIN_BELOW, MAX_GAIN_PER_RUN, PERFORMANCE_STATS, _has_table, _setting, _stat, _to_shown, builders, ensure_tables, get_traits, makers
 from .edits import SCORE_LIMIT, STAT_NAMES, _check, _money, match_editor, score_per_point
 from .queries import game_date
@@ -89,6 +89,7 @@ CHECK_AFTER = (6, 12, 18)  # races, as in 2026
 START, CANCEL, REDIRECT, RULE, ANNOUNCE, CAP = "start", "cancel", "redirect", "rule", "announce", "cap"  # the kinds of choice the player can make
 PROGRAMME, STOP, NAME, PRICES = "programme", "stop", "name", "prices"  # about their own engine, see programme.py
 DEAL, LEAVE = "deal", "leave"  # with the team's engine supplier, see contracts.py
+FUTURE = "future"  # what happens with their own engine next season, see future.py
 
 
 # ---- storage ----
@@ -507,6 +508,8 @@ def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[st
                 done += programme.rename(con, c["name"])
             elif c["kind"] == DEAL:
                 done += contracts.sign(con, c["years"], c["season"])
+            elif c["kind"] == FUTURE:
+                done += future.plan(con, c["what"], c.get("partner"), c.get("supplier"), c.get("years"), c["season"])
             elif c["kind"] == LEAVE:
                 left, owed = contracts.leave(con, c["season"])
                 done += left + programme.pay(con, owed, "Leaving your supplier")
@@ -569,6 +572,9 @@ def describe(con: sqlite3.Connection, choice: dict) -> str:
         return "Give up on your engine"
     if choice["kind"] == PRICES:
         return "New engine prices"
+    if choice["kind"] == FUTURE:
+        text = future.describe(choice["what"], choice.get("partner"), choice.get("supplier"), choice.get("years"))
+        return f"{choice['season']}: {text}"
     if choice["kind"] == DEAL:
         return f"Engine supply deal for {choice['years']} seasons"
     if choice["kind"] == LEAVE:
@@ -610,6 +616,10 @@ def read_choice(con: sqlite3.Connection, raw: dict, seed: int) -> dict:
         choice = {"partner": raw.get("partner"), "name": ""}
         if choice["partner"] not in (None, *programme.PARTNERS):
             raise ValueError("that isn't a partner you can choose")
+    elif kind == FUTURE:
+        choice = {"what": raw.get("what"), "partner": raw.get("partner"), "supplier": raw.get("supplier"), "years": raw.get("years"), "season": future.season_for(con)}
+        if choice["what"] not in (future.KEEP, future.PARTNER, future.ALONE, future.CUSTOMER, future.RETURN) or choice["years"] not in (None, *contracts.YEARS):
+            raise ValueError("that isn't something you can do with your engine")
     else:
         raise ValueError("unknown choice")
     choice = {"kind": kind, "day": _today(con), **choice}
@@ -637,7 +647,7 @@ def unseen(con: sqlite3.Connection) -> bool:
 def due(con: sqlite3.Connection) -> bool:
     """Whether `advance` has anything to do."""
     return starts_itself(con) or is_on(con) and (bool(lineup.lost(con)) or bool(_steps(con)) or not _setting(con, "EngineRivalsStarted") or _reached(con) < _season(con)
-                                          or bool(_frozen(con, _season(con))) or workshop.car_due(con)) or (is_on(con) or contracts.in_use(con)) and contracts.due(con)
+                                          or bool(_frozen(con, _season(con))) or future.due(con) or workshop.car_due(con)) or (is_on(con) or contracts.in_use(con)) and contracts.due(con)
 
 
 def _frozen(con: sqlite3.Connection, season: int) -> list[dict]:
@@ -826,6 +836,19 @@ def _rival_starts(con: sqlite3.Connection, maker_id: int, day: int, season: int,
                     break
 
 
+def _next_engine(con: sqlite3.Connection) -> tuple[list[dict], int]:
+    """What the player planned for their own engine this season. If it's put on hold, its projects stop. Returns (what to report, money back)."""
+    number, back = future.racing(con), 0
+    groups = future.carry_out(con)
+    if number is not None and future.on_hold(con):
+        for p in _rows(con, "ManufacturerID = ? AND Status = 'running'", (number,)):
+            back += programme.team_gets(con, p, refund(con, p))
+            _stop(con, p, refund(con, p), _today(con), "the engine was put on hold")
+        for table in ("F1Mod_EngineResearch", "F1Mod_EngineDirections"):
+            con.execute(f"DELETE FROM {table} WHERE ManufacturerID = ?", (number,))
+    return groups, back
+
+
 def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
     """Work through every race since last time: upgrades arrive, projects finish, rivals start new ones and seasons change."""
     if starts_itself(con):
@@ -882,6 +905,8 @@ def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
     more, back = _stop_frozen(con, current, _today(con))
     groups, bill = groups + more, bill - back
     _set(con, "EngineSeason", current)
+    more, back = _next_engine(con)
+    groups, bill = groups + more, bill - back
     groups += contracts.advance(con)
     match_editor(con)
     if workshop.match_car(con):

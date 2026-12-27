@@ -262,7 +262,7 @@
             supplierPanel(at);
             return;
         }
-        if (data.cant_start) { note(data.cant_start + "."); supplierPanel(at); return; }
+        if (data.cant_start) { note(data.cant_start + "."); if (data.future && !data.future.on_hold) note("You can change that under Engines, Rules."); supplierPanel(at); return; }
 
         const chosen = data.chosen, alone = Boolean(chosen && !chosen.partner), partner = chosen && chosen.partner;
         card(at, at.tops[0], "alone", "Create your own", alone ? "In development" : money(data.costs.alone.upfront + data.costs.alone.rest), alone, () => { if (!alone) pick(true, null); });

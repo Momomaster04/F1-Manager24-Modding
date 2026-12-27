@@ -260,6 +260,38 @@
             () => choose({ kind: "start", target: where.key, part: part.part, stat: pick.stat, push: pick.push }));
     }
 
+    let buying = false;  // looking at suppliers to go back to
+
+    // What happens with an engine of your own next season. Nothing changes in the middle of one
+    function nextEngine(parent, p, data) {
+        const f = p.own.future;
+        if (!f) return;
+        const now = f.planned, line = row(panel(parent, true, { marginBottom: "0.7rem", flexShrink: "0" }, "0.5rem 1.2rem"), {});
+        const option = (text, chosen, action) => press(line, text, { height: "2rem", marginRight: "0.4rem", padding: "0 0.8rem", fontSize: "1rem" }, chosen ? LIT : IDLE, action);
+        const send = (what, more) => () => { buying = false; choose(Object.assign({ kind: "future", what: what }, more)); };
+        label(line, "Your engine in " + f.season + ":", { fontSize: "1.15rem", fontWeight: "bold", marginRight: "0.8rem" });
+        if (f.on_hold) {
+            option("Leave " + f.name + " on hold", now.what === "keep", send("keep"));
+            option("Bring it back", now.what === "return", send("return"));
+            label(line, "It loses ground every season it's away.", { color: C.dim, marginLeft: "0.6rem" });
+            return;
+        }
+        if (buying || now.what === "customer") {
+            option("Keep your engine", false, () => { if (now.what === "customer") send("keep")(); else { buying = false; draw(data); } });
+            label(line, "Buy from", { color: C.dim, margin: "0 0.6rem" });
+            for (const s of f.suppliers) option(s, now.supplier === s, send("customer", { supplier: s, years: now.years || f.usual_years }));
+            if (now.what === "customer") {
+                label(line, "Seasons", { color: C.dim, margin: "0 0.6rem" });
+                for (const y of f.years) option(String(y), now.years === y, send("customer", { supplier: now.supplier, years: y }));
+            }
+            return;
+        }
+        option(f.partner ? "Keep " + f.partner : "On your own", now.what === "keep", send("keep"));
+        for (const who of f.partners) if (who.name !== f.partner) option(who.name + "  " + money(who.pays), now.partner === who.name, send("partner", { partner: who.name }));
+        if (f.partner) option("No partner", now.what === "alone", send("alone"));
+        option("Go back to buying engines", false, () => { buying = true; draw(data); });
+    }
+
     function development(parent, data) {
         const p = data.programme, mine = p.everyone.filter((m) => m.yours)[0], colour = (data.makers.filter((m) => m.yours)[0] || { colour: C.red }).colour;
         notices(parent, p);
@@ -330,6 +362,7 @@
     function rules(parent, data) {
         const p = data.programme;
         notices(parent, p);
+        nextEngine(parent, p, data);
         const sides = row(parent, { alignItems: "stretch", flexShrink: "0" });
         const left = panel(sides, false, { flex: "1 1 0", minWidth: "0", marginRight: "1.1rem" });
         const title = row(left, { marginBottom: "0.9rem" });

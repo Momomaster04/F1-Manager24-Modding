@@ -154,6 +154,9 @@ def cant_start(con: sqlite3.Connection) -> str:
     own = con.execute("SELECT Name FROM Parts_Enum_EngineManufacturers WHERE TeamID = ?", (team,)).fetchone()
     if own:
         return f"You already have your own engine: {own[0]}"
+    from . import future  # it needs this file too
+    if future.on_hold(con):
+        return f"{future.on_hold(con)[1]} is on hold. Bring it back instead of starting another"
     coming = next(((number, name) for number, name, team_id, _ in builders(con) if team_id == team), None)
     if coming:
         return "You're already building one" if _row(con, coming[0]) else f"{coming[1]} are already building your {lineup.SEASON} engine, and you'll be their works team"
@@ -368,8 +371,9 @@ def view(con: sqlite3.Connection) -> dict:
         built = {"name": name, "partner": row["partner"], "debut": when, "started": f"{game_date(row['day']):%d %b %Y}".lstrip("0"), "paid": row["paid"], "total": max(total, row["paid"]),
                 "each": math.ceil(owed(con, number) / races), "races": races if when else None, "heritage": workshop.maker_heritage(con, number),
                 "partner_pays": price(con, row["partner"]) if row["partner"] else 0, "partner_left": partner_left(con, number, season)}
+    from . import future
     seasons = ready - contracts.coming(con) if ready else None  # the season that's over doesn't count
     own = mine(con)
     return {"mine": built, "own_name": workshop._maker(con, own)[0] if own is not None else None, "cant_start": "" if number is not None else reason, "season": season, "debut": ready, "seasons": seasons,
-            "missed": before if before and before != ready else None, "deal": contracts.view(con),
+            "missed": before if before and before != ready else None, "deal": contracts.view(con), "future": future.view(con),
             **offer(prices(con), default_name(con, None), {p: default_name(con, p) for p in PARTNERS})}

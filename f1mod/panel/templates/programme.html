@@ -45,6 +45,29 @@
 </section>
 {% endif %}
 
+{% if data.future %}
+{% set f = data.future %}{% set plan = f.planned %}
+<section class="card contract">
+  <h2>{{ f.name }} in {{ f.season }}</h2>
+  <form method="post" action="{{ url_for('next_engine_saved', slot=slot) }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    {% if f.on_hold %}
+    <p>{{ f.name }} is on hold. It loses ground every season it's away.</p>
+    <p><label><input type="radio" name="what" value="keep" {{ 'checked' if plan.what == 'keep' }}> Leave it on hold</label></p>
+    <p><label><input type="radio" name="what" value="return" {{ 'checked' if plan.what == 'return' }}> Bring it back</label></p>
+    {% else %}
+    <p><label><input type="radio" name="what" value="keep" {{ 'checked' if plan.what == 'keep' }}> Keep going {{ 'with ' ~ f.partner if f.partner else 'on your own' }}</label></p>
+    {% for p in f.partners if p.name != f.partner %}<p><label><input type="radio" name="what" value="partner:{{ p.name }}" {{ 'checked' if plan.partner == p.name }}> {{ 'Switch to' if f.partner else 'Bring in' }} {{ p.name }}, who pay {{ p.pays | money }} a year towards projects</label></p>{% endfor %}
+    {% if f.partner %}<p><label><input type="radio" name="what" value="alone" {{ 'checked' if plan.what == 'alone' }}> Go on without a partner</label></p>{% endif %}
+    <p><label><input type="radio" name="what" value="customer" {{ 'checked' if plan.what == 'customer' }}> Go back to buying engines, from</label>
+      <select name="supplier" aria-label="Supplier">{% for s in f.suppliers %}<option {{ 'selected' if s == plan.supplier }}>{{ s }}</option>{% endfor %}</select> for
+      <select name="years" aria-label="Seasons">{% for y in f.years %}<option value="{{ y }}" {{ 'selected' if y == (plan.years or f.usual_years) }}>{{ y }} seasons</option>{% endfor %}</select></p>
+    {% endif %}
+    <p class="muted">Changes only happen between seasons. An engine you stop using is kept on hold, so you can bring it back.</p>
+    <button class="btn">Save the plan</button>
+  </form>
+</section>
+{% endif %}
 {% if data.deal %}
 {% set deal = data.deal %}
 <section class="card contract">
