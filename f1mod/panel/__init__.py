@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, abort, jsonify, redirect, render_template, request, url_for
 
-from .. import carrules, cars, changelog, contracts, development, edits, facilities, future, ingame, people, programme, projects, queries, report, rnd, sponsors, supply, teams, transfers
+from .. import carrules, cars, changelog, contracts, development, edits, facilities, future, ingame, people, programme, projects, queries, report, rnd, schedule, sponsors, supply, teams, transfers
 from .. import history as career
 from .. import results as race_results
 from ..archive import Archive
@@ -929,6 +929,23 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         except ValueError as e:
             return not_saved(slot, e, "regulations")
         return change_engine(slot, projects.BALLOT, "The teams' vote", "regulations", season=season, pair=pair, losses=losses)
+
+    @app.route("/s/<slot>/calendar", methods=["GET", "POST"])
+    def calendar_page(slot):
+        """The order of the races, this season and next."""
+        if request.method == "GET":
+            save, info = open_save(slot)
+            waiting = [c for c in choices.waiting(info["career"]) if c["kind"] == projects.CALENDAR]
+            coming = preview(save, waiting, schedule.view)
+            return page("calendar.html", slot, lambda con: None, calendar=coming["also"], waiting=[c["season"] for c in waiting], problems=choices.problems(info["career"]))
+        form = request.form
+        try:
+            season = int(form["season"])
+            order = None if form.get("leave") else [int(t) for t in form["order"].split(",")]
+            sprints = [int(t) for t in form.getlist("sprint")]
+        except (KeyError, ValueError):
+            abort(400)
+        return change_engine(slot, projects.CALENDAR, f"{season} calendar", "calendar_page", season=season, order=order, sprints=sprints)
 
     @app.route("/s/<slot>/money", methods=["GET", "POST"])
     def money(slot):

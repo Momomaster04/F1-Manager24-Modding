@@ -341,3 +341,15 @@ progress.wide::-moz-progress-bar { background: var(--accent); }
 .rule-number input { width: 5rem; }
 .vote-option { margin-bottom: 1rem; }
 .vote-option .rule-lines:empty { display: none; }
+.race-list { list-style: none; padding: 0; margin: 0 0 1rem; }
+.race-list li { display: flex; align-items: center; gap: .8rem; padding: .3rem .5rem; border-bottom: 1px solid var(--line); }
+.race-list li[draggable] { cursor: grab; }
+.race-list li.over { opacity: .55; }
+.race-list li.held { opacity: .4; }
+.race-round { width: 1.6rem; text-align: right; }
+.race-date { width: 4rem; }
+.race-track { flex: 1; font-weight: 600; }
+.race-track .muted { font-weight: 400; margin-left: .4rem; }
+.race-sprint { display: flex; align-items: center; gap: .4rem; cursor: pointer; }
+.race-move { display: flex; gap: .3rem; }
+.race-move .btn { padding: .15rem .5rem; }

@@ -22,6 +22,7 @@
       <a href="{{ url_for('report_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'report_page' }}">Report</a>
       <a href="{{ url_for('suppliers', slot=slot) }}" class="{{ 'active' if request.endpoint == 'suppliers' or (request.endpoint == 'saved' and result.back == 'suppliers') }}">Suppliers</a>
       <a href="{{ url_for('regulations', slot=slot) }}" class="{{ 'active' if request.endpoint == 'regulations' or (request.endpoint == 'saved' and result.back == 'regulations') }}">Regulations</a>
+      <a href="{{ url_for('calendar_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'calendar_page' or (request.endpoint == 'saved' and result.back == 'calendar_page') }}">Calendar</a>
       <a href="{{ url_for('money', slot=slot) }}" class="{{ 'active' if request.endpoint == 'money' or (request.endpoint == 'saved' and result.back == 'money') }}">Money</a>
       <a href="{{ url_for('changes_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'changes_page' or (request.endpoint == 'saved' and result.back == 'changes_page') }}">Changes</a>
     </nav>

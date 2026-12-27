@@ -29,7 +29,7 @@ from __future__ import annotations
 import random
 import sqlite3
 
-from . import carrules, contracts, development, future, lineup, movers, programme, report, rules, supply, workshop
+from . import carrules, contracts, development, future, lineup, movers, programme, report, rules, schedule, supply, workshop
 from .development import DEV_STATS, DURABILITY_STATS, FULL_GAIN_BELOW, MAX_GAIN_PER_RUN, PERFORMANCE_STATS, _has_table, _setting, _stat, _to_shown, builders, ensure_tables, get_traits, makers
 from .edits import SCORE_LIMIT, STAT_NAMES, _check, _money, match_editor, score_per_point
 from .queries import game_date, team_names
@@ -95,6 +95,7 @@ PROGRAMME, STOP, NAME, PRICES = "programme", "stop", "name", "prices"  # about t
 DEAL, LEAVE = "deal", "leave"  # with the team's engine supplier, see contracts.py
 SUPPLY, MOVE = "supply", "move"  # selling their engine (supply.py), and the FIA's say in who may join (movers.py)
 CARS, BALLOT = "cars", "ballot"  # next season's car rules and what the teams vote on, see carrules.py
+CALENDAR = "calendar"  # the order of the races, see schedule.py
 FUTURE = "future"  # what happens with their own engine next season, see future.py
 
 
@@ -467,7 +468,7 @@ def _name(project: dict) -> str:
 
 def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[str], list[str]]:
     """Carry out what the player chose, in order. Returns (what was done, what couldn't be and why)."""
-    if any(c["kind"] not in (PRICES, NAME, DEAL, LEAVE, CARS, BALLOT) for c in choices):
+    if any(c["kind"] not in (PRICES, NAME, DEAL, LEAVE, CARS, BALLOT, CALENDAR) for c in choices):
         turn_on(con, min([c.get("day", _today(con)) for c in choices] + [_today(con)]))
     mine, done, problems, bill = player_maker(con), [], [], 0
     for c in sorted(choices, key=lambda c: c["kind"] != PRICES):  # new prices count for everything else that was waiting
@@ -530,6 +531,8 @@ def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[st
                     numbers.setdefault(g, {})[p, s] = v
                 done += carrules.put_to_vote(con, c["season"], c["pair"], numbers)
                 done += [line for g in carrules.carry_out(con) for line in g["changes"]]
+            elif c["kind"] == CALENDAR:
+                done += schedule.choose(con, c["season"], c["order"], c.get("sprints"))
             elif c["kind"] == LEAVE:
                 left, owed = contracts.leave(con, c["season"])
                 done += left + programme.pay(con, owed, "Leaving your supplier")
@@ -602,6 +605,8 @@ def describe(con: sqlite3.Connection, choice: dict) -> str:
         return f"{choice['season']} car rules: {'the teams decide' if choice['group'] is None else carrules.name(con, choice['group'])}"
     if choice["kind"] == BALLOT:
         return f"{choice['season']} vote: " + (" or ".join(carrules.NAMES.get(g, str(g)) for g in choice["pair"]) if choice["pair"] else "the game decides")
+    if choice["kind"] == CALENDAR:
+        return f"{choice['season']} calendar" + (": left to the game" if choice["order"] is None else "")
     if choice["kind"] == FUTURE:
         text = future.describe(choice["what"], choice.get("partner"), choice.get("supplier"), choice.get("years"))
         return f"{choice['season']}: {text}"
@@ -702,7 +707,7 @@ def unseen(con: sqlite3.Connection) -> bool:
 
 def due(con: sqlite3.Connection) -> bool:
     """Whether `advance` has anything to do."""
-    return carrules.due(con) or starts_itself(con) or is_on(con) and (bool(lineup.lost(con)) or bool(_steps(con)) or not _setting(con, "EngineRivalsStarted") or _reached(con) < _season(con)
+    return schedule.due(con) or carrules.due(con) or starts_itself(con) or is_on(con) and (bool(lineup.lost(con)) or bool(_steps(con)) or not _setting(con, "EngineRivalsStarted") or _reached(con) < _season(con)
                                           or bool(_frozen(con, _season(con))) or future.due(con) or supply.due(con) or movers.due(con) or workshop.car_due(con)) or (is_on(con) or contracts.in_use(con)) and contracts.due(con)
 
 
@@ -929,7 +934,7 @@ def _next_engine(con: sqlite3.Connection) -> tuple[list[dict], int]:
 
 def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
     """Work through every race since last time: upgrades arrive, projects finish, rivals start new ones and seasons change."""
-    cars = carrules.carry_out(con)
+    cars = schedule.carry_out(con) + carrules.carry_out(con)
     if starts_itself(con):
         turn_on(con)
     if not is_on(con):

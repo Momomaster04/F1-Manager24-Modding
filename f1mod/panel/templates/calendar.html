@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Calendar · FIA Control{% endblock %}
+{% macro card(season, races, reset, reset_text, dated) %}
+<form method="post" class="calendar" data-reset='{{ reset | tojson }}'>
+  <input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="season" value="{{ season }}"><input type="hidden" name="order">
+  <ol class="race-list">
+    {% for r in races %}
+    <li class="{{ 'over' if r.over }}" {% if not r.over %}draggable="true"{% endif %} data-track="{{ r.track }}">
+      <span class="race-round">{{ loop.index }}</span>
+      {% if dated %}<span class="race-date">{{ r.date }}</span>{% endif %}
+      <span class="race-track">{{ r.name }} <span class="muted">{{ r.circuit }}</span></span>
+      {% if r.over %}<span class="muted">{{ 'Sprint · ' if r.sprint }}Finished</span>
+      {% else %}<label class="race-sprint"><input type="checkbox" name="sprint" value="{{ r.track }}" {{ 'checked' if r.sprint }}> Sprint</label>
+      <span class="race-move"><button type="button" class="btn" data-by="-1" aria-label="Move {{ r.name }} earlier">▲</button><button type="button" class="btn" data-by="1" aria-label="Move {{ r.name }} later">▼</button></span>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  <button type="submit" class="btn primary">Save the {{ season }} calendar</button>
+  <button type="button" class="btn" data-shuffle>Shuffle</button>
+  <button type="button" class="btn" data-restore>{{ reset_text }}</button>
+  {{ caller() if caller }}
+</form>
+{% endmacro %}
+{% block content %}
+{% set c = calendar %}
+<h1>Calendar</h1>
+<p class="muted">Drag a race or use the arrows. The dates stay where they are and the tracks move between them.</p>
+{% for p in problems %}<section class="warning"><p>{{ p }}</p></section>{% endfor %}
+<section class="card" id="this-season">
+  <h2>{{ c.season }}</h2>
+  {% if c.season in waiting %}<p><strong>Waiting: it goes in when you close the game.</strong></p>{% endif %}
+  {% if c.busy %}<p class="warn-text">A race weekend is in progress. Finish it in the game and save, then you can change the calendar.</p>
+  {% elif not c.left %}<p>Every race this season is over.</p>
+  {% else %}{% call card(c.season, c.races, c.before, "Back to the original order", true) %}{% endcall %}{% endif %}
+</section>
+<section class="card" id="next-season">
+  <h2>{{ c.next.season }}</h2>
+  {% if c.next.season in waiting %}<p><strong>Waiting: it goes in when you close the game.</strong></p>{% endif %}
+  <p>{% if c.next.planned %}This is your plan. It goes in the first time you close the game after {{ c.next.season }} starts.{% else %}The game decides this one, unless you save an order here. The list starts with this season's order.{% endif %}</p>
+  {% call card(c.next.season, c.next.races, c.races, "Same as " ~ c.season, false) %}{% if c.next.planned %}<button type="submit" class="btn" name="leave" value="1">Let the game decide</button>{% endif %}{% endcall %}
+</section>
+<script>
+for (const form of document.querySelectorAll("form.calendar")) {
+  const list = form.querySelector(".race-list"), items = () => [...list.querySelectorAll("li:not(.over)")];
+  const rows = [...list.children], over = rows.length - items().length;
+  const dates = rows.map((li) => (li.querySelector(".race-date") || {}).textContent);  // these belong to the place in the list
+  let held = null;
+  const tidy = () => {
+    items().forEach((li, i) => {
+      li.querySelector(".race-round").textContent = over + i + 1;
+      const date = li.querySelector(".race-date");
+      if (date) date.textContent = dates[over + i];
+    });
+    form.elements.order.value = items().map((li) => li.dataset.track).join(",");
+  };
+  const arrange = (order) => { for (const track of order) { const li = items().find((x) => x.dataset.track === String(track)); if (li) list.append(li); } tidy(); };
+  list.addEventListener("click", (e) => {
+    const button = e.target.closest("[data-by]");
+    if (!button) return;
+    const all = items(), li = button.closest("li"), to = all[all.indexOf(li) + Number(button.dataset.by)];
+    if (!to) return;
+    if (button.dataset.by === "1") to.after(li); else to.before(li);
+    tidy(); button.focus();
+  });
+  list.addEventListener("dragstart", (e) => { held = e.target.closest("li"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", ""); held.classList.add("held"); });
+  list.addEventListener("dragover", (e) => {
+    const li = e.target.closest("li");
+    if (!held) return;
+    e.preventDefault();
+    if (!li || li === held || li.classList.contains("over")) return;
+    const box = li.getBoundingClientRect();
+    if (e.clientY > box.top + box.height / 2) li.after(held); else li.before(held);
+    tidy();
+  });
+  list.addEventListener("drop", (e) => e.preventDefault());
+  list.addEventListener("dragend", () => { if (held) held.classList.remove("held"); held = null; });
+  form.querySelector("[data-shuffle]").addEventListener("click", () => {
+    const order = items().map((li) => li.dataset.track);
+    for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    arrange(order);
+  });
+  form.querySelector("[data-restore]").addEventListener("click", () => {
+    const before = JSON.parse(form.dataset.reset);
+    arrange(before.map((r) => r.track));
+    for (const box of form.querySelectorAll("[name=sprint]")) box.checked = before.some((r) => String(r.track) === box.value && r.sprint);
+  });
+  tidy();
+}
+</script>
+{% endblock %}
