@@ -12,6 +12,8 @@
     const CREAM = "#f8f4f0", DIM = "#a9adbb", RED = "#e8002d", DARK = "#1c1c29", CYAN = "#00fff7";
     const TINTS = { alone: "#7a1fa0", partner: "#0f6e8c" };
     let holder = null, data = null, problem = "", place = "", asked = 0, latest = 0, asking = false, open = false, over = "", drawn = "";
+    let raceWith = "";  // the supplier picked to race with until an engine of your own is ready
+    let byUs = false, byHand = "";  // we're clicking a supplier's card ourselves; or it didn't work, so the player has to
     let pressed = 0;  // when the mouse button went down, while it's still down
 
     function box(parent, style, text) {
@@ -61,6 +63,11 @@
 
     // ---- where the cards go ----
 
+    function nameOf(button) {
+        const name = button.querySelector(".SupplierButton_manufacturerNameBox");
+        return name ? String(name.textContent).trim() : "";
+    }
+
     // The space between the game's cards and its attribute bars, in line with the two rows of cards
     function measure() {
         const screen = document.querySelector(".EngineChoice_root");
@@ -83,8 +90,9 @@
             if (front && front !== document.body && front !== document.documentElement && !screen.contains(front)) return null;
         }
         // The supplier that's ticked on the game's own cards
-        const name = screen.querySelector(".SupplierButton_root.ticked .SupplierButton_manufacturerNameBox"), supplier = name ? String(name.textContent).trim() : "";
-        return { supplier: supplier, left: right + gap, width: width, tops: [cards[0].top, last.top], height: cards[0].height, below: last.bottom + gap * 0.7, end: rect(stats).right };
+        const buttons = Array.prototype.slice.call(screen.querySelectorAll(".SupplierButton_root")), ticked = buttons.filter((b) => b.classList.contains("ticked"))[0];
+        const supplier = ticked ? nameOf(ticked) : "";
+        return { supplier: supplier, suppliers: buttons.map(nameOf), from: cards[0].left, to: right, left: right + gap, width: width, tops: [cards[0].top, last.top], height: cards[0].height, below: last.bottom + gap * 0.7, end: rect(stats).right };
     }
 
     // ---- drawing ----
@@ -120,8 +128,37 @@
         press(node, action);
     }
 
+    // An engine of your own isn't ready yet, so ask who to race with until it is. The question sits under the game's suppliers.
+    function askSupplier(at) {
+        const until = data.debut ? "until " + data.debut : "until yours is ready", done = raceWith && raceWith === at.supplier;
+        const side = box(holder, { position: "absolute", left: at.from + "px", top: at.below + "px", paddingTop: "4.6rem", width: at.to - at.from + "px", flexDirection: "column", alignItems: "flex-start" });
+        const line = box(side, { alignItems: "center", marginBottom: "0.45rem" });
+        title(line, done ? "Racing with " + raceWith + " " + until : "Who do you race with " + until + "?", { color: done ? CREAM : CYAN, fontSize: "1.15rem" });
+        if (byHand) words(line, "Click " + byHand + "'s card above to finish.", { color: "#fe4767", marginLeft: "1rem" });
+        else if (!done && at.supplier) words(line, "If you don't pick, it's " + at.supplier + ".", { color: DIM, marginLeft: "1rem" });
+        const row = box(side, { width: "100%" });
+        for (const name of at.suppliers) chip(row, name, "", done && name === raceWith, () => useSupplier(name));
+    }
+
+    // Picks a supplier the way the player would, by clicking its card, so the game itself makes the change
+    function useSupplier(name) {
+        const now = () => Array.prototype.filter.call(document.querySelectorAll(".SupplierButton_root"), (b) => nameOf(b) === name)[0];
+        const card = now();
+        if (!card) return;
+        byHand = "";
+        raceWith = name;
+        if (!card.classList.contains("ticked")) {
+            byUs = true;
+            try { for (const kind of ["mouseover", "mousedown", "mouseup", "click"]) (card.querySelector(".SupplierButton_manufacturerNameBox") || card).dispatchEvent(new MouseEvent(kind, { bubbles: true, cancelable: true, view: window })); } finally { byUs = false; }
+            setTimeout(() => { const after = now(); if (raceWith === name && after && !after.classList.contains("ticked")) { byHand = name; draw(); } }, 700);
+        }
+        draw();
+    }
+
     function pick(on, partner) {
         open = false;
+        byHand = "";
+        if (!on || !data.chosen) raceWith = "";  // a new choice, so ask again
         data.chosen = on ? { partner: partner } : null;  // shown at once; the panel's answer follows
         ask({ on: on, partner: partner });
         draw();
@@ -152,7 +189,7 @@
         const look = (hover) => ({ backgroundColor: chosen ? CREAM : hover ? "#4a4c68" : "#2f3044", color: chosen ? DARK : CREAM });
         const node = box(parent, Object.assign({ flex: "1 1 0", minWidth: "0", flexDirection: "column", padding: "0.3rem 0.7rem", marginRight: "0.4rem", borderRadius: "0.33rem", pointerEvents: "auto" }, look(false)));
         box(node, { fontSize: "1.05rem", fontWeight: "bold", whiteSpace: "nowrap" }, text);
-        box(node, { fontSize: "0.85rem", opacity: "0.75", whiteSpace: "nowrap" }, under);
+        if (under) box(node, { fontSize: "0.85rem", opacity: "0.75", whiteSpace: "nowrap" }, under);
         const paint = (style) => { for (const key in style) node.style[key] = style[key]; };
         node.addEventListener("mouseenter", () => paint(look(true)));
         node.addEventListener("mouseleave", () => paint(look(false)));
@@ -174,7 +211,7 @@
         const at = measure();
         if (!at) return;
         oneTick(Boolean(data && !data.mine && data.chosen));
-        const look = JSON.stringify([at, data, problem, open, over]);
+        const look = JSON.stringify([at, data, problem, open, over, raceWith, byHand]);
         if (look === drawn) return;  // nothing new, so leave what's under the mouse alone
         drawn = look;
         while (holder.firstChild) holder.removeChild(holder.firstChild);
@@ -202,7 +239,8 @@
         card(at, at.tops[1], "partner", partner || "Partner", partner ? "In development" : money(data.costs.partner.upfront + data.costs.partner.rest), Boolean(partner), () => { if (!partner) { open = !open; draw(); } });
 
         const late = data.seasons === 1 ? " That's a late start, so expect to begin behind." : "";
-        const meanwhile = "Until then you race with " + (chosen && at.supplier ? at.supplier + "." : "the supplier you pick.");
+        const meanwhile = raceWith && raceWith === at.supplier ? "Until then you race with " + raceWith + "." : "You still need a supplier until then.";
+        if (chosen) askSupplier(at);
         const showing = open || over === "partner" ? "partner" : over === "alone" || alone ? "alone" : partner ? "partner" : "";
         let line;
         if (showing === "alone") {
@@ -228,8 +266,13 @@
 
     // Clicking any of the game's suppliers picks that one instead of an engine of your own
     document.addEventListener("click", (e) => {
-        if (!holder || !data || data.mine || !data.chosen) return;
-        for (const card of document.querySelectorAll(".SupplierButton_root")) if (card.contains(e.target)) { pick(false, null); return; }
+        if (byUs || !holder || !data || data.mine || !data.chosen) return;
+        for (const card of document.querySelectorAll(".SupplierButton_root")) {
+            if (!card.contains(e.target)) continue;
+            if (byHand && byHand === nameOf(card)) { byHand = ""; return; }
+            pick(false, null);
+            return;
+        }
     }, true);
 
     function look() {
