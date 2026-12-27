@@ -97,15 +97,14 @@
     }
 
     // The six cards are one choice, so there's only one tick: with an engine of your own picked, the supplier's is hidden.
-    // A style rule does it, so the game's own cards are never changed.
+    // Set on the tick itself: the game's menus keep using a style rule even after it's taken off the page.
     function oneTick(on) {
-        const old = document.getElementById("f1mod-one-tick");
-        if (on === Boolean(old)) return;
-        if (old) { old.parentNode.removeChild(old); return; }
-        const style = document.createElement("style");
-        style.id = "f1mod-one-tick";
-        style.textContent = ".SupplierButton_root .SupplierButton_tickBox { opacity: 0; }";
-        (document.head || document.body).appendChild(style);
+        for (const tick of document.querySelectorAll(".SupplierButton_tickBox")) {
+            const hidden = tick.getAttribute("data-f1mod-hidden") === "yes";
+            if (on === hidden) continue;
+            tick.style.opacity = on ? "0" : "1";
+            tick.setAttribute("data-f1mod-hidden", on ? "yes" : "no");
+        }
     }
 
     function badge(card, text) {
@@ -174,6 +173,7 @@
         if (!holder || (pressed && Date.now() - pressed < 1500)) return;  // the next look draws it
         const at = measure();
         if (!at) return;
+        oneTick(Boolean(data && !data.mine && data.chosen));
         const look = JSON.stringify([at, data, problem, open, over]);
         if (look === drawn) return;  // nothing new, so leave what's under the mouse alone
         drawn = look;
@@ -187,7 +187,6 @@
             return line;
         };
         if (problem) note(problem, { color: "#fe4767" });
-        oneTick(Boolean(data && !data.mine && data.chosen));
         if (!data) return;
 
         if (data.mine) {  // already being built: nothing to choose
