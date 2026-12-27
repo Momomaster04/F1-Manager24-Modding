@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from f1mod import development, heritage, projects, rnd, rules, workshop
+from f1mod import development, edits, heritage, projects, rnd, rules, workshop
 from f1mod.archive import Archive
 from f1mod.panel import apply_changes, autopilot, create_app, list_saves
 from f1mod.queries import career_id
@@ -291,6 +291,34 @@ class ProjectTests(unittest.TestCase):
         value = self.stat(POWER)
         self.con.execute("ROLLBACK TO t")
         return value
+
+    def test_2026_changes_reliability_most_then_power_and_ers_then_fuel(self):
+        projects._tables(self.con)
+        moved = {k: 0.0 for k in projects.STATS}
+        for seed in range(60):
+            self.con.execute("SAVEPOINT t")
+            before = {(m, k): min(1000, max(0, projects.reading(self.con, m, k)[1])) for m, _, _ in development.makers(self.con) for k in projects.STATS}
+            plan = projects._overhaul_plan(self.con, 2026, "ers", random.Random(seed))
+            for maker in plan:
+                new = {(c["part_type"], c["stat"]): edits.stat_score(c["part_type"], c["stat"], c["after"]) for c in maker["changes"]}
+                new[projects.ELECTRIC] = projects.electric(self.con, maker["maker_id"])
+                for k in moved:
+                    moved[k] += abs(new[k] - before[maker["maker_id"], k])
+            self.con.execute("ROLLBACK TO t")
+        self.assertGreater(sum(moved[k] for k in projects.RELIABILITY) / 3, moved[POWER])
+        self.assertGreater(moved[POWER], moved[projects.FUEL])
+        self.assertGreater(moved[projects.ELECTRIC], moved[projects.FUEL])
+
+    def test_a_score_above_the_games_limit_doesnt_lift_everyones_new_engine(self):
+        projects._tables(self.con)
+        def plan(score):
+            self.con.execute("SAVEPOINT t")
+            design = projects._design(self.con, self.mine, 1)
+            self.con.execute("UPDATE Parts_Designs_StatValues SET Value = ? WHERE DesignID = ? AND PartStat = 15", (score, design))
+            found = [[c["after"] for c in m["changes"]] for m in projects._overhaul_plan(self.con, 2026, "ers", random.Random(1)) if m["maker_id"] != self.mine]
+            self.con.execute("ROLLBACK TO t")
+            return found
+        self.assertEqual(plan(1000), plan(2500))
 
     def test_a_save_from_before_seasons_were_noted_down_still_gets_its_overhaul(self):
         con = self.con = career(0, 2025)

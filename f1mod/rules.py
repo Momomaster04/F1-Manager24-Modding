@@ -19,7 +19,7 @@ RULES = {
     SAME: ("No change", "Engines carry over and develop as normal"),
     MINOR: ("Minor changes", "Small tweaks to one area: work there gains more, and everyone gets one more upgrade"),
     FREEZE: ("Freeze", "Reliability fixes only"),
-    OVERHAUL: ("Overhaul", "Everyone builds a new engine. Most of the change is in one area"),
+    OVERHAUL: ("Overhaul", "Everyone builds a new engine. Reliability changes most, then the area you choose"),
     LOCKED: ("Frozen", "Engines can't change at all"),
 }
 FOCUS = {"power": "Power", "ers": "ERS", "fuel": "Fuel efficiency", "reliability": "Reliability"}

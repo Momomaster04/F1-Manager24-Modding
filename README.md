@@ -36,7 +36,7 @@ The game can't run new logic, so the tool works on the save file between session
 - Engine makers have a heritage rating from their real racing record (Formula 1, Le Mans and other racing), because an engine isn't built in the team's factory. It counts towards every project
 - Facilities, staff and expertise count for engines: the works team's design centre, factory, test centre and technical chief decide how much a project gains and how often it fails, and give every maker a head start on a new engine. Research can go in the wrong direction, and it takes testing to notice
 - Engines shape the car, which the game alone doesn't do: power reaches top speed through drag reduction, scaled to real power gaps, and an engine that runs hot costs cooling and drag on the body and sidepods. It can all be taken off again exactly
-- An engine rules calendar: frozen in 2024 and 2025, an ERS overhaul in 2026, then no change, minor changes or a freeze each year, chosen by the end of April. Overhauls need four years between them and two years' notice, and each one has a focus
+- An engine rules calendar: frozen in 2024 and 2025, an ERS overhaul in 2026, then no change, minor changes or a freeze each year, chosen by the end of April. Overhauls need four years between them and two years' notice, and each one has a focus. Reliability changes most in every overhaul, then the focus. In 2026 that's power and the ERS, with fuel efficiency last
 
 **Read-only views:**
 - Season results for every career season: standings, a season grid, and every practice, qualifying, sprint and race session

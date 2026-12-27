@@ -65,12 +65,15 @@ NEXT_GAIN, REGS_GAIN = 1.3, 1.6  # waiting for a new season pays off
 FOCUS_GAIN, FIRST_YEAR_GAIN = 1.5, 1.5  # minor changes to an area, and the first season of a new engine
 RESEARCH_FULL = 600  # score of research after which there's nothing left to find for a new engine
 FOCUS_STATS = {"power": {POWER}, "ers": {ELECTRIC, ERS_LIFE}, "fuel": {FUEL}, "reliability": {ERS_LIFE, GEARBOX_LIFE}}
-# An overhaul: how much of the old order survives, and how strongly luck, R&D and research count, in and out of the focus
-OVERHAUL_KEEP, OVERHAUL_WEIGHT = {True: 0.15, False: 0.6}, {True: 1.6, False: 0.5}
+# An overhaul: how much of the old order survives, how strongly luck and R&D count, and how strongly research does. A new
+# engine's reliability is always the biggest worry. What the rules are about comes next, and an ERS overhaul changes power too
+OVERHAUL = {"huge": (0.0, 2.4, 1.2), "big": (0.1, 1.9, 1.0), "medium": (0.75, 0.4, 0.4)}
+RELIABILITY = {THERMAL, ERS_LIFE, GEARBOX_LIFE}
+OVERHAUL_BIG = {"power": {POWER}, "ers": {ELECTRIC, POWER}, "fuel": {FUEL}, "reliability": set()}
 RELIABILITY_WORTH = 0.12  # a rival looks after reliability more than INDEX alone would tell it to
 FIRST_ENGINE_WEAR = (80, 180)  # score a maker's very first engine loses on heat and durability
-OVERHAUL_RESEARCH = {True: 1.0, False: 0.5}
-OVERHAUL_LUCK, OVERHAUL_RND, OVERHAUL_WEAR = 110, 20, (80, 220)
+ELECTRIC_LUCK = 1.4  # everyone starts level on electric power, so it takes more to tell them apart
+OVERHAUL_LUCK, OVERHAUL_RND, OVERHAUL_WEAR = 110, 20, (50, 130)
 
 SKILL = (0.3, 0.8)  # the share of the full gain without any ability, and what full ability adds
 HEAD_START = 0.4  # share of a new engine that full ability finds by itself, without projects
@@ -728,21 +731,27 @@ def _finish(con: sqlite3.Connection, project: dict, season: int, day: int, share
     return changes
 
 
+def overhaul_size(key: tuple[int, int], focus: str) -> str:
+    """How much an overhaul changes a stat: huge, big or medium."""
+    return "huge" if key in RELIABILITY else "big" if key in OVERHAUL_BIG[focus] else "medium"
+
+
 def _overhaul_plan(con: sqlite3.Connection, season: int, focus: str, rng: random.Random) -> list[dict]:
-    """Everyone's new engine. Most of the change is in the focus, and there research matters most."""
+    """Everyone's new engine. Reliability changes most, then the focus. The bigger the change, the more research matters."""
     everyone, traits = makers(con), get_traits(con)
-    average = {k: sum(reading(con, m, k)[1] for m, _, _ in everyone) / len(everyone) for k in STATS}
+    # f1dbeditor.com can leave a score far above the game's limit, which would lift everyone's new engine
+    olds = {(m, k): max(SCORE_LIMIT[0], min(SCORE_LIMIT[1], reading(con, m, k)[1])) for m, _, _ in everyone for k in STATS}
+    average = {k: sum(olds[m, k] for m, _, _ in everyone) / len(everyone) for k in STATS}
     known = {k: sum(new_engine(con, m, season, k, honest=True) for m, _, _ in everyone) / len(everyone) for k in STATS}
     new: dict[int, dict] = {}
     beginners = lineup.first_engines(con, season)
     for maker_id, _, _ in everyone:
         t, scores = traits[maker_id], {}
         for key in STATS:
-            inside = key in FOCUS_STATS[focus]
-            weight, old = OVERHAUL_WEIGHT[inside], reading(con, maker_id, key)[1]
-            score = average[key] + OVERHAUL_KEEP[inside] * (old - average[key]) + rng.gauss(0, OVERHAUL_LUCK * weight)
-            score += (new_engine(con, maker_id, season, key, honest=True) - known[key]) * OVERHAUL_RESEARCH[inside] + (t["RnD"] - 5.5) * OVERHAUL_RND * weight
-            if key not in PERFORMANCE:  # new engines break more, and most where the rules changed most
+            (keep, weight, researched), old = OVERHAUL[overhaul_size(key, focus)], olds[maker_id, key]
+            score = average[key] + keep * (old - average[key]) + rng.gauss(0, OVERHAUL_LUCK * weight * (ELECTRIC_LUCK if key == ELECTRIC else 1))
+            score += (new_engine(con, maker_id, season, key, honest=True) - known[key]) * researched + (t["RnD"] - 5.5) * OVERHAUL_RND * weight
+            if key in RELIABILITY:  # new engines break more
                 score -= rng.uniform(*OVERHAUL_WEAR) * weight
             if maker_id in beginners and key in (THERMAL, *DURABILITY_STATS):
                 score -= rng.uniform(*FIRST_ENGINE_WEAR)
@@ -785,7 +794,7 @@ def _new_season(con: sqlite3.Connection, season: int, day: int, rng: random.Rand
         for maker_id, _, _ in everyone:
             for key in STATS:  # what they knew about the old engine only partly helps with the new one
                 known = workshop.expertise(con, maker_id, key, reading(con, maker_id, key)[1])
-                workshop.set_expertise(con, maker_id, key, known * workshop.EXPERTISE_KEPT[key in FOCUS_STATS[focus]])
+                workshop.set_expertise(con, maker_id, key, known * workshop.EXPERTISE_KEPT[overhaul_size(key, focus) != "medium"])
         groups += development._apply_plan(con, plan, day)
         groups += [{"heading": name, "changes": [f"Went the wrong way without noticing: {', '.join(lost[m])}"]} for m, name, _ in everyone if lost[m]]
         groups.append({"heading": f"{season} overhaul", "changes": [f"Every manufacturer has a new engine. The focus was {rules.FOCUS[focus]}"]})
@@ -822,7 +831,7 @@ def _value(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], target:
     worth = sum(INDEX[k] * share for k, share in ELECTRIC_TO.items()) if key == ELECTRIC else max(INDEX[key], RELIABILITY_WORTH)
     gain = _mean_gain(con, maker_id, key, "normal", target, season)[0]
     if target == REGS:
-        gain *= OVERHAUL_RESEARCH[key in FOCUS_STATS[rules.rule(con, target_season(con, REGS, season))[1]]]
+        gain *= OVERHAUL[overhaul_size(key, rules.rule(con, target_season(con, REGS, season))[1])][2]
     return gain * worth
 
 
