@@ -92,6 +92,12 @@ def _planned(con: sqlite3.Connection) -> tuple | None:
     return con.execute("SELECT MakerID, Season, What, Partner, Supplier, Years FROM F1Mod_NextEngine WHERE MakerID = ?", (number,)).fetchone()
 
 
+def leaving(con: sqlite3.Connection, season: int) -> int | None:
+    """The player's engine, if it goes on hold when this season starts."""
+    row = _planned(con)
+    return row[0] if row and row[2] == CUSTOMER and row[1] <= season else None
+
+
 def due(con: sqlite3.Connection) -> bool:
     row = _planned(con)
     return bool(row and row[1] <= _current_season(con))

@@ -292,6 +292,30 @@ class ProjectTests(unittest.TestCase):
         self.con.execute("ROLLBACK TO t")
         return value
 
+    def test_expertise_gives_next_seasons_engine_a_better_start(self):
+        projects._tables(self.con)
+        design = projects._design(self.con, self.mine, 0)
+        self.con.execute("UPDATE Parts_Designs_StatValues SET Value = 400, UnitValue = 88 WHERE DesignID = ? AND PartStat = 10", (design,))
+        season = self.con.execute("SELECT CurrentSeason FROM Player_State").fetchone()[0]
+        for known, rule, after in ((600, "same", 472), (600, "minor", 472), (300, "same", 436), (0, "same", 400), (600, "freeze", 400), (600, "locked", 400)):
+            with self.subTest(known=known, rule=rule):
+                self.con.execute("SAVEPOINT t")
+                workshop.set_expertise(self.con, self.mine, POWER, known)
+                workshop.set_expertise(self.con, self.mine, projects.ELECTRIC, 0)  # it would move power too
+                self.con.execute("DELETE FROM F1Mod_EngineResearch")
+                self.con.execute("UPDATE F1Mod_EngineProjects SET Status = 'cancelled' WHERE Status = 'running'")
+                with mock.patch.object(rules, "rule", lambda con, s: (rule, "power" if rule == "minor" else None)):
+                    projects._new_season(self.con, season + 1, 10**5, random.Random(1))
+                self.assertAlmostEqual(projects.reading(self.con, self.mine, POWER)[1], after, delta=3)
+                self.con.execute("ROLLBACK TO t")
+
+    def test_the_page_shows_what_expertise_gives_next_season(self):
+        workshop.make_tables(self.con)
+        score = projects.reading(self.con, self.mine, POWER)[1]
+        workshop.set_expertise(self.con, self.mine, POWER, 500)
+        shown = {s["key"]: s["lift"] for s in self.part(0, "now")["stats"]}
+        self.assertEqual(shown["Power"], round(200 * 0.5 * (1000 - score) / 1000 / 50, 1))
+
     def test_2026_changes_reliability_most_then_power_and_ers_then_fuel(self):
         projects._tables(self.con)
         moved = {k: 0.0 for k in projects.STATS}

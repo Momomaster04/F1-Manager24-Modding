@@ -82,6 +82,7 @@ WRONG_WORTH = 0.4  # what research in the wrong direction is really worth
 NOTICED = (0.25, 0.5)  # chance of noticing after each project, and what the best test centre adds
 FAIL_SCALE = (1.3, 0.6)  # how the chance of failure goes from no test centre to the best one
 LEARNED = 60  # expertise from a normal project; failures teach too
+WINTER_LIFT = 200  # score that full expertise gives next season's engine by itself, on a stat with everything still to gain
 # What suffers when a project on this season's engine goes the wrong way
 SIDE_EFFECTS = {POWER: (THERMAL, ERS_LIFE, GEARBOX_LIFE), FUEL: (POWER,), THERMAL: (POWER, FUEL), ELECTRIC: (ERS_LIFE,)}
 
@@ -768,6 +769,17 @@ def _overhaul_plan(con: sqlite3.Connection, season: int, focus: str, rng: random
     return plan
 
 
+def winter_lift(con: sqlite3.Connection, maker_id: int, key: tuple[int, int], season: int) -> float:
+    """How much better a stat starts this season because of what its maker knows, in score. The closer it is to the best possible, the less.
+
+    Frozen engines can't change, and an overhaul counts expertise in its own way.
+    """
+    if rules.rule(con, season)[0] not in (rules.SAME, rules.MINOR):
+        return 0.0
+    score = max(SCORE_LIMIT[0], min(SCORE_LIMIT[1], reading(con, maker_id, key)[1]))
+    return WINTER_LIFT * workshop.expertise(con, maker_id, key, score) / workshop.EXPERTISE_LIMIT * (SCORE_LIMIT[1] - score) / SCORE_LIMIT[1]
+
+
 def _new_season(con: sqlite3.Connection, season: int, day: int, rng: random.Random) -> tuple[list[dict], int]:
     """What happens to the engines when a season starts. Returns (summary groups, money back to the player)."""
     name, focus = rules.rule(con, season)
@@ -802,14 +814,16 @@ def _new_season(con: sqlite3.Connection, season: int, day: int, rng: random.Rand
         for p in running:
             if p["Target"] == NEXT and p["For"] == season:  # not ready in time: the work done so far goes on the car
                 _finish(con, p, season - 1, day, races_done(con, p, day) / p["Races"])
+        stopped = future.leaving(con, season)  # nobody works on an engine that's going on hold
         for maker_id, maker, _ in everyone:
-            changes = []
+            changes, lifts = [], {key: 0.0 if maker_id == stopped else winter_lift(con, maker_id, key, season) for key in STATS}
             for key in (ELECTRIC, *DEV_STATS):  # first, because it moves power and fuel
                 points = research(con, maker_id, season, key)
-                if not points:
+                if not points and not lifts[key]:
                     continue
-                score = reading(con, maker_id, key)[1] + points
-                changes += _electric_moves(con, maker_id, score) if key == ELECTRIC else [_change(con, maker_id, key, score, "worked on last season")]
+                score = reading(con, maker_id, key)[1] + points + lifts[key]
+                note = " and ".join([*(["worked on last season"] if points else []), *(["expertise"] if lifts[key] else [])])
+                changes += _electric_moves(con, maker_id, score) if key == ELECTRIC else [_change(con, maker_id, key, score, note)]
                 if key == ELECTRIC and changes:
                     groups += development._apply_plan(con, [{"maker_id": maker_id, "name": maker, "changes": changes}], day)
                     changes = []
@@ -970,6 +984,7 @@ def _part_view(con: sqlite3.Connection, mine: int, part_type: int, target: str, 
             value = new_engine(con, mine, target_season(con, REGS, season), key) / RESEARCH_FULL * 100
         stats.append({"stat": key[1], "key": NAMES[key], "value": None if value is None else round(value, 1), "blocked": why, "upgrade": target != REGS and key in PERFORMANCE,
                       "expertise": round(workshop.expertise(con, mine, key, current[1] if current else 0) / 10),
+                      "lift": 0 if target == REGS or not current else round(winter_lift(con, mine, key, season + 1) / (10 if key == ELECTRIC else score_per_point(*key)), 1),
                       "wrong_way": target == REGS and not why.startswith("No overhaul") and direction(con, mine, target_season(con, REGS, season), key) == (True, True),
                       "side": ", ".join(NAMES[k].replace(" durability", "") for k in SIDE_EFFECTS[key]) if target == NOW and key in SIDE_EFFECTS else "",
                       "gain": {} if why else {push: expected(con, mine, key, push, target, season) for push in PUSHES}})

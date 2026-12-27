@@ -239,7 +239,7 @@
             label(card, "Wrong direction! This research is only worth 40%.", { color: C.down, marginBottom: "0.4rem" });
             press(card, "Change direction, keep 40%", { marginBottom: "0.6rem" }, IDLE, () => choose({ kind: "redirect", part: part.part, stat: stat.stat }));
         }
-        label(title, "Expertise " + stat.expertise, { color: C.dim, marginLeft: "auto" });
+        label(title, "Expertise " + stat.expertise + (stat.lift ? "  \u00b7  +" + stat.lift.toFixed(1) + " next season" : ""), { color: C.dim, marginLeft: "auto" });
         if (stat.side) label(card, "Can hurt if it fails: " + stat.side, { color: C.dim, fontSize: "0.95rem", marginBottom: "0.4rem" });
         for (const push of p.pushes) {
             const chosen = push.key === pick.push, look = chosen ? LIT : { backgroundColor: C.row, color: C.cream };

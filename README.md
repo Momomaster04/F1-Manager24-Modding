@@ -35,6 +35,7 @@ The game can't run new logic, so the tool works on the save file between session
 - Giving up on an engine you're building sells the factory: half of what you paid in the first year, a quarter after that
 - Engine makers have a heritage rating from their real racing record (Formula 1, Le Mans and other racing), because an engine isn't built in the team's factory. It counts towards every project
 - Facilities, staff and expertise count for engines: the works team's design centre, factory, test centre and technical chief decide how much a project gains and how often it fails, and give every maker a head start on a new engine. Research can go in the wrong direction, and it takes testing to notice
+- Expertise carries over the winter: the more a maker knows about a stat, the better next season's engine starts, and less so the closer the stat already is to the best possible. There's none while engines are frozen
 - Engines shape the car, which the game alone doesn't do: power reaches top speed through drag reduction, scaled to real power gaps, and an engine that runs hot costs cooling and drag on the body and sidepods. It can all be taken off again exactly
 - An engine rules calendar: frozen in 2024 and 2025, an ERS overhaul in 2026, then no change, minor changes or a freeze each year, chosen by the end of April. Overhauls need four years between them and two years' notice, and each one has a focus. Reliability changes most in every overhaul, then the focus. In 2026 that's power and the ERS, with fuel efficiency last
 
