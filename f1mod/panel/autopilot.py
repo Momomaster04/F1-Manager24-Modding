@@ -18,7 +18,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Callable
 
-from .. import projects
+from .. import lineup, projects
 from ..safety import GameRunningError, game_running
 from ..savefile import Save
 from ..transfers import no_race_weekend
@@ -41,7 +41,7 @@ class Choices:
         except ValueError:  # damaged: keep it to look at, and start again
             os.replace(self.path, self.path.with_suffix(".damaged"))
             data = {}
-        return {"careers": {}, "problems": {}, "seen": {}, "new": {"prices": {}, "name": "", "plan": None}, "met": [], **data}
+        return {"careers": {}, "problems": {}, "seen": {}, "met": [], **data, "new": {"prices": {}, "name": "", "plan": None, "years": None, **data.get("new", {})}}
 
     def _save(self, data: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -113,11 +113,15 @@ class Choices:
                 planned = bool(new and plan and career not in plan["known"] and saves[0]["mtime"] > plan["at"])
                 if planned:
                     first.append({"kind": projects.PROGRAMME, "partner": plan["partner"], "name": data["new"]["name"]})
+                if new and data["new"]["years"]:
+                    first.append({"kind": projects.DEAL, "years": data["new"]["years"], "season": lineup.START})
                 first = [{"day": day, **c, "id": secrets.token_hex(4), "label": projects.describe(con, c)} for c in first]
             data["met"].append(career)
             data["careers"][career] = first + data["careers"].get(career, [])
             if planned:
                 data["new"] = {**data["new"], "plan": None, "name": ""}
+            if new:
+                data["new"]["years"] = None
             self._save(data)
 
     def restore(self, career: str, waiting: list[dict]) -> None:

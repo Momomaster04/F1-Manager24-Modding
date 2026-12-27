@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 import sqlite3
 
-from . import development, heritage, lineup, rules, workshop
+from . import contracts, development, heritage, lineup, rules, workshop
 from .development import DEV_STATS, _has_table, _setting, builders, makers
 from .edits import _check, _current_season, _money, match_editor, move_stat, shown_value
 from .queries import f1_teams, game_date, team_names
@@ -30,6 +30,8 @@ PRICES = {  # key: (label, default, unit)
     "BMW": ("BMW pays towards projects, a year", 15 * M, "$"),
     "Bentley": ("Bentley pays towards projects, a year", 18 * M, "$"),
     "Lamborghini": ("Lamborghini pays towards projects, a year", 22 * M, "$"),
+    "short": ("Extra for a one-year supplier deal", 3 * M, "$"),
+    "leave": ("Leaving a supplier early, for each year left", 10 * M, "$"),
 }
 PARTNERS = ("Porsche", "BMW", "Bentley", "Lamborghini")
 LIMITS = {"$": (0, 500 * M), "%": (0, 100)}
@@ -344,10 +346,10 @@ def offer(now: dict[str, int], alone: str, together: dict[str, str]) -> dict:
             "prices": [{"key": k, "label": label, "value": now[k], "default": default, "unit": unit} for k, (label, default, unit) in PRICES.items()]}
 
 
-def new_career_view(now: dict[str, int], name: str, plan: dict | None) -> dict:
+def new_career_view(now: dict[str, int], name: str, plan: dict | None, years: int | None = None) -> dict:
     """What a career that hasn't started yet can choose. Its team has no name we could know."""
     return {"season": lineup.START, "debut": lineup.SEASON, "seasons": lineup.SEASON - lineup.START, "missed": None, "mine": None, "cant_start": "",
-            "chosen": {"partner": plan["partner"]} if plan else None, "name": name,
+            "chosen": {"partner": plan["partner"]} if plan else None, "name": name, "deal": contracts.new_career_view(years, now),
             **offer(now, name or "Your team", {p: name or f"Your team {p}" for p in PARTNERS})}
 
 
@@ -366,8 +368,8 @@ def view(con: sqlite3.Connection) -> dict:
         built = {"name": name, "partner": row["partner"], "debut": when, "started": f"{game_date(row['day']):%d %b %Y}".lstrip("0"), "paid": row["paid"], "total": max(total, row["paid"]),
                 "each": math.ceil(owed(con, number) / races), "races": races if when else None, "heritage": workshop.maker_heritage(con, number),
                 "partner_pays": price(con, row["partner"]) if row["partner"] else 0, "partner_left": partner_left(con, number, season)}
-    seasons = ready - season if ready else None
+    seasons = ready - contracts.coming(con) if ready else None  # the season that's over doesn't count
     own = mine(con)
     return {"mine": built, "own_name": workshop._maker(con, own)[0] if own is not None else None, "cant_start": "" if number is not None else reason, "season": season, "debut": ready, "seasons": seasons,
-            "missed": before if before and before != ready else None,
+            "missed": before if before and before != ready else None, "deal": contracts.view(con),
             **offer(prices(con), default_name(con, None), {p: default_name(con, p) for p in PARTNERS})}

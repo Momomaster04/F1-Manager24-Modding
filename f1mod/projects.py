@@ -29,7 +29,7 @@ from __future__ import annotations
 import random
 import sqlite3
 
-from . import development, lineup, programme, rules, workshop
+from . import contracts, development, lineup, programme, rules, workshop
 from .development import DEV_STATS, DURABILITY_STATS, FULL_GAIN_BELOW, MAX_GAIN_PER_RUN, PERFORMANCE_STATS, _has_table, _setting, _stat, _to_shown, builders, ensure_tables, get_traits, makers
 from .edits import SCORE_LIMIT, STAT_NAMES, _check, _money, match_editor, score_per_point
 from .queries import game_date
@@ -88,6 +88,7 @@ UPGRADES = ((0.04, 5), (0.02, 4), (0.0, 3))  # (share behind the best engine, up
 CHECK_AFTER = (6, 12, 18)  # races, as in 2026
 START, CANCEL, REDIRECT, RULE, ANNOUNCE, CAP = "start", "cancel", "redirect", "rule", "announce", "cap"  # the kinds of choice the player can make
 PROGRAMME, STOP, NAME, PRICES = "programme", "stop", "name", "prices"  # about their own engine, see programme.py
+DEAL, LEAVE = "deal", "leave"  # with the team's engine supplier, see contracts.py
 
 
 # ---- storage ----
@@ -459,7 +460,7 @@ def _name(project: dict) -> str:
 
 def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[str], list[str]]:
     """Carry out what the player chose, in order. Returns (what was done, what couldn't be and why)."""
-    if any(c["kind"] not in (PRICES, NAME) for c in choices):
+    if any(c["kind"] not in (PRICES, NAME, DEAL, LEAVE) for c in choices):
         turn_on(con, min([c.get("day", _today(con)) for c in choices] + [_today(con)]))
     mine, done, problems, bill = player_maker(con), [], [], 0
     for c in sorted(choices, key=lambda c: c["kind"] != PRICES):  # new prices count for everything else that was waiting
@@ -504,6 +505,11 @@ def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[st
                 done += programme.set_prices(con, c["values"])
             elif c["kind"] == NAME:
                 done += programme.rename(con, c["name"])
+            elif c["kind"] == DEAL:
+                done += contracts.sign(con, c["years"], c["season"])
+            elif c["kind"] == LEAVE:
+                left, owed = contracts.leave(con, c["season"])
+                done += left + programme.pay(con, owed, "Leaving your supplier")
             elif c["kind"] == CAP:
                 _check("The engine cost cap", c["value"], *CAP_LIMITS)
                 if int(c["value"]) != cap(con):
@@ -563,6 +569,10 @@ def describe(con: sqlite3.Connection, choice: dict) -> str:
         return "Give up on your engine"
     if choice["kind"] == PRICES:
         return "New engine prices"
+    if choice["kind"] == DEAL:
+        return f"Engine supply deal for {choice['years']} seasons"
+    if choice["kind"] == LEAVE:
+        return "Leave your engine supplier"
     if choice["kind"] == NAME:
         return f"New name: {choice['name']}"
     return f"Cost cap: {_money(choice['value'])}"
@@ -627,7 +637,7 @@ def unseen(con: sqlite3.Connection) -> bool:
 def due(con: sqlite3.Connection) -> bool:
     """Whether `advance` has anything to do."""
     return starts_itself(con) or is_on(con) and (bool(lineup.lost(con)) or bool(_steps(con)) or not _setting(con, "EngineRivalsStarted") or _reached(con) < _season(con)
-                                          or bool(_frozen(con, _season(con))) or workshop.car_due(con))
+                                          or bool(_frozen(con, _season(con))) or workshop.car_due(con)) or (is_on(con) or contracts.in_use(con)) and contracts.due(con)
 
 
 def _frozen(con: sqlite3.Connection, season: int) -> list[dict]:
@@ -821,7 +831,7 @@ def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
     if starts_itself(con):
         turn_on(con)
     if not is_on(con):
-        return []
+        return contracts.advance(con) if contracts.in_use(con) else []
     _tables(con)
     put_back = lineup.repair(con)
     rng, mine, arrived, bill = random.Random(seed), player_maker(con), {}, 0
@@ -872,6 +882,7 @@ def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
     more, back = _stop_frozen(con, current, _today(con))
     groups, bill = groups + more, bill - back
     _set(con, "EngineSeason", current)
+    groups += contracts.advance(con)
     match_editor(con)
     if workshop.match_car(con):
         groups.append({"heading": "Engines and cars", "changes": ["Every car's top speed and cooling now match its engine"]})

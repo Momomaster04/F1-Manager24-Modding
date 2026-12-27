@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, abort, jsonify, redirect, render_template, request, url_for
 
-from .. import cars, changelog, development, edits, facilities, ingame, people, programme, projects, queries, rnd, sponsors, teams, transfers
+from .. import cars, changelog, contracts, development, edits, facilities, ingame, people, programme, projects, queries, rnd, sponsors, teams, transfers
 from .. import history as career
 from .. import results as race_results
 from ..archive import Archive
@@ -24,7 +24,7 @@ REPORT_LIMIT = 200_000  # bytes, for a report from our page inside the game
 SCREEN_LIMIT, MOST_SCREENS = 3_000_000, 200  # what the screen recorder may send, and how many screens are kept
 CHOICES_FILE = "engine-choices.json"
 CHOICE_LIMIT = 2_000  # bytes, for one choice made on our page inside the game
-ENGINE_KINDS = (projects.PROGRAMME, projects.STOP, projects.NAME, projects.PRICES)  # what the Your engine page changes
+ENGINE_KINDS = (projects.PROGRAMME, projects.STOP, projects.NAME, projects.PRICES, projects.DEAL, projects.LEAVE)  # what the Your engine page changes
 EDITS_SHOWN = 100  # on the Changes page; older ones are still kept
 DEFAULT_BACKUP_DIR = Path(__file__).resolve().parents[2] / "work" / "backups"
 DEFAULT_ARCHIVE = Path(__file__).resolve().parents[2] / "work" / "results.sqlite"
@@ -255,7 +255,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         """What our cards on the game's engine supplier screen show: for a career that's about to start, or the one being played."""
         if starting:
             new = choices.new_career()
-            return for_the_game({**programme.new_career_view(programme.check_prices(new["prices"]), new["name"], new["plan"]), "problem": problem})
+            return for_the_game({**programme.new_career_view(programme.check_prices(new["prices"]), new["name"], new["plan"], new["years"]), "problem": problem})
         found = played_save()
         if not found:
             return for_the_game({"error": "No career saves were found."}, 404)
@@ -263,7 +263,9 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             waiting, before = choices.waiting(queries.career_id(con)), programme.view(con)
         chosen = next((c for c in waiting if c["kind"] == projects.PROGRAMME), None)
         now = preview(found[1], [c for c in waiting if c["kind"] in (projects.PRICES, projects.NAME)])["own"] if waiting else before
-        return for_the_game({**now, "chosen": {"partner": chosen["partner"]} if chosen else None, "name": chosen["name"] if chosen else "", "problem": problem})
+        if waiting:
+            now = {**now, "deal": preview(found[1], waiting)["own"]["deal"]}
+        return for_the_game({**now, "leaving": any(c["kind"] == projects.LEAVE for c in waiting), "chosen": {"partner": chosen["partner"]} if chosen else None, "name": chosen["name"] if chosen else "", "problem": problem})
 
     @app.route("/ingame/supplier.json")
     def ingame_supplier():
@@ -274,6 +276,8 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         """A card picked on the engine supplier screen, or let go again."""
         from_the_game(CHOICE_LIMIT)
         raw = request.get_json(force=True, silent=True)
+        if isinstance(raw, dict) and ("years" in raw or "leave" in raw):
+            return supplier_deal(raw)
         if not isinstance(raw, dict) or raw.get("partner") not in (None, *programme.PARTNERS) or type(raw.get("on")) is not bool:
             abort(400)
         if raw.get("page") == "start":
@@ -296,6 +300,29 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
                 choices.restore(career, old)
                 return supplier_screen(False, problems[-1])
         return supplier_screen(False)
+
+    def supplier_deal(raw: dict):
+        """How long to sign with a supplier for, or leaving one early, from the engine supplier screen."""
+        if raw.get("years") not in (None, *contracts.YEARS) or type(raw.get("leave", False)) is not bool:
+            abort(400)
+        if raw.get("page") == "start":
+            choices.set_new_career(years=raw.get("years"))
+            return supplier_screen(True)
+        found = played_save()
+        if not found:
+            abort(400)
+        with found[1].read() as con:
+            career, day, season, coming = queries.career_id(con), projects._today(con), projects._season(con), contracts.coming(con)
+        old = choices.waiting(career)
+        if raw.get("leave") is False:  # stay after all, which takes back whatever was signed instead
+            choices.discard(career, projects.LEAVE, projects.DEAL)
+            return supplier_screen(False)
+        choice = {"kind": projects.LEAVE, "season": season} if raw.get("leave") else {"kind": projects.DEAL, "years": raw["years"], "season": coming}
+        choices.add(career, {**choice, "day": day, "label": projects.describe(None, choice)})
+        problems = preview(found[1], choices.waiting(career))["problems"]
+        if problems:
+            choices.restore(career, old)
+        return supplier_screen(False, problems[-1] if problems else None)
 
     @app.post("/ingame/report")
     def ingame_report():
@@ -486,7 +513,8 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             try:
                 name = programme.tidy_name(name) if name else ""
                 keep_for_new_careers(prices_sent())
-                choices.set_new_career(name=name)
+                years = request.form.get("years", "")
+                choices.set_new_career(name=name, years=int(years) if years in {str(y) for y in contracts.YEARS} else None)
                 partner = who if who in programme.PARTNERS else None
                 was = choices.new_career()["plan"]
                 if bool(was) != (who != "") or was and was["partner"] != partner:
@@ -496,7 +524,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
                 problem = str(e)
         new = choices.new_career()
         return render_template("new_career.html", token=form_token, problem=problem, saved=request.args.get("saved"),
-                               data=programme.new_career_view(programme.check_prices(new["prices"]), new["name"], new["plan"]))
+                               data=programme.new_career_view(programme.check_prices(new["prices"]), new["name"], new["plan"], new["years"]))
 
     @app.post("/s/<slot>/engine/start")
     def programme_start(slot):
@@ -506,6 +534,18 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     @app.post("/s/<slot>/engine/stop")
     def programme_stop(slot):
         return change_engine(slot, projects.STOP, "Your engine")
+
+    @app.post("/s/<slot>/engine/deal")
+    def supplier_deal_saved(slot):
+        save, _ = open_save(slot)
+        with save.read() as con:
+            season, coming = projects._season(con), contracts.coming(con)
+        if request.form.get("leave"):
+            return change_engine(slot, projects.LEAVE, "Engine supply deal", season=season)
+        years = request.form.get("years", "")
+        if years not in {str(y) for y in contracts.YEARS}:
+            abort(400)
+        return change_engine(slot, projects.DEAL, "Engine supply deal", years=int(years), season=coming)
 
     @app.post("/s/<slot>/engine/name")
     def programme_name(slot):
@@ -775,6 +815,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
                 if team["official_id"] == maker_id and team["on_car_id"] == maker_id:
                     continue
                 summary.append({"heading": team["team"], "changes": edits.set_supplier(con, team_id, maker_id)})
+                contracts.follow(con, team_id, maker_id)
             return summary
 
         return save_and_report(slot, change, "suppliers")

@@ -14,6 +14,7 @@
     let holder = null, data = null, problem = "", place = "", asked = 0, latest = 0, asking = false, open = false, over = "", drawn = "";
     let raceWith = "";  // the supplier picked to race with until an engine of your own is ready
     let byUs = false, byHand = "";  // we're clicking a supplier's card ourselves; or it didn't work, so the player has to
+    let refused = false, toldYears = false, fixed = 0;  // about the deal with a supplier
     let pressed = 0;  // when the mouse button went down, while it's still down
 
     function box(parent, style, text) {
@@ -120,47 +121,70 @@
         title(line, text, { pointerEvents: "none", backgroundColor: CREAM, color: DARK, fontSize: "1.05rem", padding: "0.2rem 0.8rem", borderRadius: "0.33rem" });
     }
 
-    function remove(parent, action) {
-        const node = box(parent, { marginLeft: "1.2rem", padding: "0.15rem 0.8rem", borderRadius: "0.33rem", backgroundColor: "#2f3044", color: CREAM, fontSize: "1rem", whiteSpace: "nowrap", pointerEvents: "auto" }, "Remove");
+    function remove(parent, action, text) {
+        const node = box(parent, { marginLeft: "1.2rem", padding: "0.15rem 0.8rem", borderRadius: "0.33rem", backgroundColor: "#2f3044", color: CREAM, fontSize: "1rem", whiteSpace: "nowrap", pointerEvents: "auto" }, text || "Remove");
         node.addEventListener("mouseenter", () => { node.style.backgroundColor = RED; });
         node.addEventListener("mouseleave", () => { node.style.backgroundColor = "#2f3044"; });
         node.setAttribute("data-f1mod", "remove");
         press(node, action);
     }
 
-    // An engine of your own isn't ready yet, so ask who to race with until it is. The question sits under the game's suppliers.
-    function askSupplier(at) {
-        const until = data.debut ? "until " + data.debut : "until yours is ready", done = raceWith && raceWith === at.supplier;
+    // The supplier's name as the game shows it, for a deal that knows it as the save does ("Honda" is "Honda RBPT")
+    const signedWith = (at) => data.deal && data.deal.locked ? at.suppliers.filter((n) => n.indexOf(data.deal.maker) === 0)[0] || "" : "";
+
+    // Under the game's suppliers: who you're signed with, who to race with until your own engine is ready, or how long to sign for
+    function supplierPanel(at) {
+        const deal = data.deal, held = signedWith(at), debut = data.mine ? data.mine.debut : data.chosen ? data.debut : null, own = data.mine || data.chosen;
+        if (!deal && !own) return;
         const side = box(holder, { position: "absolute", left: at.from + "px", top: at.below + "px", paddingTop: "4.6rem", width: at.to - at.from + "px", flexDirection: "column", alignItems: "flex-start" });
         const line = box(side, { alignItems: "center", marginBottom: "0.45rem" });
-        title(line, done ? "Racing with " + raceWith + " " + until : "Who do you race with " + until + "?", { color: done ? CREAM : CYAN, fontSize: "1.15rem" });
-        if (byHand) words(line, "Click " + byHand + "'s card above to finish.", { color: "#fe4767", marginLeft: "1rem" });
-        else if (!done && at.supplier) words(line, "If you don't pick, it's " + at.supplier + ".", { color: DIM, marginLeft: "1rem" });
-        const row = box(side, { width: "100%" });
-        for (const name of at.suppliers) chip(row, name, "", done && name === raceWith, () => useSupplier(name));
+        const say = (text, colour) => title(line, text, { color: colour, fontSize: "1.15rem" });
+        const add = (text, colour) => words(line, text, { color: colour || DIM, marginLeft: "1rem" });
+        if (held) {
+            say("Signed with " + held + " until the end of " + deal.last, CREAM);
+            add(refused ? "You can't switch before then." : debut === deal.last + 1 ? "Then your own engine takes over." : "", refused ? "#fe4767" : DIM);
+            const row = box(side, {});
+            chip(row, "Leave the deal", money(deal.leave), false, () => ask({ leave: true }));
+            return;
+        }
+        if (own) {
+            const until = debut ? "until " + debut : "until yours is ready", done = raceWith && raceWith === at.supplier;
+            say(done ? "Racing with " + raceWith + " " + until : "Who do you race with " + until + "?", done ? CREAM : CYAN);
+            if (byHand) add("Click " + byHand + "'s card above to finish.", "#fe4767");
+            else if (deal && debut === deal.season + 1) add("A one-year deal costs " + money(deal.short) + " extra.");
+            else if (!done && at.supplier) add("If you don't pick, it's " + at.supplier + ".");
+            const row = box(side, { width: "100%" });
+            for (const name of at.suppliers) chip(row, name, "", done && name === raceWith, () => useSupplier(name));
+        } else {
+            say("How long do you sign with " + (at.supplier || "your supplier") + "?", CYAN);
+            const row = box(side, { width: "100%" });
+            for (const o of deal.options) chip(row, o.years + " years", "Until the end of " + o.until, o.years === (deal.years || deal.usual), () => ask({ years: o.years }));
+        }
+        if (data.leaving) remove(line, () => ask({ leave: false }), "Keep the old deal");
     }
 
     // Picks a supplier the way the player would, by clicking its card, so the game itself makes the change
+    function clickCard(name) {
+        const card = Array.prototype.filter.call(document.querySelectorAll(".SupplierButton_root"), (b) => nameOf(b) === name)[0];
+        if (!card || card.classList.contains("ticked")) return;
+        byUs = true;
+        try { for (const kind of ["mouseover", "mousedown", "mouseup", "click"]) (card.querySelector(".SupplierButton_manufacturerNameBox") || card).dispatchEvent(new MouseEvent(kind, { bubbles: true, cancelable: true, view: window })); } finally { byUs = false; }
+        // The game ticks the card when it next draws it, so hide that on the same frame instead of letting it flash
+        const end = Date.now() + 1000;
+        const hide = () => { if (data && data.chosen && !data.mine) oneTick(true); if (Date.now() < end) requestAnimationFrame(hide); };
+        hide();
+    }
+
     function useSupplier(name) {
-        const now = () => Array.prototype.filter.call(document.querySelectorAll(".SupplierButton_root"), (b) => nameOf(b) === name)[0];
-        const card = now();
-        if (!card) return;
         byHand = "";
         raceWith = name;
-        if (!card.classList.contains("ticked")) {
-            byUs = true;
-            try { for (const kind of ["mouseover", "mousedown", "mouseup", "click"]) (card.querySelector(".SupplierButton_manufacturerNameBox") || card).dispatchEvent(new MouseEvent(kind, { bubbles: true, cancelable: true, view: window })); } finally { byUs = false; }
-            // The game ticks the card when it next draws it, so hide that on the same frame instead of letting it flash
-            const end = Date.now() + 1000;
-            const hide = () => { if (data && data.chosen && !data.mine) oneTick(true); if (Date.now() < end) requestAnimationFrame(hide); };
-            hide();
-            setTimeout(() => { const after = now(); if (raceWith === name && after && !after.classList.contains("ticked")) { byHand = name; draw(); } }, 700);
-        }
+        clickCard(name);
+        setTimeout(() => { const at = measure(); if (raceWith === name && at && at.supplier !== name) { byHand = name; draw(); } }, 700);
         draw();
     }
 
     function pick(on, partner) {
-        open = false;
+        open = refused = false;
         byHand = "";
         if (!on || !data.chosen) raceWith = "";  // a new choice, so ask again
         data.chosen = on ? { partner: partner } : null;  // shown at once; the panel's answer follows
@@ -189,11 +213,11 @@
         press(node, action);
     }
 
-    function chip(parent, text, under, chosen, action) {
+    function chip(parent, text, under, chosen, action, inLine) {
         const look = (hover) => ({ backgroundColor: chosen ? CREAM : hover ? "#4a4c68" : "#2f3044", color: chosen ? DARK : CREAM });
-        const node = box(parent, Object.assign({ flex: "1 1 0", minWidth: "0", flexDirection: "column", padding: "0.3rem 0.7rem", marginRight: "0.4rem", borderRadius: "0.33rem", pointerEvents: "auto" }, look(false)));
-        box(node, { fontSize: "1.05rem", fontWeight: "bold", whiteSpace: "nowrap" }, text);
-        if (under) box(node, { fontSize: "0.85rem", opacity: "0.75", whiteSpace: "nowrap" }, under);
+        const node = box(parent, Object.assign({ flex: "1 1 0", minWidth: "0", flexDirection: "column", padding: "0.3rem 0.7rem", marginRight: "0.4rem", borderRadius: "0.33rem", pointerEvents: "auto" }, look(false), inLine ? { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: "0.15rem 0.4rem", marginBottom: "0.3rem" } : {}));
+        box(node, { fontSize: inLine ? "0.9rem" : "1.05rem", fontWeight: "bold", whiteSpace: "nowrap" }, text);
+        if (under) box(node, { fontSize: inLine ? "0.8rem" : "0.85rem", opacity: "0.75", whiteSpace: "nowrap" }, under);
         const paint = (style) => { for (const key in style) node.style[key] = style[key]; };
         node.addEventListener("mouseenter", () => paint(look(true)));
         node.addEventListener("mouseleave", () => paint(look(false)));
@@ -208,6 +232,7 @@
     // Redrawing replaces the card under the mouse, and a click is lost if its card goes between the press and the release
     document.addEventListener("mousedown", () => { pressed = Date.now(); }, true);
     document.addEventListener("mouseup", () => { pressed = 0; }, true);
+    for (const kind of ["mousedown", "mouseup", "click"]) document.addEventListener(kind, onSupplier, true);
     const soon = () => setTimeout(draw, 30);
 
     function draw() {
@@ -215,16 +240,16 @@
         const at = measure();
         if (!at) return;
         oneTick(Boolean(data && !data.mine && data.chosen));
-        const look = JSON.stringify([at, data, problem, open, over, raceWith, byHand]);
+        const look = JSON.stringify([at, data, problem, open, over, raceWith, byHand, refused]);
         if (look === drawn) return;  // nothing new, so leave what's under the mouse alone
         drawn = look;
         while (holder.firstChild) holder.removeChild(holder.firstChild);
-        const info = box(holder, { position: "absolute", left: at.left + "px", top: at.below + "px", width: Math.max(300, at.end - at.left - 20) + "px", flexDirection: "column", alignItems: "flex-start",
-            borderLeft: "0.12rem solid rgba(248, 244, 240, 0.5)", paddingLeft: "1.1rem" });
-        const note = (text, style) => words(info, text, Object.assign({ marginBottom: "0.2rem" }, style));
+        const info = box(holder, { position: "absolute", left: at.left + "px", top: at.below + "px", width: (START ? Math.max(300, at.end - at.left - 20) : at.width) + "px", flexDirection: "column", alignItems: "flex-start",
+            borderLeft: "0.12rem solid rgba(248, 244, 240, 0.5)", paddingLeft: START ? "1.1rem" : "0.8rem" });
+        const note = (text, style) => words(info, text, Object.assign({ marginBottom: "0.2rem" }, START ? {} : { fontSize: "1rem", whiteSpace: "normal" }, style));
         const head = (text) => {
             const line = box(info, { alignItems: "center", marginBottom: "0.2rem" });
-            title(line, text, { color: DIM, fontSize: "1.1rem", fontWeight: "normal" });
+            title(line, text, { color: DIM, fontSize: START ? "1.1rem" : "0.95rem", fontWeight: "normal" });
             return line;
         };
         if (problem) note(problem, { color: "#fe4767" });
@@ -232,52 +257,75 @@
 
         if (data.mine) {  // already being built: nothing to choose
             head(data.mine.name);
-            note("Your own engine is in development" + (data.mine.debut ? " and races in " + data.mine.debut + "." : "."));
-            note("Factory paid: " + money(data.mine.paid) + " of " + money(data.mine.total) + ". Pick who you race with until then.");
+            note("In development" + (data.mine.debut ? ", races in " + data.mine.debut + "." : "."));
+            note("Factory paid: " + money(data.mine.paid) + " of " + money(data.mine.total) + ".");
+            supplierPanel(at);
             return;
         }
-        if (data.cant_start) { note(data.cant_start + "."); return; }
+        if (data.cant_start) { note(data.cant_start + "."); supplierPanel(at); return; }
 
         const chosen = data.chosen, alone = Boolean(chosen && !chosen.partner), partner = chosen && chosen.partner;
         card(at, at.tops[0], "alone", "Create your own", alone ? "In development" : money(data.costs.alone.upfront + data.costs.alone.rest), alone, () => { if (!alone) pick(true, null); });
         card(at, at.tops[1], "partner", partner || "Partner", partner ? "In development" : money(data.costs.partner.upfront + data.costs.partner.rest), Boolean(partner), () => { if (!partner) { open = !open; draw(); } });
 
+        supplierPanel(at);
         const late = data.seasons === 1 ? " That's a late start, so expect to begin behind." : "";
-        const meanwhile = raceWith && raceWith === at.supplier ? "Until then you race with " + raceWith + "." : "You still need a supplier until then.";
-        if (chosen) askSupplier(at);
+        const meanwhile = signedWith(at) || raceWith && raceWith === at.supplier ? "Until then you race with " + (signedWith(at) || raceWith) + "." : "You still need a supplier until then.";
+        // The game shows what suppliers cost on the right during a career, so there's only room for a few short lines
+        const facts = (what, price) => {
+            if (START) { note(what + " " + time() + late); note(costs(price) + " " + meanwhile); return; }
+            note(what);
+            note(data.debut ? "Races in " + data.debut + (data.seasons === 1 ? ", a late start." : ". " + data.seasons + " seasons to build it.") : "Races at the next overhaul.");
+            note(money(price.upfront) + " now, " + money(price.rest) + " more by then.");
+        };
         const showing = open || over === "partner" ? "partner" : over === "alone" || alone ? "alone" : partner ? "partner" : "";
         let line;
         if (showing === "alone") {
             line = head(data.alone.engine);
-            note("Your own engine, heritage " + data.alone.heritage + ". " + time() + late);
-            note(costs(data.costs.alone) + " " + meanwhile);
+            facts(START ? "Your own engine, heritage " + data.alone.heritage + "." : "Heritage " + data.alone.heritage + ", all your own.", data.costs.alone);
         } else if (showing === "partner") {
             const with_ = data.partners.filter((p) => p.name === partner)[0];
             line = head(with_ ? with_.engine : "Build it with a carmaker");
-            note(with_ ? "Heritage " + with_.heritage + ". " + with_.name + " pays " + money(with_.pays) + " a year towards projects." : "They pay part of it and bring their racing history.");
-            note(time() + late);
-            note(costs(data.costs.partner) + " " + meanwhile);
+            facts(with_ ? "Heritage " + with_.heritage + ". " + (START ? with_.name + " pays " + money(with_.pays) + " a year towards projects." : "Pays " + money(with_.pays) + " a year.") : "They pay part of it" + (START ? " and bring their racing history." : "."), data.costs.partner);
         } else {
             head("Your own engine");
-            note("Build one next to the supplier you race with. " + time() + late);
+            note(START ? "Build one next to the supplier you race with. " + time() + late : "Build one next to your supplier.");
         }
         if ((showing === "alone" && alone) || (showing === "partner" && partner)) remove(line, () => pick(false, null));
         if (open || partner) {
-            const line = box(info, { marginTop: "0.4rem", width: "100%" });
-            for (const p of data.partners) chip(line, p.name, "Heritage " + p.heritage + "  \u00b7  " + money(p.pays) + " a year", p.name === partner, () => { if (p.name !== partner) pick(true, p.name); });
+            const choose = (p) => () => { if (p.name !== partner) pick(true, p.name); };
+            for (let n = 0; n < data.partners.length; n += START ? 4 : 2) {
+                const row = box(info, { marginTop: n ? "0" : "0.3rem", width: "100%" });
+                for (const p of data.partners.slice(n, n + (START ? 4 : 2))) {
+                    chip(row, p.name, START ? "Heritage " + p.heritage + "  \u00b7  " + money(p.pays) + " a year" : money(p.pays), p.name === partner, choose(p), !START);
+                }
+            }
         }
     }
 
-    // Clicking any of the game's suppliers picks that one instead of an engine of your own
-    document.addEventListener("click", (e) => {
-        if (byUs || !holder || !data || data.mine || !data.chosen) return;
-        for (const card of document.querySelectorAll(".SupplierButton_root")) {
-            if (!card.contains(e.target)) continue;
-            if (byHand && byHand === nameOf(card)) { byHand = ""; return; }
-            pick(false, null);
+    // Clicking any of the game's suppliers picks that one instead of an engine of your own. While you're signed with one, the others can't be.
+    function onSupplier(e) {
+        if (byUs || !holder || !data) return;
+        const card = Array.prototype.filter.call(document.querySelectorAll(".SupplierButton_root"), (b) => b.contains(e.target))[0], at = card && measure();
+        if (!at) return;
+        const name = nameOf(card), held = signedWith(at);
+        if (held && name !== held) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.type === "click") { refused = true; draw(); }
             return;
         }
-    }, true);
+        if (e.type !== "click" || data.mine || !data.chosen) return;
+        if (byHand === name) { byHand = ""; return; }
+        pick(false, null);
+    }
+
+    // The game opens this screen every winter, so put it on the supplier you're signed with. Note the usual length until another is picked.
+    function followDeal(at) {
+        const held = signedWith(at);
+        if (held && at.supplier !== held && Date.now() - fixed > 2000) { fixed = Date.now(); clickCard(held); }
+        if (data.deal && !data.deal.locked && !data.deal.years && !toldYears && !asking) { toldYears = true; ask({ years: data.deal.usual }); }
+    }
 
     function look() {
         const at = document.body && measure();
@@ -288,7 +336,7 @@
             holder = null;
             oneTick(false);
             data = null;
-            open = false;
+            open = refused = toldYears = false;
             over = problem = drawn = "";
             return;
         }
@@ -297,6 +345,7 @@
             holder.setAttribute("data-f1mod", "cards");
             ask(null);
         } else if (Date.now() - asked > ASK_EVERY && !asking) ask(null);
+        if (data) followDeal(at);
         draw();
     }
 

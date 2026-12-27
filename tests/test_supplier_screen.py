@@ -7,12 +7,12 @@ from pathlib import Path
 from unittest import mock
 
 import f1mod.panel as panel
-from f1mod import Save, development, programme, projects
+from f1mod import Save, contracts, development, programme, projects
 from f1mod.panel import apply_changes, autopilot, create_app, list_saves
 from f1mod.queries import career_id
 from test_lineup import grid
 from test_panel import form_values
-from test_projects import as_save
+from test_projects import as_save, serial
 
 M = 1_000_000
 
@@ -150,8 +150,40 @@ class SupplierScreenTests(unittest.TestCase):
         self.assertIsNone(self.pick(on=False, page="career")["chosen"])
         self.assertEqual(self.choices.waiting(self.career), [])  # its project went with it
 
+    def deal(self, page="career", **what):
+        return self.client.post("/ingame/supplier", json={"page": page, **what}).get_json()
+
+    def test_a_deal_picked_before_the_career_starts_goes_into_it(self):
+        self.assertEqual([o["years"] for o in self.screen()["deal"]["options"]], [2, 3, 4, 5])
+        self.assertEqual(self.deal("start", years=4)["deal"]["years"], 4)
+        self.new_career()
+        self.close_game()
+        self.assertEqual({k: v for k, v in self.read(contracts.deal).items() if k != "maker_id"}, {"maker": "Mercedes", "first": 2024, "last": 2027})
+        self.assertIsNone(self.screen()["deal"]["years"])  # only for that one career
+
+    def test_a_deal_can_be_left_and_kept_after_all_in_the_winter(self):
+        con = grid(player=6, races=2)
+        projects.apply_choices(con, [{"kind": "deal", "years": 3, "season": 2024}])
+        projects.advance(con, 1)
+        con.execute("CREATE TABLE IF NOT EXISTS Save_Weekend (ID INTEGER)")
+        con.execute("UPDATE Races SET State = 2")
+        con.execute("UPDATE Player_State SET Day = ?", (serial(2024, 12, 31),))
+        con.commit()
+        (self.saves / "autosave.sav").write_bytes(as_save(con))
+        con.close()
+        shown = self.screen("career")["deal"]
+        self.assertEqual((shown["locked"], shown["maker"], shown["last"], shown["season"], shown["leave"]), (True, "Mercedes", 2026, 2025, 20 * M))
+        self.assertIn("signed with Mercedes", self.deal(years=5)["problem"])
+        self.assertTrue(self.screen("career")["deal"]["locked"])
+        left = self.deal(leave=True)
+        self.assertEqual((left["deal"]["locked"], left["leaving"]), (False, True))
+        self.assertEqual(self.deal(years=5)["deal"]["years"], 5)
+        self.assertIn("Leave your engine supplier", self.client.get("/s/autosave/engine").get_data(as_text=True))
+        self.assertTrue(self.deal(leave=False)["deal"]["locked"])
+        self.assertIn("Leave after 2024 for $20", self.client.get("/s/autosave/engine").get_data(as_text=True))
+
     def test_nonsense_and_websites_are_refused(self):
-        for bad in ({"on": True, "partner": "Audi"}, {"partner": None}, [1]):
+        for bad in ({"years": 1}, {"years": 6, "page": "start"}, {"leave": 1}, {"on": True, "partner": "Audi"}, {"partner": None}, [1]):
             self.assertEqual(self.client.post("/ingame/supplier", json=bad).status_code, 400)
         self.assertEqual(self.client.post("/ingame/supplier", json={"on": True}, headers={"Origin": "https://example.com"}).status_code, 403)
 

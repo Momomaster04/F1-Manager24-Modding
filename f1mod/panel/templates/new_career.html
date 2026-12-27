@@ -10,6 +10,8 @@
   <h2>Your engine</h2>
   <p>It starts when the career does and races in <strong>{{ data.debut }}</strong>, so there are {{ data.seasons }} seasons to build it. You still pick a supplier to race with until then.</p>
   {% with field = 'engine', alone = 'alone', without = true, picked = (data.chosen.partner or 'alone') if data.chosen else '' %}{% include "_offers.html" %}{% endwith %}
+  <label class="field" style="max-width: 640px"><span>Supplier deal <small class="muted">with an engine of your own, it runs until that's ready</small></span>
+    <select name="years">{% for o in data.deal.options %}<option value="{{ o.years }}" {{ 'selected' if o.years == (data.deal.years or data.deal.usual) }}>{{ o.years }} seasons, until the end of {{ o.until }}</option>{% endfor %}</select></label>
   <label class="field" style="max-width: 640px"><span>Name <small class="muted">leave empty to use your team's name</small></span><input type="text" name="name" maxlength="20" value="{{ data.name }}"></label>
 </section>
 <section class="card contract">

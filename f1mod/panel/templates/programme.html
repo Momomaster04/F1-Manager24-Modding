@@ -45,6 +45,28 @@
 </section>
 {% endif %}
 
+{% if data.deal %}
+{% set deal = data.deal %}
+<section class="card contract">
+  <h2>Engine supplier</h2>
+  {% if deal.maker and deal.first <= data.season %}
+  <p>Signed with <strong>{{ deal.maker }}</strong> until the end of <strong>{{ deal.last }}</strong>{% if mine and mine.debut == deal.last + 1 %}, when your own engine takes over{% endif %}.</p>
+  {% if deal.last > data.season %}
+  <form method="post" action="{{ url_for('supplier_deal_saved', slot=slot) }}" onsubmit='return confirm({{ ("Leave " ~ deal.maker ~ " after " ~ data.season ~ "?") | tojson }})'>
+    <input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="leave" value="1">
+    <button class="btn">Leave after {{ data.season }} for {{ deal.leave | money }}</button>
+  </form>
+  {% endif %}
+  {% else %}<p>No deal for {{ deal.season }} yet. You pick the supplier in the game, before the season starts.</p>{% endif %}
+  {% if not deal.locked %}
+  <form method="post" action="{{ url_for('supplier_deal_saved', slot=slot) }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <p class="field"><select name="years" aria-label="How long to sign for">{% for o in deal.options %}<option value="{{ o.years }}" {{ 'selected' if o.years == (deal.years or deal.usual) }}>{{ o.years }} seasons, until the end of {{ o.until }}</option>{% endfor %}</select><button class="btn">Sign from {{ deal.season }}</button></p>
+  </form>
+  {% endif %}
+  <p class="muted">The game still shows its supplier screen every winter, but your supplier stays the same until the deal ends. The other teams have deals too.</p>
+</section>
+{% endif %}
 {% if data.own_name %}
 <section class="card contract">
   <h2>Name</h2>

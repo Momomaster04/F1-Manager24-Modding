@@ -181,6 +181,7 @@ def debut(con: sqlite3.Connection, season: int) -> list[dict]:
         _own_engine(con, maker_id, team_id)
         _remember(con, maker_id, name, team_id, start)
 
+    from . import contracts  # it needs this file too
     changes = ["Red Bull now make their own engine with Ford", "Honda move to Aston Martin", "Audi arrive with Sauber"]
     if _current_season(con) == SEASON:  # later on, the teams have moved on by themselves
         player = con.execute("SELECT TeamID FROM Player").fetchone()[0]
@@ -188,6 +189,7 @@ def debut(con: sqlite3.Connection, season: int) -> list[dict]:
         for team_id, name in SUPPLIERS.items():
             if team_id != player and name in numbers:
                 set_supplier(con, team_id, numbers[name])
+                contracts.real_deal(con, team_id, numbers[name])
         changes.append("Mercedes supply McLaren and Williams, Ferrari supply Haas and Red Bull Ford supply Racing Bulls"
                        + (", except for your team, which keeps the engine you chose" if player in SUPPLIERS else ""))
     _set(con, "done")
