@@ -9,6 +9,10 @@ part, a stat, or one stat of one part; the most exact one counts. A design for n
 That fits every design in three careers with three different rules, and one of them shows the game follows edited numbers.
 Designs that were started before a choice was carried out still have the old rule in them, so they're worked out again.
 
+The two changes in a vote always come from the game's list of pairs (every vote in our careers did), so choosing them means
+filling that list with the FIA's pair. Votes have alternated: small changes in 2024, big in 2025, small in 2026. Only pairs
+of the chosen size are filled in, so the game always finds one of the size it's looking for.
+
 A choice is kept in our own tables and carried out once the game has held its vote, because until then there's nothing to
 change. It can be changed, or handed back to the teams, until the season it's for begins.
 """
@@ -30,6 +34,7 @@ ANY = -1  # every part, or every stat
 NO_CHANGE = 0
 STAND_IN = 17  # the game needs a change to have passed, so "no change" is its smallest one with nothing lost
 LOSS_LIMITS = (0, 95)  # percent
+PAIRS = "Regulations_ChangeGroups_VotingPairs"
 NAMES = {1: "Airflow", 14: "Cooling and tyres", 4: "Whole car", 17: "Whole car, tiny", 32: "Downforce, fast corners", 33: "Downforce, slow corners",
          34: "Sidepods and body", 35: "Body and sidepods", 36: "Wings, fast corners", 37: "Wings, slow corners",
          2: "Whole car", 15: "Whole car, all-new", 28: "Downforce and drag", 29: "Downforce and airflow", 30: "Top speed", 31: "Top speed and corners",
@@ -51,6 +56,10 @@ def _tables(con: sqlite3.Connection) -> None:
         con.execute("CREATE TABLE F1Mod_CarRuleDefaults (GroupID INTEGER, PartType INTEGER, PartStat INTEGER, Loss REAL, PRIMARY KEY (GroupID, PartType, PartStat))")
         for group, losses in _in_the_save(con).items():
             con.executemany("INSERT INTO F1Mod_CarRuleDefaults VALUES (?, ?, ?, ?)", [(group, p, s, v) for (p, s), v in losses.items()])
+    con.execute("CREATE TABLE IF NOT EXISTS F1Mod_CarVotes (Season INTEGER PRIMARY KEY, Group1 INTEGER, Group2 INTEGER)")
+    con.execute("CREATE TABLE IF NOT EXISTS F1Mod_CarVoteLosses (Season INTEGER, GroupID INTEGER, PartType INTEGER, PartStat INTEGER, Loss REAL, PRIMARY KEY (Season, GroupID, PartType, PartStat))")
+    if _has_table(con, PAIRS) and not _has_table(con, "F1Mod_CarVotePairs"):
+        con.execute(f"CREATE TABLE F1Mod_CarVotePairs AS SELECT VotePairID, ChangeGroup1, ChangeGroup2, DescriptionLocKey FROM {PAIRS}")
 
 
 # ---- the game's numbers ----
@@ -96,9 +105,17 @@ def _row(con: sqlite3.Connection, season: int) -> tuple[int, int | None] | None:
     return con.execute("SELECT GroupID, Voted FROM F1Mod_CarRules WHERE Season = ?", (season,)).fetchone() if _has_table(con, "F1Mod_CarRules") else None
 
 
+def _on_the_ballot(con: sqlite3.Connection, season: int, group: int) -> Losses:
+    """What a change costs in a season's vote: the game's numbers, or the FIA's if it put the change to the vote with its own."""
+    losses = dict(_defaults(con)[group])
+    if _has_table(con, "F1Mod_CarVoteLosses"):
+        losses |= {(p, s): v for p, s, v in con.execute("SELECT PartType, PartStat, Loss FROM F1Mod_CarVoteLosses WHERE Season = ? AND GroupID = ?", (season, group)) if (p, s) in losses}
+    return losses
+
+
 def _losses(con: sqlite3.Connection, season: int, group: int) -> Losses:
     """What a season's chosen change costs, with the FIA's own numbers in it."""
-    losses = dict(_defaults(con)[STAND_IN if group == NO_CHANGE else group])
+    losses = _on_the_ballot(con, season, STAND_IN if group == NO_CHANGE else group)
     if group == NO_CHANGE:
         return {k: 0.0 for k in losses}
     row = _row(con, season)
@@ -113,6 +130,19 @@ def name(con: sqlite3.Connection, group: int) -> str:
     kind = "big" if groups(con).get(group) == BIG else "small"
     text = NAMES.get(group) or group_label(con.execute("SELECT LocKey FROM Regulations_ChangeGroups WHERE GroupID = ?", (group,)).fetchone()[0])
     return f"{text} ({kind} change)"
+
+
+def _own_numbers(losses: dict[tuple[int, int], float] | None, usual: Losses) -> Losses:
+    """The percentages that differ from the usual ones, as shares. Checks them all."""
+    own = {}
+    for key, percent in (losses or {}).items():
+        if key not in usual:
+            raise ValueError("that change has nothing to do with that part")
+        if not LOSS_LIMITS[0] <= percent <= LOSS_LIMITS[1]:
+            raise ValueError(f"{_label(key, usual)} must be between {LOSS_LIMITS[0]}% and {LOSS_LIMITS[1]}% (got {percent:g}%)")
+        if abs(percent / 100 - usual[key]) > 1e-6:
+            own[key] = percent / 100
+    return own
 
 
 def choose(con: sqlite3.Connection, season: int, group: int | None, losses: dict[tuple[int, int], float] | None = None) -> list[str]:
@@ -134,14 +164,7 @@ def choose(con: sqlite3.Connection, season: int, group: int | None, losses: dict
             con.execute("UPDATE F1Mod_CarRules SET GroupID = Voted WHERE Season = ?", (season,))
         con.execute("DELETE FROM F1Mod_CarRuleLosses WHERE Season = ?", (season,))
         return [f"{season} car rules: left to the teams' vote"]
-    usual, own = _defaults(con)[STAND_IN if group == NO_CHANGE else group], {}
-    for key, percent in (losses or {}).items() if group != NO_CHANGE else ():
-        if key not in usual:
-            raise ValueError("that change has nothing to do with that part")
-        if not LOSS_LIMITS[0] <= percent <= LOSS_LIMITS[1]:
-            raise ValueError(f"{_label(key, usual)} must be between {LOSS_LIMITS[0]}% and {LOSS_LIMITS[1]}% (got {percent:g}%)")
-        if abs(percent / 100 - usual[key]) > 1e-6:
-            own[key] = percent / 100
+    own = _own_numbers(losses, _on_the_ballot(con, season, group)) if group != NO_CHANGE else {}
     old = (before[0], _losses(con, season, before[0])) if before else None
     con.execute("INSERT INTO F1Mod_CarRules VALUES (?, ?, NULL) ON CONFLICT (Season) DO UPDATE SET GroupID = excluded.GroupID", (season, group))
     con.execute("DELETE FROM F1Mod_CarRuleLosses WHERE Season = ?", (season,))
@@ -152,15 +175,106 @@ def choose(con: sqlite3.Connection, season: int, group: int | None, losses: dict
     return [f"{season} car rules: {name(con, group)}" + (f". Lost: {', '.join(f'{_small(_label(k, now))} {v:.0%}' for k, v in now.items())}" if group != NO_CHANGE else "")]
 
 
+# ---- what goes to the vote ----
+
+def next_vote(con: sqlite3.Connection) -> int:
+    """The season the next vote that hasn't been held yet is for."""
+    season = _current_season(con) + 1
+    return season + 1 if _vote(con, season) or _missed(con, season) else season
+
+
+def ballot(con: sqlite3.Connection, season: int) -> tuple[int, int] | None:
+    """The two changes the FIA puts to a season's vote."""
+    return con.execute("SELECT Group1, Group2 FROM F1Mod_CarVotes WHERE Season = ?", (season,)).fetchone() if _has_table(con, "F1Mod_CarVotes") else None
+
+
+def put_to_vote(con: sqlite3.Connection, season: int, pair: list[int] | None, losses: dict[int, dict[tuple[int, int], float]] | None = None) -> list[str]:
+    """Choose the two changes the teams vote on, with the percentages lost if they're not the usual ones. None leaves it to the game."""
+    if season != next_vote(con):
+        raise ValueError(f"the teams have already voted on {season}" if season < next_vote(con) else "only the next vote can be chosen")
+    kinds = groups(con)
+    if pair is not None:
+        if len(pair) != 2 or pair[0] == pair[1]:
+            raise ValueError("a vote needs two different changes")
+        if any(g not in kinds for g in pair):
+            raise ValueError("those aren't car rules the teams can vote on")
+        if kinds[pair[0]] != kinds[pair[1]]:
+            raise ValueError("both changes in a vote have to be small, or both big")
+    _tables(con)
+    if not _has_table(con, PAIRS):
+        raise ValueError("this career has no votes to change")
+    old = (ballot(con, season), {g: _on_the_ballot(con, season, g) for g in pair or ()})
+    own = {g: _own_numbers((losses or {}).get(g), _defaults(con)[g]) for g in pair or ()}
+    con.execute("DELETE FROM F1Mod_CarVotes WHERE Season = ?", (season,))
+    con.execute("DELETE FROM F1Mod_CarVoteLosses WHERE Season = ?", (season,))
+    if pair is None:
+        return [f"{season} vote: left to the game"] if old[0] else []
+    con.execute("INSERT INTO F1Mod_CarVotes VALUES (?, ?, ?)", (season, *pair))
+    con.executemany("INSERT INTO F1Mod_CarVoteLosses VALUES (?, ?, ?, ?, ?)", [(season, g, *k, v) for g, numbers in own.items() for k, v in numbers.items()])
+    if old == (tuple(pair), {g: _on_the_ballot(con, season, g) for g in pair}):
+        return []
+    return [f"{season} vote: {NAMES.get(pair[0]) or name(con, pair[0])} or {NAMES.get(pair[1]) or name(con, pair[1])}"]
+
+
+def _wanted_pairs(con: sqlite3.Connection) -> list[tuple]:
+    """The game's list of pairs, as it should be now."""
+    if not _has_table(con, "F1Mod_CarVotePairs"):
+        return []
+    rows, kinds, pair = con.execute("SELECT VotePairID, ChangeGroup1, ChangeGroup2, DescriptionLocKey FROM F1Mod_CarVotePairs").fetchall(), groups(con), ballot(con, next_vote(con))
+    if not pair:
+        return rows
+    same = [r for r in rows if set(r[1:3]) == set(pair)] or [r for r in rows if pair[0] in r[1:3]]  # whose text fits best
+    text = same[0][3] if same else next(r[3] for r in rows if kinds.get(r[1]) == kinds[pair[0]])
+    return [(r[0], *pair, text) if kinds.get(r[1]) == kinds[pair[0]] and r[2] is not None else r for r in rows]
+
+
+def _open_vote(con: sqlite3.Connection) -> tuple[int, dict[int, int], dict[int, int]] | None:
+    """(proposal, {change now in it: the FIA's}, states) of a vote that has started with other changes than the FIA's."""
+    season = _current_season(con) + 1
+    found, pair = _proposal(con, season), ballot(con, season)
+    if not found or not pair or _vote(con, season) or set(found[1]) == set(pair) or len(found[1]) != 2:
+        return None
+    return found[0], dict(zip(found[1], pair)), found[1]
+
+
+def _ballot_due(con: sqlite3.Connection) -> bool:
+    wanted = _wanted_pairs(con)
+    return bool(wanted) and (set(wanted) != set(con.execute(f"SELECT VotePairID, ChangeGroup1, ChangeGroup2, DescriptionLocKey FROM {PAIRS}")) or _open_vote(con) is not None)
+
+
+def _set_ballot(con: sqlite3.Connection) -> list[str]:
+    """Make the game's list of pairs, and a vote that's already open, follow the FIA's choice."""
+    if not _ballot_due(con):
+        return []
+    con.executemany(f"UPDATE {PAIRS} SET ChangeGroup1 = ?, ChangeGroup2 = ?, DescriptionLocKey = ? WHERE VotePairID = ?", [(a, b, text, i) for i, a, b, text in _wanted_pairs(con)])
+    season, started = next_vote(con), _open_vote(con)
+    if started:
+        proposal, becomes, states = started
+        con.execute("DELETE FROM Regulations_Proposals_ChangeGroups WHERE ProposalID = ?", (proposal,))
+        con.executemany("INSERT INTO Regulations_Proposals_ChangeGroups (ProposalID, GroupID, State) VALUES (?, ?, ?)", [(proposal, becomes[g], s) for g, s in states.items()])
+        con.execute("UPDATE Regulations_Proposals SET ChangeType = ? WHERE ProposalID = ?", (groups(con)[next(iter(becomes.values()))], proposal))
+        if _has_table(con, "Regulations_TeamVotes"):
+            (a, x), (b, y) = becomes.items()
+            con.execute("UPDATE Regulations_TeamVotes SET GroupID = CASE GroupID WHEN ? THEN ? WHEN ? THEN ? ELSE GroupID END WHERE ProposalID = ?", (a, x, b, y, proposal))
+        return [f"The {season} vote that's open now is between your two changes"]
+    return [f"The teams will vote on your two changes for {season}"] if ballot(con, season) else []
+
+
 # ---- carrying it out ----
 
-def _vote(con: sqlite3.Connection, season: int) -> tuple[int, dict[int, int]] | None:
-    """(proposal, {change: state}) of a season's technical vote, once it has been held."""
+def _proposal(con: sqlite3.Connection, season: int) -> tuple[int, dict[int, int]] | None:
+    """(proposal, {change: state}) of a season's technical vote, open or held."""
     if not _has_table(con, "Regulations_Proposals"):
         return None
     row = con.execute("SELECT ProposalID FROM Regulations_Proposals WHERE TargetSeason = ? AND ChangeType IN (?, ?) ORDER BY ProposalID DESC LIMIT 1", (season, SMALL, BIG)).fetchone()
     states = dict(con.execute("SELECT GroupID, State FROM Regulations_Proposals_ChangeGroups WHERE ProposalID = ? ORDER BY GroupID", row)) if row else {}
-    return (row[0], states) if states and all(s in (PASSED, REJECTED) for s in states.values()) else None
+    return (row[0], states) if states else None
+
+
+def _vote(con: sqlite3.Connection, season: int) -> tuple[int, dict[int, int]] | None:
+    """The same, but only once it has been held."""
+    found = _proposal(con, season)
+    return found if found and all(s in (PASSED, REJECTED) for s in found[1].values()) else None
 
 
 def _missed(con: sqlite3.Connection, season: int) -> bool:
@@ -176,6 +290,8 @@ def _winner(states: dict[int, int]) -> int:
 def _wanted_numbers(con: sqlite3.Connection, season: int) -> dict[int, Losses]:
     """What every change should cost: the game's own numbers, except for the change that was chosen, once it counts."""
     wanted, row = _defaults(con), _row(con, season)
+    for group in ballot(con, season) or ():
+        wanted[group] = _on_the_ballot(con, season, group)
     if row and _vote(con, season):
         wanted[STAND_IN if row[0] == NO_CHANGE else row[0]] = _losses(con, season, row[0])
     return wanted
@@ -187,6 +303,8 @@ def due(con: sqlite3.Connection) -> bool:
         return False
     season = _current_season(con) + 1
     row, vote = _row(con, season), _vote(con, season)
+    if _ballot_due(con):
+        return True
     if row and vote and vote[1].get(STAND_IN if row[0] == NO_CHANGE else row[0]) != PASSED:
         return True
     now = _in_the_save(con)
@@ -197,12 +315,14 @@ def carry_out(con: sqlite3.Connection) -> list[dict]:
     """Make the save follow the FIA's choice. Returns what to report."""
     if not due(con):
         return []
+    told = _set_ballot(con)
+    told = [{"heading": "Car rules", "changes": told}] if told else []
     season = _current_season(con) + 1
     row, vote = _row(con, season), _vote(con, season)
     for group, losses in _wanted_numbers(con, season).items():
         _put(con, group, losses)
     if not row or not vote:
-        return []
+        return told
     proposal, states = vote
     chosen, winner = STAND_IN if row[0] == NO_CHANGE else row[0], _winner(states)
     if row[1] is None:
@@ -215,7 +335,7 @@ def carry_out(con: sqlite3.Connection) -> list[dict]:
     con.execute("UPDATE Regulations_Proposals SET ChangeType = ? WHERE ProposalID = ?", (groups(con)[chosen], proposal))
     count = _rework(con, season, _losses(con, season, row[0]))
     lines = [f"{season}: {name(con, row[0])}"] + ([f"{count} part{'s' if count != 1 else ''} already being designed for {season} now follow{'s' if count == 1 else ''} these rules"] if count else [])
-    return [{"heading": "Car rules", "changes": lines}]
+    return told + [{"heading": "Car rules", "changes": lines}]
 
 
 def _rework(con: sqlite3.Connection, season: int, losses: Losses) -> int:
@@ -264,6 +384,16 @@ def _lines(losses: Losses, usual: Losses) -> list[dict]:
     return [{"part": k[0], "stat": k[1], "label": _label(k, losses), "loss": round(losses[k] * 100, 1), "usual": round(usual[k] * 100, 1)} for k in order]
 
 
+def _vote_view(con: sqlite3.Connection, usual: dict[int, Losses]) -> dict | None:
+    """The next vote, and what the FIA has put to it."""
+    if not _has_table(con, PAIRS):
+        return None
+    season = next_vote(con)
+    pair, kinds, found = ballot(con, season), groups(con), _proposal(con, season)
+    return {"season": season, "year": season - 1, "usually_big": season % 2 == 0, "open": bool(found),
+            "pair": [{"group": g, "name": NAMES.get(g) or name(con, g), "big": kinds[g] == BIG, "lines": _lines(_on_the_ballot(con, season, g), usual[g])} for g in pair] if pair else []}
+
+
 def view(con: sqlite3.Connection) -> dict | None:
     """Next season's car rules, or None for a save without the game's own tables for them."""
     if not all(_has_table(con, t) for t in ("Regulations_Proposals", *(t[0] for t in TABLES))):
@@ -271,10 +401,10 @@ def view(con: sqlite3.Connection) -> dict | None:
     season, usual, kinds = _current_season(con) + 1, _defaults(con), groups(con)
     row, vote = _row(con, season), _vote(con, season)
     voted = (row[1] if row and row[1] is not None else _winner(vote[1])) if vote else None
-    as_voted = not row or row[0] == row[1] and _losses(con, season, row[0]) == usual[row[0]]
+    as_voted = not row or row[0] == row[1] and _losses(con, season, row[0]) == _on_the_ballot(con, season, row[0])
     chosen = None if as_voted else row[0]
     options = [{"group": NO_CHANGE, "name": "No change", "big": False, "lines": []}]
     for group in sorted((g for g in kinds if g in usual), key=lambda g: (kinds[g], list(NAMES).index(g) if g in NAMES else 99, g)):
         options.append({"group": group, "name": NAMES.get(group) or name(con, group), "big": kinds[group] == BIG, "lines": _lines(_losses(con, season, group), usual[group])})
     return {"season": season, "chosen": chosen, "voted": voted, "voted_name": name(con, voted) if voted else None, "held": bool(vote), "missed": _missed(con, season),
-            "shown": chosen if chosen is not None else voted, "options": options, "limits": LOSS_LIMITS}
+            "vote": _vote_view(con, usual), "shown": chosen if chosen is not None else voted, "options": options, "limits": LOSS_LIMITS}

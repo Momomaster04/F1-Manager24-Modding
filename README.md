@@ -1,4 +1,4 @@
-# F1 Manager 24 – Engine Development Mod
+# F1 Manager 24 â€“ Engine Development Mod
 
 A Python tool that adds a living engine system to F1 Manager 24 career mode. Engines develop over time, regulation changes reshuffle the pecking order, and manufacturers come and go.
 
@@ -17,7 +17,7 @@ The game can't run new logic, so the tool works on the save file between session
 
 - The real 2026 engine makers in every new career that starts in 2024: Red Bull make their own engine with Ford, Honda move to Aston Martin and Audi arrive with Sauber. Honda and Audi start a year later than the rest, so they usually begin behind, but they run their own projects under the same rules and can catch up
 - Deleting saves from the panel: a deleted save goes to a bin (`work/deleted-saves`) and can be restored with one click
-- Next season's car rules: overrule the teams' vote with any of the game's 28 technical changes or none at all, and set how much of its knowledge every team loses, part by part. On the panel and in the game. Parts already being designed for next season are worked out again to match
+- Next season's car rules: overrule the teams' vote with any of the game's 28 technical changes or none at all, and set how much of its knowledge every team loses, part by part. Or choose the two changes the teams vote on and let them decide. On the panel and in the game. Parts already being designed for next season are worked out again to match
 - Money and regulation editing from the panel, within the game's own limits: prize money, board payments, cost cap, wind tunnel and CFD hours, points and more
 
 **Built, still being tested in game:**
@@ -60,7 +60,7 @@ The game can't run new logic, so the tool works on the save file between session
 ```
 [Unreal GVAS header]
 u32 compressed size
-u32 database sizes ×3
+u32 database sizes Ã—3
 [zlib data: three SQLite databases back to back]
 ```
 

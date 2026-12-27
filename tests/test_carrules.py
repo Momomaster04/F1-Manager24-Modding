@@ -26,6 +26,8 @@ class CarRuleTests(unittest.TestCase):
             CREATE TABLE Regulations_Technical_TypeReductions (GroupID INTEGER, PartType INTEGER, TypeReduction REAL);
             CREATE TABLE Regulations_Technical_StatReductions (GroupID INTEGER, PartStat INTEGER, StatReduction REAL);
             CREATE TABLE Regulations_Technical_TypeStatComboReductions (GroupID INTEGER, PartType INTEGER, PartStat INTEGER, ComboReduction REAL);
+            CREATE TABLE Regulations_ChangeGroups_VotingPairs (VotePairID INTEGER PRIMARY KEY, ChangeGroup1 INTEGER, ChangeGroup2 INTEGER, DescriptionLocKey TEXT);
+            INSERT INTO Regulations_ChangeGroups_VotingPairs VALUES (1, 36, 17, 'small'), (2, 20, 23, 'body'), (3, 24, 23, 'floor'), (4, 5, NULL, 'money');
             CREATE TABLE Regulations_TeamVotes (ProposalID INTEGER, TeamID INTEGER, GroupID INTEGER);
             CREATE TABLE Parts_TeamExpertise (TeamID INTEGER, PartType INTEGER, PartStat INTEGER, Expertise REAL, NextSeasonExpertise REAL, SeasonStartExpertise REAL);
             CREATE TABLE Parts_Designs (DesignID INTEGER PRIMARY KEY, PartType INTEGER, TeamID INTEGER, DayCreated INTEGER, DayCompleted INTEGER, ValidFrom INTEGER);
@@ -118,6 +120,52 @@ class CarRuleTests(unittest.TestCase):
         self.assertFalse(projects.is_on(self.con))
         self.assertEqual(self.pick(FLOOR)[1], [])
         self.assertFalse(projects.is_on(self.con))
+
+    def pairs(self):
+        return self.con.execute("SELECT ChangeGroup1, ChangeGroup2, DescriptionLocKey FROM Regulations_ChangeGroups_VotingPairs ORDER BY VotePairID").fetchall()
+
+    def ballot(self, pair, season=2027, losses=None):
+        return projects.apply_choices(self.con, [{"kind": projects.BALLOT, "season": season, "pair": pair, "losses": losses, "day": 45873}])
+
+    def test_choosing_what_the_teams_vote_on(self):
+        before = self.pairs()
+        self.assertEqual(self.ballot([FLOOR, 20]), (["2027 vote: Floor or Body", "The teams will vote on your two changes for 2027"], []))
+        self.assertEqual(self.pairs(), [before[0], (FLOOR, 20, "floor"), (FLOOR, 20, "floor"), before[3]])  # small pairs and other votes stay
+        self.assertEqual([o["name"] for o in carrules.view(self.con)["vote"]["pair"]], ["Floor", "Body"])
+        self.assertFalse(carrules.due(self.con))
+        self.ballot(None)
+        self.assertEqual(self.pairs(), before)
+
+    def test_own_numbers_wait_for_their_own_season(self):
+        self.ballot([FLOOR, 20], losses=[[FLOOR, 7, -1, 90]])
+        self.assertEqual(carrules._in_the_save(self.con)[FLOOR][7, carrules.ANY], 0.7)  # 2026 has its own rules first
+        self.con.execute("UPDATE Player_State SET CurrentSeason = 2026, Day = ?", (serial(2026, 1, 10),))
+        carrules.carry_out(self.con)
+        self.assertEqual(carrules._in_the_save(self.con)[FLOOR][7, carrules.ANY], 0.9)
+        before = self.con.execute("SELECT COUNT(*) FROM F1Mod_CarVotePairs WHERE ChangeGroup1 = 24").fetchone()
+        self.con.executescript("INSERT INTO Regulations_Proposals VALUES (7, 1, 46118, 2027); INSERT INTO Regulations_Proposals_ChangeGroups VALUES (7, 24, 1), (7, 20, 2);")
+        self.assertTrue(carrules.due(self.con))  # the vote is over, so the game gets its list back
+        carrules.carry_out(self.con)
+        self.assertEqual(self.pairs()[1], (20, SIDEPODS, "body"))
+        self.assertEqual(before, (1,))
+        self.assertEqual(carrules._in_the_save(self.con)[FLOOR][7, carrules.ANY], 0.9)  # until 2027 starts
+
+    def test_a_vote_thats_already_open(self):
+        self.con.execute("UPDATE Regulations_Proposals_ChangeGroups SET State = 0")
+        self.con.execute("UPDATE Player_State SET Day = ?", (serial(2025, 4, 10),))
+        done, problems = self.ballot([SIDEPODS, FLOOR], 2026)  # one of them was in it already, as the other option
+        self.assertEqual((done[1], problems), ("The 2026 vote that's open now is between your two changes", []))
+        self.assertEqual(self.votes(), {SIDEPODS: 0, FLOOR: 0})
+        self.assertEqual(self.con.execute("SELECT TeamID, GroupID FROM Regulations_TeamVotes ORDER BY TeamID").fetchall(), [(1, FLOOR), (5, SIDEPODS)])
+
+    def test_ballots_that_are_refused(self):
+        for pair, season, why in (([FLOOR, FLOOR], 2027, "two different"), ([FLOOR, WINGS], 2027, "both big"), ([FLOOR, 99], 2027, "aren't car rules"),
+                                  ([FLOOR, 20], 2026, "already voted"), ([FLOOR, 20], 2028, "only the next vote")):
+            self.assertIn(why, self.ballot(pair, season)[1][0])
+        for bad in ([FLOOR], [FLOOR, "20"], 5):
+            with self.assertRaises(ValueError):
+                projects.read_choice(self.con, {"kind": "ballot", "season": 2027, "pair": bad}, 1)
+        self.assertEqual(projects.read_choice(self.con, {"kind": "ballot", "season": 2027, "pair": [FLOOR, 20]}, 1)["label"], "2027 vote: Floor or Body")
 
     def test_from_the_game(self):
         choice = projects.read_choice(self.con, {"kind": "cars", "season": 2026, "group": FLOOR, "losses": [[7, -1, 80]]}, 1)

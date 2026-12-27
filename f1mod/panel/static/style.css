@@ -339,3 +339,5 @@ progress.wide::-moz-progress-bar { background: var(--accent); }
 .rule-lines legend { font-weight: 600; margin-bottom: .6rem; }
 .rule-number { white-space: nowrap; }
 .rule-number input { width: 5rem; }
+.vote-option { margin-bottom: 1rem; }
+.vote-option .rule-lines:empty { display: none; }

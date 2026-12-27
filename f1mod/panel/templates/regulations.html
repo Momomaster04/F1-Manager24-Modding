@@ -11,7 +11,7 @@
   <p>{% if cars.chosen is not none %}You chose these. {% if not cars.held %}They go in once the teams have voted in April.{% endif %}
      {%- elif cars.held %}The teams voted for <strong>{{ cars.voted_name }}</strong>. You can overrule them until {{ cars.season }} starts.
      {%- else %}The teams vote in April. Choose now and your choice wins, whatever they vote for.{% endif %}
-     {% if waiting %}<strong>Waiting: it goes in when you close the game.</strong>{% endif %}</p>
+     {% if waiting | selectattr('kind', 'equalto', 'cars') | list %}<strong>Waiting: it goes in when you close the game.</strong>{% endif %}</p>
   <p class="muted">Each change makes every team lose part of what they know, so next season's parts start lower. More lost means a bigger shake-up.</p>
   <form method="post" action="{{ url_for('car_rules_saved', slot=slot) }}">
     <input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="season" value="{{ cars.season }}">
@@ -49,6 +49,59 @@
   })();
   </script>
   {% endif %}
+</section>
+{% endif %}
+
+{% if cars and cars.vote %}
+{% set v = cars.vote %}
+<section class="card" id="car-vote">
+  <h2>The {{ v.year }} vote, for {{ v.season }}</h2>
+  <p>{% if v.pair %}The teams {{ 'are voting' if v.open else 'will vote' }} on <strong>{{ v.pair[0].name }}</strong> or <strong>{{ v.pair[1].name }}</strong>.
+     {%- else %}The game picks two changes and the teams vote in April. Pick the two yourself here.{% endif %}
+     {% if waiting | selectattr('kind', 'equalto', 'ballot') | list %}<strong>Waiting: it goes in when you close the game.</strong>{% endif %}</p>
+  <p class="muted">Both have to be the same size. The {{ v.year }} vote is usually between two {{ 'big' if v.usually_big else 'small' }} changes, so others might not come up.</p>
+  <form method="post" action="{{ url_for('car_vote_saved', slot=slot) }}">
+    <input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="season" value="{{ v.season }}">
+    {% for slot_name, label, at in (('first', 'First option', 0), ('second', 'Second option', 1)) %}
+    <div class="vote-option">
+      <label class="field"><span>{{ label }}</span><select name="{{ slot_name }}" required>
+        <option value="">Choose</option>
+        {% for big in ((true, false) if v.usually_big else (false, true)) %}<optgroup label="{{ 'Big' if big else 'Small' }} changes">
+          {% for o in cars.options if o.lines and o.big == big %}<option value="{{ o.group }}" {{ 'selected' if v.pair and v.pair[at].group == o.group }}>{{ o.name }}</option>{% endfor %}
+        </optgroup>{% endfor %}
+      </select></label>
+      <div class="rule-lines"></div>
+    </div>
+    {% endfor %}
+    <p class="warn-text" id="vote-problem"></p>
+    <button type="submit" class="btn primary">Put these to the vote</button>
+    {% if v.pair %}<button type="submit" class="btn" name="leave" value="1" formnovalidate>Let the game pick</button>{% endif %}
+  </form>
+  <script>
+  (() => {
+    const options = {{ cars.options | tojson }}, chosen = {{ v.pair | tojson }}, limits = {{ cars.limits | tojson }};
+    const card = document.getElementById("car-vote"), selects = [...card.querySelectorAll("select")], problem = document.getElementById("vote-problem");
+    const find = (value) => options.find((o) => String(o.group) === value);
+    const lines = (select) => {
+      const box = select.closest(".vote-option").querySelector(".rule-lines"), o = find(select.value), own = chosen.find((c) => String(c.group) === select.value);
+      box.textContent = "";
+      for (const l of o ? o.lines : []) {
+        const mine = own && own.lines.find((x) => x.part === l.part && x.stat === l.stat);
+        const label = document.createElement("label"), name = document.createElement("span"), number = document.createElement("span"), input = document.createElement("input"), usual = document.createElement("span");
+        label.className = "field"; name.textContent = l.label; number.className = "rule-number"; usual.className = "muted"; usual.textContent = ` usually ${l.usual}%`;
+        Object.assign(input, { type: "number", min: limits[0], max: limits[1], step: "any", required: true, name: `loss_${o.group}_${l.part}_${l.stat}`, value: mine ? mine.loss : l.usual });
+        number.append(input, "%", usual); label.append(name, number); box.append(label);
+      }
+    };
+    const check = () => {
+      const [a, b] = selects.map((s) => find(s.value));
+      problem.textContent = !a || !b ? "" : a.group === b.group ? "Pick two different changes." : a.big !== b.big ? "One is big and the other is small. They have to be the same size." : "";
+      card.querySelector("button.primary").disabled = Boolean(problem.textContent);
+    };
+    for (const s of selects) { s.addEventListener("change", () => { lines(s); check(); }); lines(s); }
+    check();
+  })();
+  </script>
 </section>
 {% endif %}
 

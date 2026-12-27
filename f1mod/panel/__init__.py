@@ -867,7 +867,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     def regulations(slot):
         if request.method == "GET":
             save, info = open_save(slot)
-            waiting = [c for c in choices.waiting(info["career"]) if c["kind"] == projects.CARS]
+            waiting = [c for c in choices.waiting(info["career"]) if c["kind"] in (projects.CARS, projects.BALLOT)]
             coming = preview(save, waiting)["car_rules"]
             return page("regulations.html", slot, queries.regulations, cars=coming, waiting=waiting)
         form = request.form
@@ -912,6 +912,23 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         except ValueError as e:
             return not_saved(slot, e, "regulations")
         return change_engine(slot, projects.CARS, "Car rules", "regulations", season=season, group=group, losses=losses)
+
+    @app.post("/s/<slot>/regulations/vote")
+    def car_vote_saved(slot):
+        """The two changes the teams vote on next, or whatever the game comes up with."""
+        form = request.form
+        try:
+            season, losses = int(form["season"]), []
+            pair = None if form.get("leave") else [int(form["first"]), int(form["second"])]
+            for field, raw in form.items():
+                bits = field.split("_")
+                if bits[0] == "loss" and pair and int(bits[1]) in pair:
+                    losses.append([int(bits[1]), int(bits[2]), int(bits[3]), parse_number(raw, "What's lost", whole=False)])
+        except (KeyError, IndexError):
+            abort(400)
+        except ValueError as e:
+            return not_saved(slot, e, "regulations")
+        return change_engine(slot, projects.BALLOT, "The teams' vote", "regulations", season=season, pair=pair, losses=losses)
 
     @app.route("/s/<slot>/money", methods=["GET", "POST"])
     def money(slot):

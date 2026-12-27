@@ -486,6 +486,50 @@
     }
 
     let looking = null;  // the car rules being looked at, before they're set
+    let first = null;  // the first of two changes for the teams to vote on
+
+    // One change and what every team loses with it, in steps of 5%
+    function lossLines(parent, lines, limits, changed) {
+        lines.forEach((l, i) => {
+            const line = row(parent, { backgroundColor: C.row, height: "2.7rem", padding: "0 0.5rem 0 0.9rem", marginBottom: "0.25rem" });
+            label(line, l.label, { flex: "1 1 0", minWidth: "0", fontSize: "1.05rem" });
+            const step = (by) => () => changed(lines.map((o, at) => [o.part, o.stat, at === i ? Math.max(limits[0], Math.min(limits[1], Math.round(o.loss + by))) : o.loss]));
+            press(line, "\u2212 5", { width: "3rem", height: "2rem", padding: "0" }, IDLE, step(-5));
+            label(line, Math.round(l.loss) + "%", { width: "3.6rem", justifyContent: "center", textAlign: "center", fontSize: "1.2rem", fontWeight: "bold", color: l.loss === l.usual ? C.cream : C.up });
+            press(line, "+ 5", { width: "3rem", height: "2rem", padding: "0" }, IDLE, step(5));
+        });
+    }
+
+    // What the teams vote on next April: the game's pick, or two changes chosen here
+    function ballot(parent, r, data) {
+        const v = r.vote;
+        const card = panel(parent, false, { marginTop: "1.1rem", flexShrink: "0" });
+        const title = row(card, { marginBottom: "0.6rem" });
+        slashes(title, "1.1rem", C.red);
+        heading(title, "The " + v.year + " vote, for " + v.season, "1.4rem", C.cream);
+        const send = (pair, losses) => { first = null; choose({ kind: "ballot", season: v.season, pair: pair, losses: losses }); };
+        if (first !== null) {
+            const line = row(card, {});
+            label(line, first.name + ", and one more " + (first.big ? "big" : "small") + " change. Look at it above, then put it to the vote.", { color: C.up, marginRight: "0.8rem" });
+            press(line, "Never mind", {}, IDLE, () => { first = null; draw(data); });
+            return;
+        }
+        if (!v.pair.length) {
+            label(card, "The game picks two changes and the teams vote. To pick them yourself, look at a change above and put it to the vote.", { color: C.dim });
+            label(card, "It's usually between two " + (v.usually_big ? "big" : "small") + " changes in " + v.year + ", so others might not come up.", { color: C.dim });
+            return;
+        }
+        const every = (group, losses) => [].concat.apply([], v.pair.map((o) => (o.group === group ? losses : o.lines.map((l) => [l.part, l.stat, l.loss])).map((l) => [o.group].concat(l))));
+        const two = row(card, { alignItems: "flex-start" });
+        v.pair.forEach((o, i) => {
+            const side = column(two, { flex: "1 1 0", minWidth: "0", marginRight: i ? "0" : "1.1rem" });
+            label(side, o.name, { fontSize: "1.2rem", fontWeight: "bold", marginBottom: "0.4rem" });
+            lossLines(side, o.lines, r.limits, (losses) => send(v.pair.map((x) => x.group), every(o.group, losses)));
+        });
+        const under = row(card, { marginTop: "0.6rem", justifyContent: "space-between" });
+        label(under, v.pair[0].big !== v.usually_big ? "It's usually between two " + (v.usually_big ? "big" : "small") + " changes in " + v.year + ", so these might not come up." : v.open ? "The teams are voting on these now." : "The teams will choose one of these in April.", { color: v.pair[0].big !== v.usually_big ? C.down : C.dim });
+        press(under, "Let the game pick", {}, IDLE, () => send(null, null));
+    }
 
     // Next season's car rules: pick one of the game's own changes, and how much every team loses
     function carRules(parent, data) {
@@ -523,21 +567,23 @@
         else if (!option.lines.length) label(right, "Nobody loses anything, so the cars carry over.", { color: C.dim, whiteSpace: "normal" });
         else label(right, "What every team loses", { color: C.dim, marginBottom: "0.5rem" });
         const numbers = option ? option.lines.map((l) => [l.part, l.stat, l.loss]) : null;
+        if (option) lossLines(right, option.lines, r.limits, send);
         const chosen = at === current;
-        if (option) option.lines.forEach((l, i) => {
-            const line = row(right, { backgroundColor: C.row, height: "2.7rem", padding: "0 0.5rem 0 0.9rem", marginBottom: "0.25rem" });
-            label(line, l.label, { flex: "1 1 0", minWidth: "0", fontSize: "1.05rem" });
-            const step = (by) => () => {
-                numbers[i] = [l.part, l.stat, Math.max(r.limits[0], Math.min(r.limits[1], Math.round(l.loss + by)))];
-                send(numbers);
-            };
-            press(line, "\u2212 5", { width: "3rem", height: "2rem", padding: "0", justifyContent: "center" }, IDLE, step(-5));
-            label(line, Math.round(l.loss) + "%", { width: "3.6rem", justifyContent: "center", textAlign: "center", fontSize: "1.2rem", fontWeight: "bold", color: l.loss === l.usual ? C.cream : C.up });
-            press(line, "+ 5", { width: "3rem", height: "2rem", padding: "0", justifyContent: "center" }, IDLE, step(5));
-        });
         box(right, { flex: "1 1 auto" });
         if (chosen) label(right, option ? "This is your choice." : "This is how it is now.", { color: C.up, marginTop: "0.8rem" });
         else press(right, option ? "Choose this for " + r.season : "Let them vote", { marginTop: "0.8rem", height: "2.6rem", fontWeight: "bold", justifyContent: "center" }, { backgroundColor: C.red, color: C.cream }, () => send(numbers));
+        if (option && option.lines.length && r.vote) {
+            const other = first && first.group !== option.group;
+            if (other && first.big !== option.big) label(right, "The other one has to be a " + (first.big ? "big" : "small") + " change too.", { color: C.down, marginTop: "0.5rem" });
+            else press(right, first && !other ? "Now pick the other one" : "Put it to the vote for " + r.vote.season, { marginTop: "0.5rem", height: "2.4rem" }, IDLE, () => {
+                if (first && !other) return;
+                if (!other) { first = option; draw(data); return; }
+                const pair = [first.group, option.group];
+                first = null;
+                choose({ kind: "ballot", season: r.vote.season, pair: pair, losses: null });
+            });
+        }
+        if (r.vote) ballot(parent, r, data);
     }
 
     function draw(data, problem) {

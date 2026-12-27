@@ -94,7 +94,7 @@ START, CANCEL, REDIRECT, RULE, ANNOUNCE, CAP = "start", "cancel", "redirect", "r
 PROGRAMME, STOP, NAME, PRICES = "programme", "stop", "name", "prices"  # about their own engine, see programme.py
 DEAL, LEAVE = "deal", "leave"  # with the team's engine supplier, see contracts.py
 SUPPLY, MOVE = "supply", "move"  # selling their engine (supply.py), and the FIA's say in who may join (movers.py)
-CARS = "cars"  # next season's car rules, see carrules.py
+CARS, BALLOT = "cars", "ballot"  # next season's car rules and what the teams vote on, see carrules.py
 FUTURE = "future"  # what happens with their own engine next season, see future.py
 
 
@@ -467,7 +467,7 @@ def _name(project: dict) -> str:
 
 def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[str], list[str]]:
     """Carry out what the player chose, in order. Returns (what was done, what couldn't be and why)."""
-    if any(c["kind"] not in (PRICES, NAME, DEAL, LEAVE, CARS) for c in choices):
+    if any(c["kind"] not in (PRICES, NAME, DEAL, LEAVE, CARS, BALLOT) for c in choices):
         turn_on(con, min([c.get("day", _today(con)) for c in choices] + [_today(con)]))
     mine, done, problems, bill = player_maker(con), [], [], 0
     for c in sorted(choices, key=lambda c: c["kind"] != PRICES):  # new prices count for everything else that was waiting
@@ -523,6 +523,12 @@ def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[st
                 done += movers.allow(con, c["move"], c["allowed"])
             elif c["kind"] == CARS:
                 done += carrules.choose(con, c["season"], c["group"], None if c.get("losses") is None else {(p, s): v for p, s, v in c["losses"]})
+                done += [line for g in carrules.carry_out(con) for line in g["changes"]]
+            elif c["kind"] == BALLOT:
+                numbers = {}
+                for g, p, s, v in c.get("losses") or ():
+                    numbers.setdefault(g, {})[p, s] = v
+                done += carrules.put_to_vote(con, c["season"], c["pair"], numbers)
                 done += [line for g in carrules.carry_out(con) for line in g["changes"]]
             elif c["kind"] == LEAVE:
                 left, owed = contracts.leave(con, c["season"])
@@ -594,6 +600,8 @@ def describe(con: sqlite3.Connection, choice: dict) -> str:
         return f"{'Approve' if choice['allowed'] else 'Block'}: {choice['about']}"
     if choice["kind"] == CARS:
         return f"{choice['season']} car rules: {'the teams decide' if choice['group'] is None else carrules.name(con, choice['group'])}"
+    if choice["kind"] == BALLOT:
+        return f"{choice['season']} vote: " + (" or ".join(carrules.NAMES.get(g, str(g)) for g in choice["pair"]) if choice["pair"] else "the game decides")
     if choice["kind"] == FUTURE:
         text = future.describe(choice["what"], choice.get("partner"), choice.get("supplier"), choice.get("years"))
         return f"{choice['season']}: {text}"
@@ -604,6 +612,12 @@ def describe(con: sqlite3.Connection, choice: dict) -> str:
     if choice["kind"] == NAME:
         return f"New name: {choice['name']}"
     return f"Cost cap: {_money(choice['value'])}"
+
+
+def _check_rows(rows: object, width: int) -> None:
+    """Numbers from the game's page: nothing, or a list of rows of plain numbers."""
+    if rows is not None and not (isinstance(rows, list) and all(isinstance(r, list) and len(r) == width and all(type(v) in (int, float) for v in r) for r in rows)):
+        raise ValueError("those numbers can't be used")
 
 
 def read_choice(con: sqlite3.Connection, raw: dict, seed: int) -> dict:
@@ -652,9 +666,12 @@ def read_choice(con: sqlite3.Connection, raw: dict, seed: int) -> dict:
         choice = {"season": whole("season"), "group": raw.get("group"), "losses": raw.get("losses")}
         if choice["group"] is not None and (type(choice["group"]) is not int or choice["group"] != carrules.NO_CHANGE and choice["group"] not in carrules.groups(con)):
             raise ValueError("those aren't car rules you can choose")
-        rows = choice["losses"]
-        if rows is not None and not (isinstance(rows, list) and all(isinstance(r, list) and len(r) == 3 and all(type(v) in (int, float) for v in r) for r in rows)):
-            raise ValueError("those numbers can't be used")
+        _check_rows(choice["losses"], 3)
+    elif kind == BALLOT:
+        choice = {"season": whole("season"), "pair": raw.get("pair"), "losses": raw.get("losses")}
+        if choice["pair"] is not None and not (isinstance(choice["pair"], list) and len(choice["pair"]) == 2 and all(type(g) is int and g in carrules.groups(con) for g in choice["pair"])):
+            raise ValueError("a vote needs two of the game's own changes")
+        _check_rows(choice["losses"], 4)
     elif kind == FUTURE:
         choice = {"what": raw.get("what"), "partner": raw.get("partner"), "supplier": raw.get("supplier"), "years": raw.get("years"), "season": future.season_for(con)}
         if choice["what"] not in (future.KEEP, future.PARTNER, future.ALONE, future.CUSTOMER, future.RETURN) or choice["years"] not in (None, *contracts.YEARS):
