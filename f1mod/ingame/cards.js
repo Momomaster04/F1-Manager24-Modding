@@ -78,10 +78,15 @@
         if (width < 150) return null;
         // Something drawn over the game's screen, like its settings, should cover our cards too
         if (document.elementFromPoint) {
-            const on = document.elementFromPoint(cards[0].left + cards[0].width / 2, cards[0].top + cards[0].height / 2);
-            if (on && on !== document.body && on !== document.documentElement && !screen.contains(on)) return null;
+            const front = document.elementFromPoint(cards[0].left + cards[0].width / 2, cards[0].top + cards[0].height / 2);
+            if (front && front !== document.body && front !== document.documentElement && !screen.contains(front)) return null;
         }
-        return { left: right + gap, width: width, tops: [cards[0].top, last.top], height: cards[0].height, below: last.bottom + gap * 0.7, end: rect(stats).right };
+        // The supplier that's picked on the game's own cards, and whose attributes are on the right
+        const picked = screen.querySelector(".SupplierButton_root.ticked"), named = (node) => node ? String(node.textContent).trim() : "";
+        const on = picked && seen(rect(picked)) ? rect(picked) : null, about = screen.querySelector(".EngineChoice_statsTitle");
+        const supplier = on && { name: named(picked.querySelector(".SupplierButton_manufacturerNameBox")), left: on.left, top: on.top, width: on.width, height: on.height,
+            shown: named(screen.querySelector(".EngineChoice_focusInfoTitle")), stats: about ? rect(about).top : null };
+        return { supplier: supplier, statsLeft: end, left: right + gap, width: width, tops: [cards[0].top, last.top], height: cards[0].height, below: last.bottom + gap * 0.7, end: rect(stats).right };
     }
 
     // ---- drawing ----
@@ -91,6 +96,30 @@
         node.addEventListener("click", (e) => { e.stopPropagation(); action(); });
         for (const name of ["mousedown", "mouseup"]) node.addEventListener(name, (e) => e.stopPropagation());
         return node;
+    }
+
+    // Two engines are picked at once, one after the other, so each card says when it races
+    function badge(card, text) {
+        const line = box(card, { position: "absolute", left: "0", bottom: "0.6rem", width: "100%", justifyContent: "center" });
+        title(line, text, { backgroundColor: CREAM, color: DARK, fontSize: "1.05rem", padding: "0.2rem 0.8rem", borderRadius: "0.33rem" });
+    }
+
+    function markSupplier(at) {
+        const s = at.supplier, until = data.debut ? "Until " + data.debut : "Until yours is ready";
+        if (!s) return;
+        badge(box(holder, { position: "absolute", left: s.left + "px", top: s.top + "px", width: s.width + "px", height: s.height + "px" }), until);
+        if (s.stats !== null && s.shown === s.name) {
+            const line = box(holder, { position: "absolute", left: at.statsLeft + "px", top: s.stats + "px", width: at.end - at.statsLeft + "px", justifyContent: "flex-end" });
+            words(line, s.name + ", " + until.toLowerCase(), { color: CYAN });
+        }
+    }
+
+    function remove(parent, action) {
+        const node = box(parent, { marginLeft: "1.2rem", padding: "0.15rem 0.8rem", borderRadius: "0.33rem", backgroundColor: "#2f3044", color: CREAM, fontSize: "1rem", whiteSpace: "nowrap", pointerEvents: "auto" }, "Remove");
+        node.addEventListener("mouseenter", () => { node.style.backgroundColor = RED; });
+        node.addEventListener("mouseleave", () => { node.style.backgroundColor = "#2f3044"; });
+        node.setAttribute("data-f1mod", "remove");
+        press(node, action);
     }
 
     function card(at, top, key, name, under, ticked, action) {
@@ -107,6 +136,7 @@
             const tick = box(inside, { position: "absolute", left: "0", top: "0", width: "2.65rem", height: "1.75rem", backgroundColor: CREAM, borderRadius: "0 0 0.5rem 0", alignItems: "center", justifyContent: "center" });
             box(tick, { width: "0.85rem", height: "0.45rem", borderLeft: "0.17rem solid " + DARK, borderBottom: "0.17rem solid " + DARK, transform: "rotate(-45deg)", marginTop: "-0.2rem" });
         }
+        if (ticked) badge(node, data.debut ? "From " + data.debut : "Once it's ready");
         node.setAttribute("data-f1mod", key);
         node.addEventListener("mouseenter", () => { if (over !== key) { over = key; draw(); } });
         node.addEventListener("mouseleave", (e) => { const r = rect(node); if (over === key && !(e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom)) { over = ""; draw(); } });
@@ -140,11 +170,16 @@
         const info = box(holder, { position: "absolute", left: at.left + "px", top: at.below + "px", width: Math.max(300, at.end - at.left - 20) + "px", flexDirection: "column", alignItems: "flex-start",
             borderLeft: "0.12rem solid rgba(248, 244, 240, 0.5)", paddingLeft: "1.1rem" });
         const note = (text, style) => words(info, text, Object.assign({ marginBottom: "0.2rem" }, style));
-        const head = (text) => title(info, text, { color: DIM, fontSize: "1.1rem", fontWeight: "normal", marginBottom: "0.2rem" });
+        const head = (text) => {
+            const line = box(info, { alignItems: "center", marginBottom: "0.2rem" });
+            title(line, text, { color: DIM, fontSize: "1.1rem", fontWeight: "normal" });
+            return line;
+        };
         if (problem) note(problem, { color: "#fe4767" });
         if (!data) return;
 
         if (data.mine) {  // already being built: nothing to choose
+            if (data.mine.debut) markSupplier(at);
             head(data.mine.name);
             note("Your own engine is in development" + (data.mine.debut ? " and races in " + data.mine.debut + "." : "."));
             note("Factory paid: " + money(data.mine.paid) + " of " + money(data.mine.total) + ". Pick who you race with until then.");
@@ -154,30 +189,32 @@
 
         const chosen = data.chosen, alone = Boolean(chosen && !chosen.partner), partner = chosen && chosen.partner;
         const pick = (on, who) => { open = false; ask({ on: on, partner: who }); };
-        card(at, at.tops[0], "alone", "Create your own", alone ? "Starts with your career" : money(data.costs.alone.upfront + data.costs.alone.rest), alone, () => pick(!alone, null));
-        card(at, at.tops[1], "partner", partner || "Partner", partner ? "Starts with your career" : money(data.costs.partner.upfront + data.costs.partner.rest), Boolean(partner), () => {
-            if (partner) pick(false, null); else { open = !open; draw(); }
-        });
+        card(at, at.tops[0], "alone", "Create your own", alone ? "In development" : money(data.costs.alone.upfront + data.costs.alone.rest), alone, () => { if (!alone) pick(true, null); });
+        card(at, at.tops[1], "partner", partner || "Partner", partner ? "In development" : money(data.costs.partner.upfront + data.costs.partner.rest), Boolean(partner), () => { if (!partner) { open = !open; draw(); } });
+        if (chosen) markSupplier(at);
 
         const late = data.seasons === 1 ? " That's a late start, so expect to begin behind." : "";
+        const meanwhile = "Until then you race with " + (chosen && at.supplier ? at.supplier.name + "." : "the supplier you pick.");
         const showing = open || over === "partner" ? "partner" : over === "alone" || alone ? "alone" : partner ? "partner" : "";
+        let line;
         if (showing === "alone") {
-            head(data.alone.engine);
+            line = head(data.alone.engine);
             note("Your own engine, heritage " + data.alone.heritage + ". " + time() + late);
-            note(costs(data.costs.alone) + " You still race with the supplier you pick until then.");
+            note(costs(data.costs.alone) + " " + meanwhile);
         } else if (showing === "partner") {
             const with_ = data.partners.filter((p) => p.name === partner)[0];
-            head(with_ ? with_.engine : "Build it with a carmaker");
+            line = head(with_ ? with_.engine : "Build it with a carmaker");
             note(with_ ? "Heritage " + with_.heritage + ". " + with_.name + " pays " + money(with_.pays) + " a year towards projects." : "They pay part of it and bring their racing history.");
             note(time() + late);
-            note(costs(data.costs.partner) + " You still race with the supplier you pick until then.");
+            note(costs(data.costs.partner) + " " + meanwhile);
         } else {
             head("Your own engine");
             note("Build one next to the supplier you race with. " + time() + late);
         }
+        if ((showing === "alone" && alone) || (showing === "partner" && partner)) remove(line, () => pick(false, null));
         if (open || partner) {
             const line = box(info, { marginTop: "0.4rem", width: "100%" });
-            for (const p of data.partners) chip(line, p.name, "Heritage " + p.heritage + "  \u00b7  " + money(p.pays) + " a year", p.name === partner, () => pick(p.name !== partner, p.name === partner ? null : p.name));
+            for (const p of data.partners) chip(line, p.name, "Heritage " + p.heritage + "  \u00b7  " + money(p.pays) + " a year", p.name === partner, () => { if (p.name !== partner) pick(true, p.name); });
         }
     }
 
