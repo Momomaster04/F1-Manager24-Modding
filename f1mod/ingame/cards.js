@@ -98,16 +98,27 @@
         return node;
     }
 
-    // Two engines are picked at once, one after the other, so each card says when it races
-    function badge(card, text) {
+    // Only one tick on the screen: with an engine of your own picked, the supplier's is hidden and its label says how long it's for.
+    // A style rule does it, so the game's own cards are never changed.
+    function oneTick(on) {
+        const old = document.getElementById("f1mod-one-tick");
+        if (on === Boolean(old)) return;
+        if (old) { old.parentNode.removeChild(old); return; }
+        const style = document.createElement("style");
+        style.id = "f1mod-one-tick";
+        style.textContent = ".SupplierButton_root .SupplierButton_tickBox { opacity: 0; }";
+        (document.head || document.body).appendChild(style);
+    }
+
+    function badge(card, text, quiet) {
         const line = box(card, { position: "absolute", left: "0", bottom: "0.6rem", width: "100%", justifyContent: "center" });
-        title(line, text, { backgroundColor: CREAM, color: DARK, fontSize: "1.05rem", padding: "0.2rem 0.8rem", borderRadius: "0.33rem" });
+        title(line, text, { backgroundColor: quiet ? "rgba(28, 28, 41, 0.85)" : CREAM, color: quiet ? CREAM : DARK, fontSize: "1.05rem", padding: "0.2rem 0.8rem", borderRadius: "0.33rem" });
     }
 
     function markSupplier(at) {
         const s = at.supplier, until = data.debut ? "Until " + data.debut : "Until yours is ready";
         if (!s) return;
-        badge(box(holder, { position: "absolute", left: s.left + "px", top: s.top + "px", width: s.width + "px", height: s.height + "px" }), until);
+        badge(box(holder, { position: "absolute", left: s.left + "px", top: s.top + "px", width: s.width + "px", height: s.height + "px" }), until, true);
         if (s.stats !== null && s.shown === s.name) {
             const line = box(holder, { position: "absolute", left: at.statsLeft + "px", top: s.stats + "px", width: at.end - at.statsLeft + "px", justifyContent: "flex-end" });
             words(line, s.name + ", " + until.toLowerCase(), { color: CYAN });
@@ -176,6 +187,7 @@
             return line;
         };
         if (problem) note(problem, { color: "#fe4767" });
+        oneTick(Boolean(data && !data.mine && data.chosen && at.supplier));
         if (!data) return;
 
         if (data.mine) {  // already being built: nothing to choose
@@ -224,6 +236,7 @@
         if (!now) {
             if (holder && holder.parentNode) holder.parentNode.removeChild(holder);
             holder = null;
+            oneTick(false);
             data = null;
             open = false;
             over = problem = drawn = "";
