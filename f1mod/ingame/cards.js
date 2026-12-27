@@ -150,6 +150,10 @@
         if (!card.classList.contains("ticked")) {
             byUs = true;
             try { for (const kind of ["mouseover", "mousedown", "mouseup", "click"]) (card.querySelector(".SupplierButton_manufacturerNameBox") || card).dispatchEvent(new MouseEvent(kind, { bubbles: true, cancelable: true, view: window })); } finally { byUs = false; }
+            // The game ticks the card when it next draws it, so hide that on the same frame instead of letting it flash
+            const end = Date.now() + 1000;
+            const hide = () => { if (data && data.chosen && !data.mine) oneTick(true); if (Date.now() < end) requestAnimationFrame(hide); };
+            hide();
             setTimeout(() => { const after = now(); if (raceWith === name && after && !after.classList.contains("ticked")) { byHand = name; draw(); } }, 700);
         }
         draw();
