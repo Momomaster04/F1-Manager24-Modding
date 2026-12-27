@@ -4,6 +4,54 @@
 <h1>Regulations</h1>
 <p class="muted">You're the FIA. Change any rule, then press Save at the bottom. Every rule stays within the range the game allows.</p>
 
+{% if cars %}
+<section class="card" id="car-rules">
+  <h2>Car rules for {{ cars.season }}</h2>
+  {% if cars.missed %}<p>There was no vote this year, so the cars carry over into {{ cars.season }}. You can choose the rules again next season.</p>{% else %}
+  <p>{% if cars.chosen is not none %}You chose these. {% if not cars.held %}They go in once the teams have voted in April.{% endif %}
+     {%- elif cars.held %}The teams voted for <strong>{{ cars.voted_name }}</strong>. You can overrule them until {{ cars.season }} starts.
+     {%- else %}The teams vote in April. Choose now and your choice wins, whatever they vote for.{% endif %}
+     {% if waiting %}<strong>Waiting: it goes in when you close the game.</strong>{% endif %}</p>
+  <p class="muted">Each change makes every team lose part of what they know, so next season's parts start lower. More lost means a bigger shake-up.</p>
+  <form method="post" action="{{ url_for('car_rules_saved', slot=slot) }}">
+    <input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="season" value="{{ cars.season }}">
+    {% macro choice(o) %}
+    <label class="rule-choice"><input type="radio" name="group" value="{{ o.group }}" {{ 'checked' if cars.chosen == o.group }}><span>{{ o.name }}</span></label>
+    {% endmacro %}
+    <div class="rule-choices">
+      <label class="rule-choice"><input type="radio" name="group" value="vote" {{ 'checked' if cars.chosen is none }}><span>Let the teams vote</span></label>
+      {{ choice(cars.options[0]) }}
+    </div>
+    <h3>Small changes</h3>
+    <div class="rule-choices">{% for o in cars.options[1:] if not o.big %}{{ choice(o) }}{% endfor %}</div>
+    <h3>Big changes</h3>
+    <div class="rule-choices">{% for o in cars.options if o.big %}{{ choice(o) }}{% endfor %}</div>
+    {% for o in cars.options if o.lines %}
+    <fieldset class="rule-lines" data-group="{{ o.group }}" hidden disabled>
+      <legend>What every team loses</legend>
+      {% for l in o.lines %}
+      <label class="field"><span>{{ l.label }}</span>
+        <span class="rule-number"><input type="number" min="{{ cars.limits[0] }}" max="{{ cars.limits[1] }}" step="any" required name="loss_{{ o.group }}_{{ l.part }}_{{ l.stat }}" value="{{ '%g' % l.loss }}">% <span class="muted">usually {{ '%g' % l.usual }}%</span></span></label>
+      {% endfor %}
+    </fieldset>
+    {% endfor %}
+    <button type="submit" class="btn primary">Set the {{ cars.season }} car rules</button>
+  </form>
+  <script>
+  (() => {
+    const card = document.getElementById("car-rules");
+    const show = () => {
+      const picked = card.querySelector("input[name=group]:checked");
+      for (const set of card.querySelectorAll(".rule-lines")) set.hidden = set.disabled = !picked || set.dataset.group !== picked.value;
+    };
+    card.addEventListener("change", show);
+    show();
+  })();
+  </script>
+  {% endif %}
+</section>
+{% endif %}
+
 <form method="post" id="edit-form">
 <input type="hidden" name="token" value="{{ token }}">
 
@@ -74,7 +122,6 @@
 
 <section class="card">
   <h2>Votes</h2>
-  <p class="muted">Changing vote results comes later, after testing how the game applies them at a new season.</p>
   {% for p in data.proposals %}
   <div class="proposal">
     <div class="proposal-head">

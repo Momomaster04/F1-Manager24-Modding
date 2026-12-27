@@ -11,7 +11,7 @@
     const C = { panel: "#1c1c29", row: "#272833", head: "#383c4b", item: "#2f3044", edge: "#4c4c65", cream: "#f8f4f0", dark: "#1d1d2a",
                 dim: "#b4b5c2", red: "#e8002d", up: "#00fff7", down: "#fe4767" };
     const SECTIONS = ["Performance", "Durability"];
-    const TABS = ["OVERVIEW", "DEVELOPMENT", "RULES", "SEASON"];
+    const TABS = ["OVERVIEW", "DEVELOPMENT", "ENGINE RULES", "CAR RULES", "SEASON"];
     const CAP_STEP = 5000000;
     let button = null, overlay = null, request = 0, tab = "OVERVIEW";
     let target = null;     // which engine is being worked on
@@ -485,6 +485,61 @@
         label(help, "Overhauls need 4 years between them and 2 years' notice.", { color: C.dim });
     }
 
+    let looking = null;  // the car rules being looked at, before they're set
+
+    // Next season's car rules: pick one of the game's own changes, and how much every team loses
+    function carRules(parent, data) {
+        const p = data.programme, r = p.car_rules;
+        notices(parent, p);
+        if (!r || r.missed) { label(panel(parent, true), r ? "There was no vote this year, so the cars carry over into " + r.season + ". You can choose again next season." : "This career has no car rules to choose."); return; }
+        const found = (group) => r.options.filter((o) => o.group === group)[0];
+        const current = r.chosen === null ? "vote" : r.chosen;
+        const at = looking === null ? current : looking;
+        const sides = row(parent, { alignItems: "stretch", flexShrink: "0" });
+        const left = panel(sides, false, { flex: "1 1 0", minWidth: "0", marginRight: "1.1rem" });
+        const title = row(left, { marginBottom: "0.6rem" });
+        slashes(title, "1.1rem", C.red);
+        heading(title, "Car rules for " + r.season, "1.4rem", C.cream);
+        const now = r.chosen !== null ? "You chose: " + found(r.chosen).name + (r.held ? "" : ", after the April vote") : r.held ? "The teams voted: " + r.voted_name : "The teams vote in April, unless you decide";
+        label(left, now, { color: C.up, marginBottom: "0.8rem" });
+        const choices = (name, list) => {
+            if (name) label(left, name, { fontWeight: "bold", margin: "0.5rem 0 0.4rem 0" });
+            const set = row(left, { flexWrap: "wrap" });
+            for (const [key, text] of list) press(set, text, { height: "2.3rem", marginRight: "0.4rem", marginBottom: "0.4rem", padding: "0 0.9rem", fontSize: "1.05rem" }, key === at ? LIT : IDLE, () => { looking = key; draw(data); });
+        };
+        const named = (big) => r.options.filter((o) => o.lines.length && o.big === big).map((o) => [o.group, o.name]);
+        choices("", [["vote", "Let the teams vote"], [0, "No change"]]);
+        choices("Small changes", named(false));
+        choices("Big changes", named(true));
+        label(left, "Each change makes every team lose part of what they know, so next season's parts start lower.", { color: C.dim, marginTop: "0.6rem", whiteSpace: "normal" });
+
+        const right = panel(sides, false, { width: "31rem", flexShrink: "0" });
+        const option = at === "vote" ? null : found(at);
+        const rightTitle = row(right, { marginBottom: "0.8rem" });
+        slashes(rightTitle, "1.1rem", C.red);
+        heading(rightTitle, option ? option.name : "The teams decide", "1.4rem", C.cream);
+        const send = (losses) => { looking = null; choose({ kind: "cars", season: r.season, group: at === "vote" ? null : at, losses: losses }); };
+        if (!option) label(right, r.held ? "They voted for " + r.voted_name + "." : "Two changes go to the vote in April.", { color: C.dim, whiteSpace: "normal" });
+        else if (!option.lines.length) label(right, "Nobody loses anything, so the cars carry over.", { color: C.dim, whiteSpace: "normal" });
+        else label(right, "What every team loses", { color: C.dim, marginBottom: "0.5rem" });
+        const numbers = option ? option.lines.map((l) => [l.part, l.stat, l.loss]) : null;
+        const chosen = at === current;
+        if (option) option.lines.forEach((l, i) => {
+            const line = row(right, { backgroundColor: C.row, height: "2.7rem", padding: "0 0.5rem 0 0.9rem", marginBottom: "0.25rem" });
+            label(line, l.label, { flex: "1 1 0", minWidth: "0", fontSize: "1.05rem" });
+            const step = (by) => () => {
+                numbers[i] = [l.part, l.stat, Math.max(r.limits[0], Math.min(r.limits[1], Math.round(l.loss + by)))];
+                send(numbers);
+            };
+            press(line, "\u2212 5", { width: "3rem", height: "2rem", padding: "0", justifyContent: "center" }, IDLE, step(-5));
+            label(line, Math.round(l.loss) + "%", { width: "3.6rem", justifyContent: "center", textAlign: "center", fontSize: "1.2rem", fontWeight: "bold", color: l.loss === l.usual ? C.cream : C.up });
+            press(line, "+ 5", { width: "3rem", height: "2rem", padding: "0", justifyContent: "center" }, IDLE, step(5));
+        });
+        box(right, { flex: "1 1 auto" });
+        if (chosen) label(right, option ? "This is your choice." : "This is how it is now.", { color: C.up, marginTop: "0.8rem" });
+        else press(right, option ? "Choose this for " + r.season : "Let them vote", { marginTop: "0.8rem", height: "2.6rem", fontWeight: "bold", justifyContent: "center" }, { backgroundColor: C.red, color: C.cream }, () => send(numbers));
+    }
+
     function draw(data, problem) {
         shown = data ? JSON.stringify(data) : "";
         while (overlay.firstChild) overlay.removeChild(overlay.firstChild);
@@ -504,7 +559,7 @@
         }
         const body = column(overlay, { flex: "1 1 0", minHeight: "0", overflowY: "auto", position: "relative" });
         body.setAttribute("data-f1mod", "body");
-        if (data) return ({ OVERVIEW: overview, DEVELOPMENT: development, RULES: rules, SEASON: season })[tab](body, data);
+        if (data) return ({ OVERVIEW: overview, DEVELOPMENT: development, "ENGINE RULES": rules, "CAR RULES": carRules, SEASON: season })[tab](body, data);
         const note = panel(body, true, { width: "46rem" });
         box(note, { color: C.cream, fontSize: "1.2rem" }, problem || "Loading\u2026");
         if (problem) clickable(box(note, { alignSelf: "flex-start", marginTop: "1.2rem", padding: "0.6rem 1.6rem", borderRadius: "0.33rem", fontSize: "1.1rem" }, "Try again"),

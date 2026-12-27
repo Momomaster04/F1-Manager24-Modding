@@ -325,3 +325,17 @@ progress.wide::-moz-progress-bar { background: var(--accent); }
 .highlights .card p { margin: 0 0 4px; }
 .went-up { color: #4ad6c8; }
 .went-down { color: #ff6b7d; }
+
+/* Car rules: one choice out of many, and the numbers that go with it */
+.rule-choices { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .8rem; }
+.rule-choice { cursor: pointer; }
+.rule-choice input { position: absolute; opacity: 0; }
+.rule-choice span { display: block; padding: .4rem .8rem; border-radius: 6px; background: rgba(255, 255, 255, .07); }
+.rule-choice:hover span { background: rgba(255, 255, 255, .14); }
+.rule-choice input:checked + span { background: #f8f4f0; color: #1c1c29; font-weight: 600; }
+.rule-choice input:focus-visible + span { outline: 2px solid #00fff7; }
+.rule-lines { border: 0; padding: 0; margin: 1rem 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: .8rem; }
+.rule-lines[hidden] { display: none; }
+.rule-lines legend { font-weight: 600; margin-bottom: .6rem; }
+.rule-number { white-space: nowrap; }
+.rule-number input { width: 5rem; }

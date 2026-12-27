@@ -29,7 +29,7 @@ from __future__ import annotations
 import random
 import sqlite3
 
-from . import contracts, development, future, lineup, movers, programme, report, rules, supply, workshop
+from . import carrules, contracts, development, future, lineup, movers, programme, report, rules, supply, workshop
 from .development import DEV_STATS, DURABILITY_STATS, FULL_GAIN_BELOW, MAX_GAIN_PER_RUN, PERFORMANCE_STATS, _has_table, _setting, _stat, _to_shown, builders, ensure_tables, get_traits, makers
 from .edits import SCORE_LIMIT, STAT_NAMES, _check, _money, match_editor, score_per_point
 from .queries import game_date, team_names
@@ -94,6 +94,7 @@ START, CANCEL, REDIRECT, RULE, ANNOUNCE, CAP = "start", "cancel", "redirect", "r
 PROGRAMME, STOP, NAME, PRICES = "programme", "stop", "name", "prices"  # about their own engine, see programme.py
 DEAL, LEAVE = "deal", "leave"  # with the team's engine supplier, see contracts.py
 SUPPLY, MOVE = "supply", "move"  # selling their engine (supply.py), and the FIA's say in who may join (movers.py)
+CARS = "cars"  # next season's car rules, see carrules.py
 FUTURE = "future"  # what happens with their own engine next season, see future.py
 
 
@@ -466,7 +467,7 @@ def _name(project: dict) -> str:
 
 def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[str], list[str]]:
     """Carry out what the player chose, in order. Returns (what was done, what couldn't be and why)."""
-    if any(c["kind"] not in (PRICES, NAME, DEAL, LEAVE) for c in choices):
+    if any(c["kind"] not in (PRICES, NAME, DEAL, LEAVE, CARS) for c in choices):
         turn_on(con, min([c.get("day", _today(con)) for c in choices] + [_today(con)]))
     mine, done, problems, bill = player_maker(con), [], [], 0
     for c in sorted(choices, key=lambda c: c["kind"] != PRICES):  # new prices count for everything else that was waiting
@@ -520,6 +521,9 @@ def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[st
                 done += signed + programme.pay(con, owed, "Buying a team out of its engine deal")
             elif c["kind"] == MOVE:
                 done += movers.allow(con, c["move"], c["allowed"])
+            elif c["kind"] == CARS:
+                done += carrules.choose(con, c["season"], c["group"], None if c.get("losses") is None else {(p, s): v for p, s, v in c["losses"]})
+                done += [line for g in carrules.carry_out(con) for line in g["changes"]]
             elif c["kind"] == LEAVE:
                 left, owed = contracts.leave(con, c["season"])
                 done += left + programme.pay(con, owed, "Leaving your supplier")
@@ -588,6 +592,8 @@ def describe(con: sqlite3.Connection, choice: dict) -> str:
         return f"{team} buy your engine for {choice['years']} seasons" if choice["years"] else f"Take back your offer to {team}"
     if choice["kind"] == MOVE:
         return f"{'Approve' if choice['allowed'] else 'Block'}: {choice['about']}"
+    if choice["kind"] == CARS:
+        return f"{choice['season']} car rules: {'the teams decide' if choice['group'] is None else carrules.name(con, choice['group'])}"
     if choice["kind"] == FUTURE:
         text = future.describe(choice["what"], choice.get("partner"), choice.get("supplier"), choice.get("years"))
         return f"{choice['season']}: {text}"
@@ -642,6 +648,13 @@ def read_choice(con: sqlite3.Connection, raw: dict, seed: int) -> dict:
         if type(choice["allowed"]) is not bool or not found:
             raise ValueError("that isn't up to you any more")
         choice["about"] = found["name"] + (" joining" if found["kind"] == movers.JOIN else " taking over")
+    elif kind == CARS:
+        choice = {"season": whole("season"), "group": raw.get("group"), "losses": raw.get("losses")}
+        if choice["group"] is not None and (type(choice["group"]) is not int or choice["group"] != carrules.NO_CHANGE and choice["group"] not in carrules.groups(con)):
+            raise ValueError("those aren't car rules you can choose")
+        rows = choice["losses"]
+        if rows is not None and not (isinstance(rows, list) and all(isinstance(r, list) and len(r) == 3 and all(type(v) in (int, float) for v in r) for r in rows)):
+            raise ValueError("those numbers can't be used")
     elif kind == FUTURE:
         choice = {"what": raw.get("what"), "partner": raw.get("partner"), "supplier": raw.get("supplier"), "years": raw.get("years"), "season": future.season_for(con)}
         if choice["what"] not in (future.KEEP, future.PARTNER, future.ALONE, future.CUSTOMER, future.RETURN) or choice["years"] not in (None, *contracts.YEARS):
@@ -672,7 +685,7 @@ def unseen(con: sqlite3.Connection) -> bool:
 
 def due(con: sqlite3.Connection) -> bool:
     """Whether `advance` has anything to do."""
-    return starts_itself(con) or is_on(con) and (bool(lineup.lost(con)) or bool(_steps(con)) or not _setting(con, "EngineRivalsStarted") or _reached(con) < _season(con)
+    return carrules.due(con) or starts_itself(con) or is_on(con) and (bool(lineup.lost(con)) or bool(_steps(con)) or not _setting(con, "EngineRivalsStarted") or _reached(con) < _season(con)
                                           or bool(_frozen(con, _season(con))) or future.due(con) or supply.due(con) or movers.due(con) or workshop.car_due(con)) or (is_on(con) or contracts.in_use(con)) and contracts.due(con)
 
 
@@ -899,10 +912,11 @@ def _next_engine(con: sqlite3.Connection) -> tuple[list[dict], int]:
 
 def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
     """Work through every race since last time: upgrades arrive, projects finish, rivals start new ones and seasons change."""
+    cars = carrules.carry_out(con)
     if starts_itself(con):
         turn_on(con)
     if not is_on(con):
-        return contracts.advance(con) if contracts.in_use(con) else []
+        return cars + (contracts.advance(con) if contracts.in_use(con) else [])
     _tables(con)
     put_back = lineup.repair(con)
     rng, mine, arrived, bill = random.Random(seed), player_maker(con), {}, 0
@@ -913,7 +927,7 @@ def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
     if first:
         _check_upgrades(con, current)
     groups, back = _stop_frozen(con, current, start)
-    groups, bill = put_back + groups, bill - back
+    groups, bill = cars + put_back + groups, bill - back
     report.started(con, current)  # for a career that only just turned this on
     steps = _steps(con)
     for day, season in ([(start, current)] if first else []) + steps:
@@ -1035,4 +1049,4 @@ def view(con: sqlite3.Connection) -> dict:
             "balance": balance[0] if balance else None, "targets": targets, "everyone": everyone, "overhaul": overhaul, "locked": rules.rule(con, season)[0] == rules.LOCKED,
             "pushes": [{"key": k, "label": v[0], "races": v[1], "risk": round((v[4] if mine is None else risk(con, mine, k)) * 100)} for k, v in PUSHES.items()],
             "calendar": [{**r, "moves": moves.get(r["season"], [])} for r in rules.calendar(con, today)], "report": report.view(con) if is_on(con) else None, "rules": [{"key": k, "label": rules.RULES[k][0], "help": rules.RULES[k][1]} for k in (rules.SAME, rules.MINOR, rules.FREEZE, rules.OVERHAUL)],
-            "focus": [{"key": k, "label": v} for k, v in rules.FOCUS.items()]}
+            "focus": [{"key": k, "label": v} for k, v in rules.FOCUS.items()], "car_rules": carrules.view(con)}

@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, abort, jsonify, redirect, render_template, request, url_for
 
-from .. import cars, changelog, contracts, development, edits, facilities, future, ingame, people, programme, projects, queries, report, rnd, sponsors, supply, teams, transfers
+from .. import carrules, cars, changelog, contracts, development, edits, facilities, future, ingame, people, programme, projects, queries, report, rnd, sponsors, supply, teams, transfers
 from .. import history as career
 from .. import results as race_results
 from ..archive import Archive
@@ -472,7 +472,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         return render_template("programme.html", slot=slot, info=info, label=labels.get(slot), token=form_token, waiting=about, queued=request.args.get("queued"),
                                data={**data, "overhaul": everyone["overhaul"], "research": mine["research"] if mine else None, "spent": mine["spent"] if mine else 0})
 
-    def change_engine(slot: str, kind: str, heading: str, **parts):
+    def change_engine(slot: str, kind: str, heading: str, back: str = "programme_page", **parts):
         """Change something about the player's own engine: in the save, or if the game is open, as soon as it closes."""
         if request.form.get("token") != form_token:
             abort(403)
@@ -488,16 +488,16 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             choices.add(career, choice)
             problems = preview(save, choices.waiting(career))["problems"]
             if not problems:
-                return redirect(url_for("programme_page", slot=slot, queued=1))
+                return redirect(url_for(back, slot=slot, queued=1))
             choices.restore(career, old)
-            return not_saved(slot, ValueError(problems[-1]))
+            return not_saved(slot, ValueError(problems[-1]), back)
 
         def change(con):
             done, problems = projects.apply_choices(con, [choice])
             if problems:
                 raise ValueError(f"{problems[0][0].upper()}{problems[0][1:]}.")
             return [{"heading": heading, "changes": done}] if done else []
-        return save_and_report(slot, change, "programme_page")
+        return save_and_report(slot, change, back)
 
     def prices_sent() -> dict[str, int]:
         new = {}
@@ -510,9 +510,9 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     def keep_for_new_careers(new: dict[str, int]) -> None:
         choices.set_new_career(prices={k: v for k, v in programme.check_prices(new).items() if v != programme.PRICES[k][1]})
 
-    def not_saved(slot: str, problem: ValueError):
+    def not_saved(slot: str, problem: ValueError, back: str = "programme_page"):
         key = secrets.token_urlsafe(8)
-        results[key] = {"error": f"{str(problem)[0].upper()}{str(problem)[1:]}.", "back": "programme_page", "back_to": {}}
+        results[key] = {"error": f"{str(problem)[0].upper()}{str(problem)[1:]}.", "back": back, "back_to": {}}
         return redirect(url_for("saved", slot=slot, key=key))
 
     @app.route("/new-career", methods=["GET", "POST"])
@@ -866,7 +866,10 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     @app.route("/s/<slot>/regulations", methods=["GET", "POST"])
     def regulations(slot):
         if request.method == "GET":
-            return page("regulations.html", slot, queries.regulations)
+            save, info = open_save(slot)
+            waiting = [c for c in choices.waiting(info["career"]) if c["kind"] == projects.CARS]
+            coming = preview(save, waiting)["car_rules"]
+            return page("regulations.html", slot, queries.regulations, cars=coming, waiting=waiting)
         form = request.form
 
         def change(con):
@@ -892,6 +895,23 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
                                 {"heading": "Wind tunnel and CFD", "changes": hours}) if g["changes"]]
 
         return save_and_report(slot, change, "regulations")
+
+    @app.post("/s/<slot>/regulations/cars")
+    def car_rules_saved(slot):
+        """Next season's car rules: one of the game's changes with its own numbers, no change, or whatever the teams vote for."""
+        form = request.form
+        try:
+            season, picked, losses = int(form["season"]), form["group"], []
+            group = None if picked == "vote" else int(picked)
+            for field, raw in form.items():
+                bits = field.split("_")
+                if bits[0] == "loss" and bits[1] == picked:
+                    losses.append([int(bits[2]), int(bits[3]), parse_number(raw, "What's lost", whole=False)])
+        except (KeyError, IndexError):
+            abort(400)
+        except ValueError as e:
+            return not_saved(slot, e, "regulations")
+        return change_engine(slot, projects.CARS, "Car rules", "regulations", season=season, group=group, losses=losses)
 
     @app.route("/s/<slot>/money", methods=["GET", "POST"])
     def money(slot):
