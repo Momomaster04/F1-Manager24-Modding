@@ -29,6 +29,10 @@ The game can't run new logic, so the tool works on the save file between session
 - Two cards on the game's own engine supplier screen, when you create a team: create your own engine, or build it with a partner. They work as one choice with the game's own suppliers, picking your own engine asks who to race with until it's ready, and the new career starts with whatever was picked. Names and prices come from the panel, so changing one there changes it in the game's menus within seconds, even while the game is open; the save itself is only changed once the game is closed
 - Engine supply deals for 2, 3, 4 or 5 seasons, picked on the same screen or on the panel. The game asks for a supplier every winter, so a deal holds in two ways: the other suppliers can't be clicked, and if the save still ends up with another one, the right one is put back. Leaving early costs money. The other teams have deals too, so they stop swapping every year
 - Choices for your own engine once it's racing, on the game's Engines page or the panel: bring in, change or drop a partner, or go back to buying engines. An engine you stop using is kept on hold and can come back later, but it loses ground every season it's away. Changes only happen between seasons.
+- Selling your engine: other teams sign for 2 to 5 seasons and pay for every race, but only if your engine is better than the one they have. A team with a deal can be bought out of it
+- Engine makers that come and go: when an overhaul after 2026 is announced, a carmaker may take over the maker that keeps ending up last, or start a new engine with a customer team. As the FIA you allow or block each one
+- A season report, on the panel and in the game: where every engine started and ended, what it gained, failures, money spent, points and wins, and who supplies whom next season. Old seasons are kept
+- Giving up on an engine you're building sells the factory: half of what you paid in the first year, a quarter after that
 - Engine makers have a heritage rating from their real racing record (Formula 1, Le Mans and other racing), because an engine isn't built in the team's factory. It counts towards every project
 - Facilities, staff and expertise count for engines: the works team's design centre, factory, test centre and technical chief decide how much a project gains and how often it fails, and give every maker a head start on a new engine. Research can go in the wrong direction, and it takes testing to notice
 - Engines shape the car, which the game alone doesn't do: power reaches top speed through drag reduction, scaled to real power gaps, and an engine that runs hot costs cooling and drag on the body and sidepods. It can all be taken off again exactly
@@ -47,9 +51,7 @@ The game can't run new logic, so the tool works on the save file between session
 - Season comparison: what changed in each team's car, stats, engines and engine supplier from one season to the next
 
 **Planned:**
-- Manufacturers entering, leaving and rebranding
-- The player's team starting its own engine programme mid-career
-- An end-of-season engine report, plus a file watcher that runs the tool automatically on each save
+- A file watcher that runs the tool automatically on each save
 
 ## How a save is built
 

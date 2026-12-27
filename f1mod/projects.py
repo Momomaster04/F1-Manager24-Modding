@@ -29,10 +29,10 @@ from __future__ import annotations
 import random
 import sqlite3
 
-from . import contracts, development, future, lineup, programme, rules, workshop
+from . import contracts, development, future, lineup, movers, programme, report, rules, supply, workshop
 from .development import DEV_STATS, DURABILITY_STATS, FULL_GAIN_BELOW, MAX_GAIN_PER_RUN, PERFORMANCE_STATS, _has_table, _setting, _stat, _to_shown, builders, ensure_tables, get_traits, makers
 from .edits import SCORE_LIMIT, STAT_NAMES, _check, _money, match_editor, score_per_point
-from .queries import game_date
+from .queries import game_date, team_names
 
 PARTS = {0: "Engine", 1: "ERS", 2: "Gearbox"}
 POWER, FUEL, THERMAL, ERS_LIFE, GEARBOX_LIFE = DEV_STATS
@@ -89,6 +89,7 @@ CHECK_AFTER = (6, 12, 18)  # races, as in 2026
 START, CANCEL, REDIRECT, RULE, ANNOUNCE, CAP = "start", "cancel", "redirect", "rule", "announce", "cap"  # the kinds of choice the player can make
 PROGRAMME, STOP, NAME, PRICES = "programme", "stop", "name", "prices"  # about their own engine, see programme.py
 DEAL, LEAVE = "deal", "leave"  # with the team's engine supplier, see contracts.py
+SUPPLY, MOVE = "supply", "move"  # selling their engine (supply.py), and the FIA's say in who may join (movers.py)
 FUTURE = "future"  # what happens with their own engine next season, see future.py
 
 
@@ -510,6 +511,11 @@ def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[st
                 done += contracts.sign(con, c["years"], c["season"])
             elif c["kind"] == FUTURE:
                 done += future.plan(con, c["what"], c.get("partner"), c.get("supplier"), c.get("years"), c["season"])
+            elif c["kind"] == SUPPLY:
+                signed, owed = supply.sign(con, c["team"], c["years"], c["season"])
+                done += signed + programme.pay(con, owed, "Buying a team out of its engine deal")
+            elif c["kind"] == MOVE:
+                done += movers.allow(con, c["move"], c["allowed"])
             elif c["kind"] == LEAVE:
                 left, owed = contracts.leave(con, c["season"])
                 done += left + programme.pay(con, owed, "Leaving your supplier")
@@ -535,7 +541,8 @@ def start_programme(con: sqlite3.Connection, partner: str | None, name: str, day
 def stop_programme(con: sqlite3.Connection) -> list[str]:
     number = programme.player_builder(con)
     back = sum(programme.team_gets(con, p, refund(con, p)) for p in _rows(con, "ManufacturerID = ? AND Status = 'running'", (number,))) if number is not None else 0
-    return programme.stop(con) + programme.pay(con, -back)
+    done, sold = programme.stop(con, _today(con))
+    return done + programme.pay(con, -back) + programme.pay(con, -sold, "Your engine factory", "paid to")
 
 
 def turn_off(con: sqlite3.Connection) -> list[str]:
@@ -572,6 +579,11 @@ def describe(con: sqlite3.Connection, choice: dict) -> str:
         return "Give up on your engine"
     if choice["kind"] == PRICES:
         return "New engine prices"
+    if choice["kind"] == SUPPLY:
+        team = team_names(con).get(choice["team"], "A team")
+        return f"{team} buy your engine for {choice['years']} seasons" if choice["years"] else f"Take back your offer to {team}"
+    if choice["kind"] == MOVE:
+        return f"{'Approve' if choice['allowed'] else 'Block'}: {choice['about']}"
     if choice["kind"] == FUTURE:
         text = future.describe(choice["what"], choice.get("partner"), choice.get("supplier"), choice.get("years"))
         return f"{choice['season']}: {text}"
@@ -616,6 +628,16 @@ def read_choice(con: sqlite3.Connection, raw: dict, seed: int) -> dict:
         choice = {"partner": raw.get("partner"), "name": ""}
         if choice["partner"] not in (None, *programme.PARTNERS):
             raise ValueError("that isn't a partner you can choose")
+    elif kind == SUPPLY:
+        choice = {"team": whole("team"), "years": raw.get("years"), "season": future.season_for(con)}
+        if choice["years"] not in (None, *contracts.YEARS):
+            raise ValueError("that isn't how long a deal can be")
+    elif kind == MOVE:
+        choice = {"move": whole("move"), "allowed": raw.get("allowed")}
+        found = next((m for m in movers._planned(con) if m["id"] == choice["move"]), None)
+        if type(choice["allowed"]) is not bool or not found:
+            raise ValueError("that isn't up to you any more")
+        choice["about"] = found["name"] + (" joining" if found["kind"] == movers.JOIN else " taking over")
     elif kind == FUTURE:
         choice = {"what": raw.get("what"), "partner": raw.get("partner"), "supplier": raw.get("supplier"), "years": raw.get("years"), "season": future.season_for(con)}
         if choice["what"] not in (future.KEEP, future.PARTNER, future.ALONE, future.CUSTOMER, future.RETURN) or choice["years"] not in (None, *contracts.YEARS):
@@ -647,7 +669,7 @@ def unseen(con: sqlite3.Connection) -> bool:
 def due(con: sqlite3.Connection) -> bool:
     """Whether `advance` has anything to do."""
     return starts_itself(con) or is_on(con) and (bool(lineup.lost(con)) or bool(_steps(con)) or not _setting(con, "EngineRivalsStarted") or _reached(con) < _season(con)
-                                          or bool(_frozen(con, _season(con))) or future.due(con) or workshop.car_due(con)) or (is_on(con) or contracts.in_use(con)) and contracts.due(con)
+                                          or bool(_frozen(con, _season(con))) or future.due(con) or supply.due(con) or movers.due(con) or workshop.car_due(con)) or (is_on(con) or contracts.in_use(con)) and contracts.due(con)
 
 
 def _frozen(con: sqlite3.Connection, season: int) -> list[dict]:
@@ -740,10 +762,11 @@ def _overhaul_plan(con: sqlite3.Connection, season: int, focus: str, rng: random
 def _new_season(con: sqlite3.Connection, season: int, day: int, rng: random.Random) -> tuple[list[dict], int]:
     """What happens to the engines when a season starts. Returns (summary groups, money back to the player)."""
     name, focus = rules.rule(con, season)
+    report.ended(con, season - 1)
     groups, back = lineup.debut(con, season), 0
     if name == rules.OVERHAUL:
         arrived, owed = programme.debut(con, season)
-        groups, back = groups + arrived, -owed
+        groups, back = groups + movers.arrive(con, season) + arrived, -owed
     mine, everyone = player_maker(con), makers(con)
     running = _rows(con, "Status = 'running'")
     for p in [p for p in running if p["Target"] != NOW and p["For"] == season and not races_done(con, p, day)]:
@@ -789,6 +812,7 @@ def _new_season(con: sqlite3.Connection, season: int, day: int, rng: random.Rand
     con.execute("DELETE FROM F1Mod_EngineResearch WHERE Season <= ?", (season,))
     con.execute("DELETE FROM F1Mod_EngineDirections WHERE Season <= ?", (season,))
     _check_upgrades(con, season)
+    report.started(con, season)
     _set(con, "EngineSeason", season)
     return groups, back
 
@@ -815,7 +839,7 @@ def _rival_starts(con: sqlite3.Connection, maker_id: int, day: int, season: int,
         if direction(con, maker_id, overhaul, key) == (True, True):
             _redirect(con, maker_id, overhaul, key)
     for target in dict.fromkeys((first, NOW, REGS, NEXT)):
-        if closed(con, target, season) or (target == NEXT and progress < 0.5):
+        if closed(con, target, season) or (target == NEXT and progress < 0.5) or (maker_id < 0 and target != REGS):  # a builder has no engine to upgrade yet
             continue
         for part_type in PARTS:
             keys = [k for k in STATS if k[0] == part_type and not blocked(con, maker_id, k, target, season)]
@@ -846,6 +870,7 @@ def _next_engine(con: sqlite3.Connection) -> tuple[list[dict], int]:
             _stop(con, p, refund(con, p), _today(con), "the engine was put on hold")
         for table in ("F1Mod_EngineResearch", "F1Mod_EngineDirections"):
             con.execute(f"DELETE FROM {table} WHERE ManufacturerID = ?", (number,))
+        back += supply.drop(con)
     return groups, back
 
 
@@ -858,7 +883,7 @@ def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
     _tables(con)
     put_back = lineup.repair(con)
     rng, mine, arrived, bill = random.Random(seed), player_maker(con), {}, 0
-    factory = 0
+    factory = income = 0
     first = not _setting(con, "EngineRivalsStarted")
     start = int(_setting(con, "EngineProjectsDay") or _today(con))
     current = _reached(con)
@@ -866,6 +891,7 @@ def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
         _check_upgrades(con, current)
     groups, back = _stop_frozen(con, current, start)
     groups, bill = put_back + groups, bill - back
+    report.started(con, current)  # for a career that only just turned this on
     steps = _steps(con)
     for day, season in ([(start, current)] if first else []) + steps:
         while current < season:
@@ -877,6 +903,7 @@ def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
         name = rules.rule(con, season)[0]
         if day > start:
             factory += programme.instalment(con, season, day)
+            income += supply.income(con, season)
             for maker_id, maker, masters in makers(con):  # customers get what their supplier had before this race
                 for team_id, team in development._customers(con, maker_id):
                     if name != rules.LOCKED and development._copy_to_customer(con, masters, team_id):
@@ -907,7 +934,8 @@ def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
     _set(con, "EngineSeason", current)
     more, back = _next_engine(con)
     groups, bill = groups + more, bill - back
-    groups += contracts.advance(con)
+    groups += supply.carry_out(con) + movers.consider(con) + contracts.advance(con)
+    report.started(con, current)
     match_editor(con)
     if workshop.match_car(con):
         groups.append({"heading": "Engines and cars", "changes": ["Every car's top speed and cooling now match its engine"]})
@@ -916,7 +944,7 @@ def advance(con: sqlite3.Connection, seed: int) -> list[dict]:
     _set(con, "EngineProjectsDay", max([start, *(d for d, _ in steps)]))
     if arrived:
         groups.append({"heading": "Customer teams", "changes": [f"{team} now has {name}'s latest engine" for team, name in arrived.items()]})
-    paid = programme.pay(con, bill) + programme.pay(con, factory, "Your engine factory")
+    paid = programme.pay(con, bill) + programme.pay(con, factory, "Your engine factory") + programme.pay(con, -income, "Teams racing with your engine", "paid to")
     return groups + ([{"heading": "Money", "changes": paid}] if paid else [])
 
 
@@ -954,7 +982,7 @@ def view(con: sqlite3.Connection) -> dict:
     today, season, mine = _today(con), _season(con), player_maker(con)
     team = con.execute("SELECT TeamID FROM Player").fetchone()[0]
     balance = con.execute("SELECT Balance FROM Finance_TeamBalance WHERE TeamID = ?", (team,)).fetchone()
-    cars = workshop.on_the_car(con)
+    cars, moves = workshop.on_the_car(con), movers.view(con)
     overhaul, gaps = target_season(con, REGS, season), behind(con)
     labels = {NOW: f"{season} engine", NEXT: f"{season + 1} engine", REGS: f"{overhaul} new engine" if overhaul else "New engine"}
     targets = [{"key": t, "label": labels[t], "closed": closed(con, t, season),
@@ -982,5 +1010,5 @@ def view(con: sqlite3.Connection) -> dict:
             "bench": {"build_up": BUILD_UP_HOURS, "first_year": FIRST_YEAR_HOURS, "later": HOURS}, "cap_limits": CAP_LIMITS,
             "balance": balance[0] if balance else None, "targets": targets, "everyone": everyone, "overhaul": overhaul, "locked": rules.rule(con, season)[0] == rules.LOCKED,
             "pushes": [{"key": k, "label": v[0], "races": v[1], "risk": round((v[4] if mine is None else risk(con, mine, k)) * 100)} for k, v in PUSHES.items()],
-            "calendar": rules.calendar(con, today), "rules": [{"key": k, "label": rules.RULES[k][0], "help": rules.RULES[k][1]} for k in (rules.SAME, rules.MINOR, rules.FREEZE, rules.OVERHAUL)],
+            "calendar": [{**r, "moves": moves.get(r["season"], [])} for r in rules.calendar(con, today)], "report": report.view(con) if is_on(con) else None, "rules": [{"key": k, "label": rules.RULES[k][0], "help": rules.RULES[k][1]} for k in (rules.SAME, rules.MINOR, rules.FREEZE, rules.OVERHAUL)],
             "focus": [{"key": k, "label": v} for k, v in rules.FOCUS.items()]}

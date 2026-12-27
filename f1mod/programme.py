@@ -30,10 +30,13 @@ PRICES = {  # key: (label, default, unit)
     "BMW": ("BMW pays towards projects, a year", 15 * M, "$"),
     "Bentley": ("Bentley pays towards projects, a year", 18 * M, "$"),
     "Lamborghini": ("Lamborghini pays towards projects, a year", 22 * M, "$"),
+    "supply": ("A team pays you for your engine, a year", 20 * M, "$"),
     "short": ("Extra for a one-year supplier deal", 3 * M, "$"),
     "leave": ("Leaving a supplier early, for each year left", 10 * M, "$"),
 }
 PARTNERS = ("Porsche", "BMW", "Bentley", "Lamborghini")
+GIVE_UP = (50, 25)  # % of the factory money that comes back in the first year, and after that
+YEAR = 365  # days
 LIMITS = {"$": (0, 500 * M), "%": (0, 100)}
 ENOUGH_RACES = 12  # with fewer than this left before an overhaul, an engine waits for the one after
 UNKNOWN_RACES = 48  # what the factory is spread over while no overhaul has been announced
@@ -41,6 +44,12 @@ NAME_LIMIT = 20
 TRAITS = {False: {"RnD": 5, "Budget": 6, "Consistency": 5, "Risk": 5}, True: {"RnD": 6, "Budget": 7, "Consistency": 6, "Risk": 5}}
 EXPERTISE_ALONE, EXPERTISE_PARTNER = 250, (300, 2)  # with a partner: this, and this much for each point of its heritage
 ENGINE_PAYMENT = 0  # Finance_Enum_TransactionType: EnginePurchase, shown under Powertrain in the game's finances
+
+
+def partners(con: sqlite3.Connection) -> list[str]:
+    """Carmakers looking for a team. One that makes its own engine isn't."""
+    busy = {n for _, n, _ in makers(con)} | {n for _, n, _, _ in builders(con)}
+    return [p for p in PARTNERS if p not in busy]
 
 
 # ---- prices ----
@@ -85,7 +94,7 @@ def set_prices(con: sqlite3.Connection, new: dict[str, int]) -> list[str]:
     return changes
 
 
-def pay(con: sqlite3.Connection, amount: int, what: str = "Engine projects") -> list[str]:
+def pay(con: sqlite3.Connection, amount: int, what: str = "Engine projects", received: str = "returned to") -> list[str]:
     """Take money from the player's team (or give it back), as one engine payment in the game's finances."""
     if not amount:
         return []
@@ -93,7 +102,7 @@ def pay(con: sqlite3.Connection, amount: int, what: str = "Engine projects") -> 
     con.execute("UPDATE Finance_TeamBalance SET Balance = Balance - ? WHERE TeamID = ?", (amount, team))
     con.execute("INSERT INTO Finance_Transactions (TeamID, Day, Value, TransactionType, Reference, AffectsCostCap) VALUES (?, ?, ?, ?, -1, 0)",
                 (team, today, -amount, ENGINE_PAYMENT))
-    return [f"{what}: {_money(abs(amount))} {'paid by' if amount > 0 else 'returned to'} your team"]
+    return [f"{what}: {_money(abs(amount))} {'paid by' if amount > 0 else received} your team"]
 
 
 # ---- the programme ----
@@ -211,7 +220,7 @@ def start(con: sqlite3.Connection, partner: str | None, name: str, day: int) -> 
     reason = cant_start(con)
     if reason:
         raise ValueError(reason)
-    if partner is not None and partner not in PARTNERS:
+    if partner is not None and partner not in partners(con):
         raise ValueError(f"{partner} isn't looking for a team")
     name = _free_name(con, name or default_name(con, partner))
     _tables(con)
@@ -229,18 +238,24 @@ def start(con: sqlite3.Connection, partner: str | None, name: str, day: int) -> 
             f"{name} started{f' with {partner}' if partner else ''}. It races when the next overhaul comes"], first
 
 
-def stop(con: sqlite3.Connection) -> list[str]:
-    """Give up on the engine. What's been paid is gone."""
+def money_back(con: sqlite3.Connection, number: int, day: int) -> int:
+    """What the team gets for its part of the factory if it gives up. A partner sells its own part."""
+    row = _row(con, number)
+    return row["paid"] * GIVE_UP[day - row["day"] >= YEAR] // 100
+
+
+def stop(con: sqlite3.Connection, day: int) -> tuple[list[str], int]:
+    """Give up on the engine, and sell the factory for less than it cost. Returns (what was done, money back)."""
     number = player_builder(con)
     if number is None:
         raise ValueError("you aren't building an engine")
-    name, paid = workshop._maker(con, number)[0], _row(con, number)["paid"]
+    name, paid, back = workshop._maker(con, number)[0], _row(con, number)["paid"], money_back(con, number, day)
     for table, column in (("F1Mod_NewMakers", "MakerID"), ("F1Mod_Programme", "MakerID"), ("F1Mod_PartnerMoney", "MakerID"), ("F1Mod_EngineResearch", "ManufacturerID"),
                           ("F1Mod_EngineDirections", "ManufacturerID"), ("F1Mod_EngineExpertise", "ManufacturerID"), ("F1Mod_EngineTraits", "ManufacturerID"),
                           ("F1Mod_EngineProjects", "ManufacturerID")):
         if _has_table(con, table):
             con.execute(f"DELETE FROM {table} WHERE {column} = ?", (number,))
-    return [f"{name} was given up. The {_money(paid)} spent on the factory is gone"]
+    return [f"{name} was given up. The factory cost you {_money(paid)} and sold for {_money(back)}"], back
 
 
 # ---- the factory ----
@@ -318,22 +333,10 @@ def debut(con: sqlite3.Connection, season: int) -> tuple[list[dict], int]:
             continue
         if number == mine:
             bill += owed(con, number)
-        others = makers(con)
-        average = {key: sum(lineup._score(con, m, *key) or 0 for m, _, _ in others) / len(others) for key in DEV_STATS}
-        cheapest = con.execute("SELECT Value FROM Parts_Enum_EngineManufacturers ORDER BY Cost, Value LIMIT 1").fetchone()[0]
-        designs = lineup._team_designs(con, team_id)
-        lineup._make_masters(con, designs, lineup._designs(con, cheapest))
-        new = lineup._enter(con, name, team_id, designs, cheapest)
-        lineup._renumber(con, number, new)
+        new = lineup.arrive(con, number, name, team_id, started, season)
         for table in ("F1Mod_Programme", "F1Mod_PartnerMoney"):
             con.execute(f"UPDATE {table} SET MakerID = ? WHERE MakerID = ?", (new, number))
         con.execute("UPDATE F1Mod_Programme SET Paid = Paid + ? WHERE MakerID = ?", (owed(con, new), new))
-        for (part, stat), score in average.items():
-            move_stat(con, designs[part], part, stat, shown_value(stat, score))
-        con.execute("DELETE FROM F1Mod_NewMakers WHERE MakerID = ?", (number,))
-        lineup._own_engine(con, new, team_id)
-        lineup._remember(con, new, name, team_id, started, season)
-        match_editor(con, team_id)
         groups.append({"heading": name, "changes": [f"{name} is ready for its first season, and {team_names(con)[team_id]} are its works team"]})
     return groups, bill
 
@@ -342,7 +345,7 @@ def debut(con: sqlite3.Connection, season: int) -> tuple[list[dict], int]:
 
 def offer(now: dict[str, int], alone: str, together: dict[str, str]) -> dict:
     """What each way to make an engine costs and brings, at these prices. The names are what the engine would be called."""
-    return {"partners": [{"name": p, "heritage": heritage.rating(p), "record": heritage.record(p), "pays": now[p], "engine": together[p]} for p in PARTNERS],
+    return {"partners": [{"name": p, "heritage": heritage.rating(p), "record": heritage.record(p), "pays": now[p], "engine": together[p]} for p in together],
             "alone": {"heritage": heritage.NEWCOMER, "engine": alone},
             "costs": {who: {"upfront": _part(now, partner, "upfront"), "rest": max(0, _part(now, partner, "factory") - _part(now, partner, "upfront"))}
                       for who, partner in (("alone", None), ("partner", PARTNERS[0]))},
@@ -369,11 +372,12 @@ def view(con: sqlite3.Connection) -> dict:
         total = _share(con, row["partner"], "factory")
         when = debut_season(con, number)
         built = {"name": name, "partner": row["partner"], "debut": when, "started": f"{game_date(row['day']):%d %b %Y}".lstrip("0"), "paid": row["paid"], "total": max(total, row["paid"]),
-                "each": math.ceil(owed(con, number) / races), "races": races if when else None, "heritage": workshop.maker_heritage(con, number),
+                "back": money_back(con, number, day), "each": math.ceil(owed(con, number) / races), "races": races if when else None, "heritage": workshop.maker_heritage(con, number),
                 "partner_pays": price(con, row["partner"]) if row["partner"] else 0, "partner_left": partner_left(con, number, season)}
-    from . import future
+    from . import future, movers, supply
     seasons = ready - contracts.coming(con) if ready else None  # the season that's over doesn't count
     own = mine(con)
     return {"mine": built, "own_name": workshop._maker(con, own)[0] if own is not None else None, "cant_start": "" if number is not None else reason, "season": season, "debut": ready, "seasons": seasons,
-            "missed": before if before and before != ready else None, "deal": contracts.view(con), "future": future.view(con),
-            **offer(prices(con), default_name(con, None), {p: default_name(con, p) for p in PARTNERS})}
+            "missed": before if before and before != ready else None, "deal": contracts.view(con), "future": future.view(con), "supply": supply.view(con),
+            "renamed": [{"game": movers.game_name(con, m, n), "now": n} for m, n, _ in makers(con) if movers.game_name(con, m, n) != n],
+            **offer(prices(con), default_name(con, None), {p: default_name(con, p) for p in partners(con)})}

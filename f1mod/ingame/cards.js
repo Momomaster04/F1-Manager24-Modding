@@ -130,7 +130,7 @@
     }
 
     // The supplier's name as the game shows it, for a deal that knows it as the save does ("Honda" is "Honda RBPT")
-    const signedWith = (at) => data.deal && data.deal.locked ? at.suppliers.filter((n) => n.indexOf(data.deal.maker) === 0)[0] || "" : "";
+    const signedWith = (at) => data.deal && data.deal.locked ? at.suppliers.filter((n) => n.indexOf(data.deal.card || data.deal.maker) === 0)[0] || "" : "";
 
     // Under the game's suppliers: who you're signed with, who to race with until your own engine is ready, or how long to sign for
     function supplierPanel(at) {
@@ -141,7 +141,7 @@
         const say = (text, colour) => title(line, text, { color: colour, fontSize: "1.15rem" });
         const add = (text, colour) => words(line, text, { color: colour || DIM, marginLeft: "1rem" });
         if (held) {
-            say("Signed with " + held + " until the end of " + deal.last, CREAM);
+            say("Signed with " + (deal.card && deal.card !== deal.maker ? deal.maker : held) + " until the end of " + deal.last, CREAM);
             add(refused ? "You can't switch before then." : debut === deal.last + 1 ? "Then your own engine takes over." : "", refused ? "#fe4767" : DIM);
             const row = box(side, {});
             chip(row, "Leave the deal", money(deal.leave), false, () => ask({ leave: true }));
@@ -254,6 +254,7 @@
         };
         if (problem) note(problem, { color: "#fe4767" });
         if (!data) return;
+        for (const r of data.renamed || []) note(r.game + " is now " + r.now + ".");
 
         if (data.mine) {  // already being built: nothing to choose
             head(data.mine.name);

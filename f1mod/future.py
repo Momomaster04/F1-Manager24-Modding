@@ -62,7 +62,7 @@ def plan(con: sqlite3.Connection, what: str, partner: str | None, supplier: str 
     if what not in ((KEEP, RETURN) if held else (KEEP, PARTNER, ALONE, CUSTOMER)):
         raise ValueError("that isn't something you can do with your engine now")
     now = programme.partner_of(con, number) if number else None
-    if what == PARTNER and partner not in programme.PARTNERS:
+    if what == PARTNER and partner not in programme.partners(con):
         raise ValueError(f"{partner} isn't looking for a team")
     if what == CUSTOMER:
         years = years or USUAL_YEARS
@@ -188,5 +188,5 @@ def view(con: sqlite3.Connection) -> dict | None:
     partner = programme.partner_of(con, held[0] if held else number)
     return {"name": held[1] if held else workshop._maker(con, number)[0], "on_hold": held is not None, "season": row[1] if row else season_for(con), "partner": partner,
             "planned": dict(zip(("what", "partner", "supplier", "years"), row[2:])) if row else {"what": KEEP, "partner": None, "supplier": None, "years": None},
-            "partners": [{"name": p, "pays": programme.price(con, p)} for p in programme.PARTNERS], "suppliers": sorted(_others(con, number)),
+            "partners": [{"name": p, "pays": programme.price(con, p)} for p in programme.partners(con)], "suppliers": sorted(_others(con, number)),
             "years": list(contracts.YEARS), "usual_years": USUAL_YEARS}

@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Season report · FIA Control{% endblock %}
+{% macro change(n) %}<span class="{{ 'went-up' if n > 0 else 'went-down' if n < 0 }}">{{ '%+.1f' | format(n) if n else '–' }}</span>{% endmacro %}
+{% block content %}
+{% if not data %}
+<h1>Season report</h1>
+<p class="empty">The report starts with your first engine project. Pick one in the game: Engines, then Development.</p>
+{% else %}
+<div class="race-head">
+  <h1>Season report <span class="muted">· {{ data.season }}</span></h1>
+  {% if data.seasons | length > 1 %}
+  <form method="get" action="{{ request.path }}">
+    <label>Season
+      <select name="season" onchange="this.form.submit()">{% for y in data.seasons %}<option value="{{ y }}" {{ 'selected' if y == data.season }}>{{ y }}</option>{% endfor %}</select>
+    </label>
+    <noscript><button class="btn">Show</button></noscript>
+  </form>
+  {% endif %}
+</div>
+<p class="muted">{% if data.over %}The season is over.{% elif not data.raced %}No races yet.{% else %}So far, after {{ data.raced }} of {{ data.total }} races.{% endif %}
+  Engines are rated from 80 to 100, counting power, fuel use, heat and reliability.</p>
+{% if data.highlights %}
+<div class="highlights">
+  {% for h in data.highlights %}<section class="card"><p class="muted">{{ h.title }}</p><p><strong>{{ h.name }}</strong> <span>{{ h.value }}</span></p></section>{% endfor %}
+</div>
+{% endif %}
+<section class="card">
+  <h2>Every engine</h2>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>Engine</th><th class="num">Start</th><th class="num">{{ 'End' if data.over else 'Now' }}</th><th class="num">Change</th><th class="num">Places</th><th class="num">Projects</th><th class="num">Failures</th><th class="num">Spent</th><th class="num">Points</th><th class="num">Wins</th><th>Raced by</th></tr></thead>
+    <tbody>
+      {% for m in data.makers %}{% set moved = m['from'] - m.place %}
+      <tr class="{{ 'highlight' if m.yours }}">
+        <td>{{ m.place }}</td><td><span class="team"><i style="background: {{ m.colour }}"></i>{{ m.name }}</span></td>
+        <td class="num">{{ '%.1f' | format(m.start) }}</td><td class="num"><strong>{{ '%.1f' | format(m.end) }}</strong></td><td class="num">{{ change(m.gain) }}</td>
+        <td class="num">{% if moved > 0 %}<span class="went-up">Up {{ moved }}</span>{% elif moved < 0 %}<span class="went-down">Down {{ -moved }}</span>{% else %}–{% endif %}</td>
+        <td class="num">{{ m.projects }}</td><td class="num">{{ m.failures }}</td><td class="num">{{ m.spent | money }}</td>
+        <td class="num">{{ m.points }}</td><td class="num">{{ m.wins }}</td><td>{{ m.teams | join(', ') }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+<section class="card">
+  <h2>What changed</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Engine</th>{% for s in (data.makers[0].stats if data.makers else []) %}<th class="num">{{ s.label }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for m in data.makers %}
+      <tr class="{{ 'highlight' if m.yours }}"><td>{{ m.name }}</td>{% for s in m.stats %}<td class="num">{{ '%.1f' | format(s.end) }}{% if s.change %} {{ change(s.change) }}{% endif %}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% if data.deals %}
+<section class="card">
+  <h2>Who supplies whom in {{ data.season + 1 }}</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Team</th><th>{{ data.season }}</th><th>{{ data.season + 1 }}</th></tr></thead>
+    <tbody>
+      {% for d in data.deals %}
+      <tr class="{{ 'highlight' if d.yours }}">
+        <td><span class="team"><i style="background: {{ d.colour }}"></i>{{ d.team }}</span></td><td>{{ d.now }}</td>
+        <td>{% if not d.next %}<span class="muted">Not signed yet</span>{% elif d.next != d.now %}{{ d.next }} <span class="tag">New</span>{% else %}{{ d.next }} <span class="muted">{{ 'their own' if d.own else 'until ' ~ d.until }}</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -20,6 +20,7 @@ from .queries import career_id, f1_teams, team_names
 YEARS = (2, 3, 4, 5)
 USUAL = 2  # when the player doesn't say
 FROM = "ContractsFrom"  # the first season the player's supplier needs a deal
+RED_BULL, RACING_BULLS = 3, 8  # they have the same owner
 OLD_DEALS_END = lineup.SEASON - 1  # the real deals in 2024 ran to the end of those rules
 
 
@@ -156,6 +157,12 @@ def _unsigned(con: sqlite3.Connection) -> list[int]:
     return [t for t in teams if t not in have]
 
 
+def _owners_engine(con: sqlite3.Connection, team: int) -> int | None:
+    """Racing Bulls always race with Red Bull's engine, once Red Bull make one."""
+    row = con.execute("SELECT Value FROM Parts_Enum_EngineManufacturers WHERE TeamID = ?", (RED_BULL,)).fetchone()
+    return row[0] if row and team == RACING_BULLS else None
+
+
 def due(con: sqlite3.Connection) -> bool:
     return coming(con) == _current_season(con) and (_setting(con, FROM) is None or bool(_wrong(con)) or bool(_unsigned(con)))
 
@@ -181,7 +188,7 @@ def advance(con: sqlite3.Connection) -> list[dict]:
             if first == last:
                 changes += programme.pay(con, programme.price(con, "short"), "One-year engine deal")
         else:
-            maker, first = _supplier(con, team, season), season
+            maker, first = _owners_engine(con, team) or _supplier(con, team, season), season
             years = random.Random(f"{career_id(con)}/{team}/{season}").choice(YEARS)
             last = OLD_DEALS_END if season <= OLD_DEALS_END else season + years - 1
         con.execute("INSERT OR REPLACE INTO F1Mod_SupplierDeals VALUES (?, ?, ?, ?)", (team, maker, first, last))
@@ -211,7 +218,9 @@ def view(con: sqlite3.Connection) -> dict | None:
         return None
     now, held, season = deal(con), locked(con), coming(con)
     row = con.execute("SELECT LastSeason - FirstSeason + 1 FROM F1Mod_SupplierDeals WHERE TeamID = ? AND FirstSeason = ?", (_player(con), season)).fetchone() if _has_table(con, "F1Mod_SupplierDeals") else None
-    return _shown(now, held is not None, season, row[0] if row and row[0] in YEARS else None, programme.price(con, "short"), leaving_costs(con, now, _current_season(con)) if now and now["first"] <= _current_season(con) else 0)
+    from . import movers  # it needs this file too
+    shown = _shown(now, held is not None, season, row[0] if row and row[0] in YEARS else None, programme.price(con, "short"), leaving_costs(con, now, _current_season(con)) if now and now["first"] <= _current_season(con) else 0)
+    return {**shown, "card": movers.game_name(con, now["maker_id"], now["maker"]) if now and now["maker_id"] else None}
 
 
 def new_career_view(years: int | None, now: dict[str, int]) -> dict:

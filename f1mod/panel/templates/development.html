@@ -63,7 +63,7 @@
 <table class="data">
   <thead><tr><th>Season</th><th>Rules</th><th></th></tr></thead>
   <tbody>{% for r in p.calendar %}
-    <tr><td>{{ r.season }}</td><td>{{ r.label }}{% if r.focus_label %}: {{ r.focus_label }}{% endif %}</td><td class="muted">{{ r.state }}</td></tr>
+    <tr><td>{{ r.season }}</td><td>{{ r.label }}{% if r.focus_label %}: {{ r.focus_label }}{% endif %}{% for m in r.moves %}<br><small class="muted">{{ m.text }}{{ '' if m.allowed else ' (blocked)' }}</small>{% endfor %}</td><td class="muted">{{ r.state }}</td></tr>
   {% endfor %}</tbody>
 </table>
 {% elif data.reset %}

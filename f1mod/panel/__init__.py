@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, abort, jsonify, redirect, render_template, request, url_for
 
-from .. import cars, changelog, contracts, development, edits, facilities, future, ingame, people, programme, projects, queries, rnd, sponsors, teams, transfers
+from .. import cars, changelog, contracts, development, edits, facilities, future, ingame, people, programme, projects, queries, report, rnd, sponsors, supply, teams, transfers
 from .. import history as career
 from .. import results as race_results
 from ..archive import Archive
@@ -24,7 +24,7 @@ REPORT_LIMIT = 200_000  # bytes, for a report from our page inside the game
 SCREEN_LIMIT, MOST_SCREENS = 3_000_000, 200  # what the screen recorder may send, and how many screens are kept
 CHOICES_FILE = "engine-choices.json"
 CHOICE_LIMIT = 2_000  # bytes, for one choice made on our page inside the game
-ENGINE_KINDS = (projects.PROGRAMME, projects.STOP, projects.NAME, projects.PRICES, projects.DEAL, projects.LEAVE, projects.FUTURE)  # what the Your engine page changes
+ENGINE_KINDS = (projects.PROGRAMME, projects.STOP, projects.NAME, projects.PRICES, projects.DEAL, projects.LEAVE, projects.FUTURE, projects.SUPPLY)  # what the Your engine page changes
 EDITS_SHOWN = 100  # on the Changes page; older ones are still kept
 DEFAULT_BACKUP_DIR = Path(__file__).resolve().parents[2] / "work" / "backups"
 DEFAULT_ARCHIVE = Path(__file__).resolve().parents[2] / "work" / "results.sqlite"
@@ -244,7 +244,13 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             return ingame_reply(problems[-1])
         if choice["kind"] == projects.FUTURE and choice["what"] == future.KEEP and not planned_in(found[1]):
             choices.discard(career, projects.FUTURE)  # that's what happens anyway
+        if choice["kind"] == projects.SUPPLY and choice["years"] is None and not signed_in(found[1], choice["team"]):
+            choices.remove(career, {c["id"] for c in choices.waiting(career) if c["kind"] == projects.SUPPLY and c["team"] == choice["team"]})  # it was only waiting
         return ingame_reply()
+
+    def signed_in(save: Save, team: int) -> bool:
+        with save.read() as con:
+            return team in supply.signed(con)
 
     def planned_in(save: Save) -> bool:
         with save.read() as con:
@@ -551,6 +557,20 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         if what not in (future.KEEP, future.PARTNER, future.ALONE, future.CUSTOMER, future.RETURN) or years and years not in {str(y) for y in contracts.YEARS}:
             abort(400)
         return change_engine(slot, projects.FUTURE, "Your engine", what=what, partner=partner or None, supplier=request.form.get("supplier"), years=int(years) if years else None, season=season)
+
+    @app.post("/s/<slot>/engine/supply")
+    def supply_saved(slot):
+        team, years = request.form.get("team", ""), request.form.get("years", "")
+        if not team.isdigit() or years and years not in {str(y) for y in contracts.YEARS}:
+            abort(400)
+        with open_save(slot)[0].read() as con:
+            season = future.season_for(con)
+        return change_engine(slot, projects.SUPPLY, "Your customers", team=int(team), years=int(years) if years else None, season=season)
+
+    @app.route("/s/<slot>/report")
+    def report_page(slot):
+        season = request.args.get("season", type=int)
+        return page("report.html", slot, lambda con: report.view(con, season) if projects.is_on(con) else None)
 
     @app.post("/s/<slot>/engine/deal")
     def supplier_deal_saved(slot):

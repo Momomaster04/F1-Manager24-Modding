@@ -21,8 +21,8 @@
   {% if mine.partner %}<p class="field"><span>{{ mine.partner }}'s money left for projects this year</span><strong>{{ mine.partner_left | money }} of {{ mine.partner_pays | money }}</strong></p>{% endif %}
   <p class="field"><span>Heritage</span><strong>{{ mine.heritage }}</strong></p>
   <p class="muted">You choose its projects in the game: Engines, then Development.</p>
-  <form method="post" action="{{ url_for('programme_stop', slot=slot) }}" onsubmit='return confirm({{ ("Give up on " ~ mine.name ~ "? The money spent on the factory is gone.") | tojson }})'>
-    <input type="hidden" name="token" value="{{ token }}"><button class="btn">Give up on this engine</button>
+  <form method="post" action="{{ url_for('programme_stop', slot=slot) }}" onsubmit='return confirm({{ ("Give up on " ~ mine.name ~ "? You get " ~ (mine.back | money) ~ " of the factory money back.") | tojson }})'>
+    <input type="hidden" name="token" value="{{ token }}"><button class="btn">Give up on this engine, get {{ mine.back | money }} back</button>
   </form>
 </section>
 {% elif data.cant_start %}
@@ -66,6 +66,24 @@
     <p class="muted">Changes only happen between seasons. An engine you stop using is kept on hold, so you can bring it back.</p>
     <button class="btn">Save the plan</button>
   </form>
+</section>
+{% endif %}
+{% if data.supply %}
+{% set sell = data.supply %}
+<section class="card">
+  <h2>Sell your engine</h2>
+  <p>A team pays you {{ sell.price | money }} a year, race by race, and only wants an engine that's better than its own. You can supply up to {{ sell.most }}. New deals start in {{ sell.season }}.</p>
+  <div class="scroll"><table class="data">
+    <thead><tr><th>Team</th><th>Engine now</th><th>Your engine</th><th></th></tr></thead>
+    <tbody>{% for t in sell.teams %}
+      <tr><td>{{ t.team }}</td><td>{{ t.supplier }}{% if t.until %} until {{ t.until }}{% endif %}</td>
+        <td>{% if t.years %}<strong>Signed for {{ t.years }} seasons</strong>{% elif t.wants and sell.full %}You can't supply any more{% elif t.wants %}Interested{% if t.cost %}, costs you {{ t.cost | money }} to buy them out{% endif %}{% else %}{{ t.why }}{% endif %}</td>
+        <td>{% if t.years or t.wants and not sell.full %}<form method="post" action="{{ url_for('supply_saved', slot=slot) }}" class="field">
+          <input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="team" value="{{ t.id }}">
+          {% if t.years %}<button class="btn">Take it back</button>{% else %}<select name="years" aria-label="Seasons">{% for y in sell.years %}<option value="{{ y }}" {{ 'selected' if y == sell.usual_years }}>{{ y }} seasons</option>{% endfor %}</select><button class="btn">Sign</button>{% endif %}
+        </form>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
 </section>
 {% endif %}
 {% if data.deal %}

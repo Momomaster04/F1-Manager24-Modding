@@ -133,7 +133,7 @@ class ProgrammeTests(unittest.TestCase):
         self.choose(con)
         number, before = programme.player_builder(con), balance(con)
         projects.stop_programme(con)
-        self.assertEqual(balance(con) - before, 10 * M)  # the project hadn't raced yet; the factory is gone
+        self.assertEqual(balance(con) - before, 15 * M)  # the project hadn't raced yet, so 10 of it, and half of what the factory cost
         self.assertIsNone(projects.player_maker(con))
         self.assertEqual(con.execute("SELECT COUNT(*) FROM F1Mod_EngineProjects WHERE ManufacturerID = ?", (number,)).fetchone()[0], 0)
         self.assertEqual(programme.cant_start(con), "")

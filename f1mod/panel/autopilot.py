@@ -63,7 +63,7 @@ class Choices:
 
     def add(self, career: str, choice: dict) -> None:
         """Add a choice. A new one about the same thing replaces the old one."""
-        about = {projects.START: ("target", "part"), projects.REDIRECT: ("part", "stat"), projects.RULE: ("season",), projects.ANNOUNCE: ("season",), projects.CANCEL: ("project",)}.get(choice["kind"], ())
+        about = {projects.START: ("target", "part"), projects.REDIRECT: ("part", "stat"), projects.RULE: ("season",), projects.ANNOUNCE: ("season",), projects.CANCEL: ("project",), projects.SUPPLY: ("team",), projects.MOVE: ("move",)}.get(choice["kind"], ())
         same = lambda c: c["kind"] == choice["kind"] and all(c[k] == choice[k] for k in about)
         with self.lock:
             data = self._load()

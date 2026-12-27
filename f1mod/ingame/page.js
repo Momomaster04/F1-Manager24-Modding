@@ -11,7 +11,7 @@
     const C = { panel: "#1c1c29", row: "#272833", head: "#383c4b", item: "#2f3044", edge: "#4c4c65", cream: "#f8f4f0", dark: "#1d1d2a",
                 dim: "#b4b5c2", red: "#e8002d", up: "#00fff7", down: "#fe4767" };
     const SECTIONS = ["Performance", "Durability"];
-    const TABS = ["OVERVIEW", "DEVELOPMENT", "RULES"];
+    const TABS = ["OVERVIEW", "DEVELOPMENT", "RULES", "SEASON"];
     const CAP_STEP = 5000000;
     let button = null, overlay = null, request = 0, tab = "OVERVIEW";
     let target = null;     // which engine is being worked on
@@ -292,6 +292,64 @@
         option("Go back to buying engines", false, () => { buying = true; draw(data); });
     }
 
+    // Teams that could race with your engine. They only want one that's better than what they have
+    function customers(parent, p) {
+        const s = p.own.supply;
+        if (!s) return;
+        const box_ = panel(parent, true, { marginBottom: "0.7rem", flexShrink: "0" }, "0.5rem 1.2rem");
+        const line = row(box_, { flexWrap: "wrap" });
+        label(line, "Sell your engine from " + s.season + ":", { fontSize: "1.15rem", fontWeight: "bold", marginRight: "0.8rem" });
+        const button = (text, chosen, choice) => press(line, text, { height: "2rem", marginRight: "0.4rem", padding: "0 0.8rem", fontSize: "1rem" }, chosen ? LIT : IDLE, () => choose(choice));
+        const no = [];
+        for (const t of s.teams) {
+            if (t.years) {
+                button(t.team + "  \u2715", true, { kind: "supply", team: t.id, years: null });
+                for (const y of s.years) button(y + (y === t.years ? " years" : ""), y === t.years, { kind: "supply", team: t.id, years: y });
+            } else if (t.wants && !s.full) button(t.team + (t.cost ? "  " + money(t.cost) + " to free them" : ""), false, { kind: "supply", team: t.id, years: s.usual_years });
+            else no.push(t);
+        }
+        label(line, money(s.price) + " a year each, up to " + s.most + " teams", { color: C.dim, marginLeft: "0.6rem" });
+        if (no.length) label(box_, no.map((t) => t.team + ": " + (t.wants ? "You can't supply any more" : t.why)).join("  \u00b7  "), { color: C.dim, fontSize: "0.95rem", marginTop: "0.3rem", whiteSpace: "normal" });
+    }
+
+    // How every engine did this season
+    function season(parent, data) {
+        const r = data.programme.report;
+        if (!r) { label(panel(parent, true, {}), "The season report starts with your first engine project.", { fontSize: "1.15rem" }); return; }
+        const tops = row(parent, { marginBottom: "0.8rem", flexShrink: "0", alignItems: "stretch" });
+        const first = panel(tops, true, { flex: "1.2 1 0", minWidth: "0", marginRight: r.highlights.length ? "0.7rem" : "0" }, "0.7rem 1.1rem");
+        label(first, r.season + (r.over ? " final report" : " so far"), { fontSize: "1.3rem", fontWeight: "bold" });
+        label(first, r.raced + " of " + r.total + " races done", { color: C.dim });
+        r.highlights.forEach((h, i) => {
+            const card = panel(tops, false, { flex: "1 1 0", minWidth: "0", marginRight: i < r.highlights.length - 1 ? "0.7rem" : "0" }, "0.7rem 1.1rem");
+            label(card, h.title, { color: C.dim, whiteSpace: "nowrap" });
+            const line = row(card, { justifyContent: "space-between" });
+            label(line, h.name, { fontSize: "1.15rem", fontWeight: "bold", whiteSpace: "nowrap", overflow: "hidden" });
+            label(line, h.value, { fontSize: "1.15rem", color: h.value.charAt(0) === "-" ? C.down : C.up, marginLeft: "0.5rem" });
+        });
+        const table = panel(parent, false, { flexShrink: "0", marginBottom: "0.8rem" }, "0.8rem 1.2rem");
+        const cols = [["", "3rem"], ["Engine", "1.2 1 0"], ["Start", "5rem"], ["Now", "5rem"], ["Change", "6rem"], ["Places", "6rem"], ["Projects", "6rem"], ["Failures", "6rem"], ["Spent", "7rem"], ["Points", "6rem"], ["Wins", "4.5rem"], ["Raced by", "2.2 1 0"]];
+        const cells = (parentRow, values, styles) => values.forEach((text, i) => label(parentRow, String(text), Object.assign(cols[i][1].indexOf(" ") > 0 ? { flex: cols[i][1], minWidth: "0" } : { width: cols[i][1], flexShrink: "0" },
+            { whiteSpace: "nowrap", overflow: "hidden", justifyContent: i > 1 && i < 11 ? "flex-end" : "flex-start", paddingLeft: i === 11 ? "1.5rem" : "0" }, styles[i])));
+        cells(row(table, { backgroundColor: C.head, height: "2rem", padding: "0 0.9rem", marginBottom: "0.17rem" }), cols.map((c) => c[0]), {});
+        for (const m of r.makers) {
+            const moved = m.from - m.place;
+            cells(row(table, { backgroundColor: C.row, height: "2.1rem", padding: "0 0.9rem", marginBottom: "0.17rem", borderLeft: "0.25rem solid " + m.colour }),
+                [m.place, m.name, m.start.toFixed(1), m.end.toFixed(1), m.gain ? signed(m.gain) : "\u2013", moved > 0 ? "Up " + moved : moved < 0 ? "Down " + -moved : "\u2013", m.projects, m.failures, money(m.spent), m.points, m.wins, m.teams.join(", ")],
+                { 1: { fontWeight: "bold", color: m.yours ? C.up : C.cream }, 4: { color: m.gain < 0 ? C.down : m.gain > 0 ? C.up : C.dim }, 5: { color: moved < 0 ? C.down : moved > 0 ? C.up : C.dim }, 11: { fontSize: "0.95rem", color: C.dim } });
+        }
+        if (!r.deals.length) return;
+        const deals = panel(parent, false, { flexShrink: "0" }, "0.8rem 1.2rem");
+        label(deals, "Who supplies whom in " + (r.season + 1), { fontSize: "1.15rem", fontWeight: "bold", marginBottom: "0.5rem" });
+        const grid = row(deals, { flexWrap: "wrap" });
+        for (const d of r.deals) {
+            const item = row(grid, { width: "25%", height: "2rem", paddingRight: "0.6rem" });
+            box(item, { width: "0.3rem", height: "1.3rem", backgroundColor: d.colour, marginRight: "0.5rem", flexShrink: "0" });
+            label(item, d.team, { marginRight: "0.5rem", whiteSpace: "nowrap", color: d.yours ? C.up : C.cream });
+            label(item, d.next ? d.next + (d.next !== d.now ? " (new)" : "") : "Not signed yet", { color: d.next ? C.dim : C.down, whiteSpace: "nowrap" });
+        }
+    }
+
     function development(parent, data) {
         const p = data.programme, mine = p.everyone.filter((m) => m.yours)[0], colour = (data.makers.filter((m) => m.yours)[0] || { colour: C.red }).colour;
         notices(parent, p);
@@ -363,6 +421,7 @@
         const p = data.programme;
         notices(parent, p);
         nextEngine(parent, p, data);
+        customers(parent, p);
         const sides = row(parent, { alignItems: "stretch", flexShrink: "0" });
         const left = panel(sides, false, { flex: "1 1 0", minWidth: "0", marginRight: "1.1rem" });
         const title = row(left, { marginBottom: "0.9rem" });
@@ -388,6 +447,12 @@
                 const set = options();
                 for (const f of p.focus) option(set, "Overhaul: " + f.label, strong && r.focus === f.key, { kind: "announce", season: r.season, focus: f.key });
                 if (strong) option(set, "Call it off", false, { kind: "announce", season: r.season, focus: null });
+            }
+            for (const m of r.moves) {  // carmakers coming and going, which the FIA can stop
+                const ask = row(line, { margin: "0.5rem 0 0.2rem 4.5rem" });
+                label(ask, m.text + ".", { flex: "1 1 0", minWidth: "0", whiteSpace: "normal", marginRight: "0.8rem" });
+                option(ask, "Allow", m.allowed, { kind: "move", move: m.id, allowed: true });
+                option(ask, "Block", !m.allowed, { kind: "move", move: m.id, allowed: false });
             }
         }
         const right = column(sides, { width: "31rem", flexShrink: "0" });
@@ -439,7 +504,7 @@
         }
         const body = column(overlay, { flex: "1 1 0", minHeight: "0", overflowY: "auto", position: "relative" });
         body.setAttribute("data-f1mod", "body");
-        if (data) return ({ OVERVIEW: overview, DEVELOPMENT: development, RULES: rules })[tab](body, data);
+        if (data) return ({ OVERVIEW: overview, DEVELOPMENT: development, RULES: rules, SEASON: season })[tab](body, data);
         const note = panel(body, true, { width: "46rem" });
         box(note, { color: C.cream, fontSize: "1.2rem" }, problem || "Loading\u2026");
         if (problem) clickable(box(note, { alignSelf: "flex-start", marginTop: "1.2rem", padding: "0.6rem 1.6rem", borderRadius: "0.33rem", fontSize: "1.1rem" }, "Try again"),

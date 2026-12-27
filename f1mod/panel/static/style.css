@@ -318,3 +318,10 @@ progress.wide::-moz-progress-bar { background: var(--accent); }
   .balance-bar { grid-column: 1 / -1; order: 3; }
   .stat { grid-template-columns: 110px 1fr 30px; }
 }
+
+/* the season report */
+.highlights { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-bottom: 20px; }
+.highlights .card { margin: 0; padding: 12px 16px; }
+.highlights .card p { margin: 0 0 4px; }
+.went-up { color: #4ad6c8; }
+.went-down { color: #ff6b7d; }

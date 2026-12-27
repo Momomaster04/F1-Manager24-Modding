@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from . import lineup
 from .queries import career_start, player_team, team_colours, team_names
 from .results import F1, _person_name
 
@@ -50,10 +51,11 @@ def final_standings(con: sqlite3.Connection, season: int) -> dict:
         "SELECT d.Position, d.DriverID, s.FirstName, s.LastName, d.Points FROM Races_DriverStandings d "
         "JOIN Staff_BasicData s ON s.StaffID = d.DriverID "
         "WHERE d.SeasonID = ? AND d.RaceFormula = ? ORDER BY d.Position", (season, F1))]
+    then = lineup.engines_then(con)
     # LEFT JOIN: keep the team even if its engine supplier wasn't recorded
     constructors = [{
         "position": pos, "team_id": team, "team": teams.get(team, "?"), "colour": colours.get(team, "#888888"),
-        "engine": engine or "–", "points": points, **counts(("team", team)),
+        "engine": then.get((season, team)) or engine or "–", "points": points, **counts(("team", team)),
     } for pos, team, points, engine in con.execute(
         "SELECT t.Position, t.TeamID, t.Points, e.Name FROM Races_TeamStandings t "
         "LEFT JOIN Parts_TeamHistory h ON h.SeasonID = t.SeasonID AND h.TeamID = t.TeamID "

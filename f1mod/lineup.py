@@ -199,7 +199,36 @@ def debut(con: sqlite3.Connection, season: int) -> list[dict]:
     return [{"heading": f"{SEASON} engine makers", "changes": changes}]
 
 
+def arrive(con: sqlite3.Connection, number: int, name: str, team_id: int, started: int, season: int) -> int:
+    """A builder's engine is ready: its team becomes a works team. It starts from the middle, because there's no old engine to build on. Returns its new number."""
+    others = makers(con)
+    average = {key: sum(_score(con, m, *key) or 0 for m, _, _ in others) / len(others) for key in DEV_STATS}
+    cheapest = con.execute("SELECT Value FROM Parts_Enum_EngineManufacturers ORDER BY Cost, Value LIMIT 1").fetchone()[0]
+    designs = _team_designs(con, team_id)
+    _make_masters(con, designs, _designs(con, cheapest))
+    new = _enter(con, name, team_id, designs, cheapest)
+    _renumber(con, number, new)
+    for (part, stat), score in average.items():
+        move_stat(con, designs[part], part, stat, shown_value(stat, score))
+    con.execute("DELETE FROM F1Mod_NewMakers WHERE MakerID = ?", (number,))
+    _own_engine(con, new, team_id)
+    _remember(con, new, name, team_id, started, season)
+    match_editor(con, team_id)
+    return new
+
+
 # ---- afterwards ----
+
+def engines_then(con: sqlite3.Connection) -> dict[tuple[int, int], str]:
+    """{(season, team): the engine it had} where the game's own record has another name now: a maker taken over since, or an engine on hold."""
+    found = {}
+    if _has_table(con, "F1Mod_MakerNames"):
+        for maker_id, name, last in con.execute("SELECT MakerID, Name, LastSeason FROM F1Mod_MakerNames ORDER BY LastSeason DESC").fetchall():
+            found |= {(s, t): name for s, t in con.execute("SELECT SeasonID, TeamID FROM Parts_TeamHistory WHERE EngineManufacturer = ? AND SeasonID <= ?", (maker_id, last))}
+    if _has_table(con, "F1Mod_OnHoldHistory"):
+        found |= {(s, t): name for s, t, name in con.execute("SELECT h.SeasonID, h.TeamID, n.Name FROM F1Mod_OnHoldHistory h JOIN F1Mod_NewMakers n ON n.MakerID = h.MakerID")}
+    return found
+
 
 def _racing(con: sqlite3.Connection) -> list[tuple]:
     if not _has_table(con, "F1Mod_NewMakers"):

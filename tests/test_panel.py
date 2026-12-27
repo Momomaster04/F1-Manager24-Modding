@@ -13,7 +13,7 @@ import zlib
 from datetime import date
 from pathlib import Path
 
-from f1mod import queries
+from f1mod import projects, queries
 from f1mod.panel import create_app
 
 SCHEMA = """
@@ -610,6 +610,24 @@ class EditPageTests(unittest.TestCase):
                 values = {k: "" if k.startswith("team-") else v for k, v in values.items()}
             result = self.client.post(f"/s/save12/{page}", data=values, follow_redirects=True).get_data(as_text=True)
             self.assertIn("Nothing to save", result, page)
+        self.assertEqual(self.slot.read_bytes(), self.original)
+
+    def test_the_season_report_page(self):
+        self.assertIn("starts with your first engine project", self.client.get("/s/save12/report").get_data(as_text=True))
+        copy = self.Save.load(self.slot)
+        with copy.edit() as con:
+            projects.turn_on(con)
+            projects.advance(con, 1)
+        self.slot.unlink()
+        copy.write(self.slot)
+        page = self.client.get("/s/save12/report").get_data(as_text=True)
+        for text in ("Every engine", "Renault", "Who supplies whom"):
+            self.assertIn(text, page)
+
+    def test_selling_an_engine_you_dont_have(self):
+        token = form_values(self.client.get("/s/save12/engine").get_data(as_text=True))["token"]
+        result = self.client.post("/s/save12/engine/supply", data={"token": token, "team": "7", "years": "3"}, follow_redirects=True).get_data(as_text=True)
+        self.assertIn("have an engine to sell", result)
         self.assertEqual(self.slot.read_bytes(), self.original)
 
     def test_your_engine_page_changes_prices(self):
