@@ -12,6 +12,8 @@
     const CREAM = "#f8f4f0", DIM = "#a9adbb", RED = "#e8002d", DARK = "#1c1c29", CYAN = "#00fff7";
     const TINTS = { alone: "#7a1fa0", partner: "#0f6e8c" };
     let holder = null, data = null, problem = "", place = "", asked = 0, latest = 0, asking = false, open = false, over = "", drawn = "";
+    let supplier = "", since = 0;  // the supplier picked on the game's own cards, and when we first saw it
+    let pressed = 0;  // when the mouse button went down, while it's still down
 
     function box(parent, style, text) {
         const node = document.createElement("div");
@@ -111,16 +113,16 @@
     }
 
     function badge(card, text, quiet) {
-        const line = box(card, { position: "absolute", left: "0", bottom: "0.6rem", width: "100%", justifyContent: "center" });
-        title(line, text, { backgroundColor: quiet ? "rgba(28, 28, 41, 0.85)" : CREAM, color: quiet ? CREAM : DARK, fontSize: "1.05rem", padding: "0.2rem 0.8rem", borderRadius: "0.33rem" });
+        const line = box(card, { position: "absolute", left: "0", bottom: "0.6rem", width: "100%", justifyContent: "center", pointerEvents: "none" });
+        title(line, text, { pointerEvents: "none", backgroundColor: quiet ? "rgba(28, 28, 41, 0.85)" : CREAM, color: quiet ? CREAM : DARK, fontSize: "1.05rem", padding: "0.2rem 0.8rem", borderRadius: "0.33rem" });
     }
 
     function markSupplier(at) {
         const s = at.supplier, until = data.debut ? "Until " + data.debut : "Until yours is ready";
         if (!s) return;
-        badge(box(holder, { position: "absolute", left: s.left + "px", top: s.top + "px", width: s.width + "px", height: s.height + "px" }), until, true);
+        badge(box(holder, { position: "absolute", left: s.left + "px", top: s.top + "px", width: s.width + "px", height: s.height + "px", pointerEvents: "none" }), until, true);
         if (s.stats !== null && s.shown === s.name) {
-            const line = box(holder, { position: "absolute", left: at.statsLeft + "px", top: s.stats + "px", width: at.end - at.statsLeft + "px", justifyContent: "flex-end" });
+            const line = box(holder, { position: "absolute", left: at.statsLeft + "px", top: s.stats + "px", width: at.end - at.statsLeft + "px", justifyContent: "flex-end", pointerEvents: "none" });
             words(line, s.name + ", " + until.toLowerCase(), { color: CYAN });
         }
     }
@@ -149,8 +151,8 @@
         }
         if (ticked) badge(node, data.debut ? "From " + data.debut : "Once it's ready");
         node.setAttribute("data-f1mod", key);
-        node.addEventListener("mouseenter", () => { if (over !== key) { over = key; draw(); } });
-        node.addEventListener("mouseleave", (e) => { const r = rect(node); if (over === key && !(e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom)) { over = ""; draw(); } });
+        node.addEventListener("mouseenter", () => { if (over !== key) { over = key; soon(); } });
+        node.addEventListener("mouseleave", (e) => { const r = rect(node); if (over === key && !(e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom)) { over = ""; soon(); } });
         press(node, action);
     }
 
@@ -170,8 +172,13 @@
         : "It races when the next overhaul comes. None has been announced yet.";
     const costs = (c) => money(c.upfront) + " now, then " + money(c.rest) + " more before it races.";
 
+    // Redrawing replaces the card under the mouse, and a click is lost if its card goes between the press and the release
+    document.addEventListener("mousedown", () => { pressed = Date.now(); }, true);
+    document.addEventListener("mouseup", () => { pressed = 0; }, true);
+    const soon = () => setTimeout(draw, 30);
+
     function draw() {
-        if (!holder) return;
+        if (!holder || (pressed && Date.now() - pressed < 1500)) return;  // the next look draws it
         const at = measure();
         if (!at) return;
         const look = JSON.stringify([at, data, problem, open, over]);
@@ -230,8 +237,20 @@
         }
     }
 
+    // Clicking the supplier you already have goes back to just that one: its tick is hidden, so nothing else would happen.
+    // A supplier picked a moment ago doesn't count, or a double click would do it by accident.
+    document.addEventListener("click", (e) => {
+        if (!holder || !data || data.mine || !data.chosen || !supplier || Date.now() - since < 700) return;
+        for (const card of document.querySelectorAll(".SupplierButton_root")) {
+            const name = card.querySelector(".SupplierButton_manufacturerNameBox");
+            if (card.contains(e.target) && name && String(name.textContent).trim() === supplier) { open = false; ask({ on: false, partner: null }); }
+        }
+    }, true);
+
     function look() {
-        const at = document.body && measure(), now = at ? JSON.stringify(at) : "";
+        const at = document.body && measure(), named = at && at.supplier ? at.supplier.name : "";
+        if (named !== supplier) { supplier = named; since = Date.now(); }
+        const now = at ? JSON.stringify(at) : "";
         if (now !== place) { place = now; if (now) return; }  // wait until the screen has stopped moving
         if (!now) {
             if (holder && holder.parentNode) holder.parentNode.removeChild(holder);
