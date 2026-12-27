@@ -532,7 +532,7 @@ def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[st
                 done += carrules.put_to_vote(con, c["season"], c["pair"], numbers)
                 done += [line for g in carrules.carry_out(con) for line in g["changes"]]
             elif c["kind"] == CALENDAR:
-                done += schedule.choose(con, c["season"], c["order"], c.get("sprints"))
+                done += schedule.choose(con, c["season"], c["order"], c.get("sprints"), {(t, i): (k, d) for t, i, k, d in c.get("weather") or ()})
             elif c["kind"] == LEAVE:
                 left, owed = contracts.leave(con, c["season"])
                 done += left + programme.pay(con, owed, "Leaving your supplier")

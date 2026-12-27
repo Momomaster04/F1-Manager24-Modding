@@ -342,7 +342,7 @@ progress.wide::-moz-progress-bar { background: var(--accent); }
 .vote-option { margin-bottom: 1rem; }
 .vote-option .rule-lines:empty { display: none; }
 .race-list { list-style: none; padding: 0; margin: 0 0 1rem; }
-.race-list li { display: flex; align-items: center; gap: .8rem; padding: .3rem .5rem; border-bottom: 1px solid var(--line); }
+.race-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; padding: .3rem .5rem; border-bottom: 1px solid var(--line); }
 .race-list li[draggable] { cursor: grab; }
 .race-list li.over { opacity: .55; }
 .race-list li.held { opacity: .4; }
@@ -353,3 +353,11 @@ progress.wide::-moz-progress-bar { background: var(--accent); }
 .race-sprint { display: flex; align-items: center; gap: .4rem; cursor: pointer; }
 .race-move { display: flex; gap: .3rem; }
 .race-move .btn { padding: .15rem .5rem; }
+.race-sky { padding: .15rem .6rem; letter-spacing: .1rem; }
+.race-weather { flex-basis: 100%; padding: .5rem 0 .6rem 7.2rem; }
+.race-weather[hidden] { display: none; }
+.race-session { display: flex; align-items: center; gap: .8rem; margin-bottom: .4rem; }
+.race-session > span:first-child { width: 6rem; }
+.race-session select { width: 11rem; }
+.race-degrees input { width: 4.5rem; margin-right: .3rem; }
+.race-quick { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }

@@ -17,18 +17,21 @@ class ScheduleTests(unittest.TestCase):
             CREATE TABLE Races (RaceID INTEGER PRIMARY KEY, SeasonID INTEGER, Day INTEGER, TrackID INTEGER, State INTEGER, RainRace REAL, TemperatureRace REAL, WeekendType INTEGER);
             INSERT INTO Races_Tracks VALUES (14, 'Monza'), (13, 'SpaFrancorchamps'), (4, 'Baku'), (22, 'Miami');
             INSERT INTO Races VALUES (1, 2025, 45800, 22, 2, 0, 30, 0), (2, 2025, 45900, 13, 0, 1, 15, 0), (3, 2025, 45907, 14, 0, 0, 28, 1), (4, 2025, 45921, 4, 0, 0, 25, 0);
+            ALTER TABLE Races ADD COLUMN WeatherStateRace INTEGER DEFAULT 1; ALTER TABLE Races ADD COLUMN RainPractice REAL DEFAULT 0; ALTER TABLE Races ADD COLUMN TemperaturePractice REAL DEFAULT 21.4;
+            ALTER TABLE Races ADD COLUMN WeatherStatePractice INTEGER DEFAULT 2; ALTER TABLE Races ADD COLUMN RainQualifying REAL DEFAULT 0; ALTER TABLE Races ADD COLUMN TemperatureQualifying REAL DEFAULT 20;
+            ALTER TABLE Races ADD COLUMN WeatherStateQualifying INTEGER DEFAULT 4; UPDATE Races SET WeatherStateRace = 8 WHERE RaceID = 2;
         """)
         con.execute("UPDATE Player_State SET Day = 45873, CurrentSeason = 2025")
 
-    def pick(self, order, sprints=(MONZA,), season=2025):
-        return projects.apply_choices(self.con, [{"kind": projects.CALENDAR, "season": season, "order": order, "sprints": list(sprints), "day": 45873}])
+    def pick(self, order, sprints=(MONZA,), season=2025, weather=()):
+        return projects.apply_choices(self.con, [{"kind": projects.CALENDAR, "season": season, "order": order, "sprints": list(sprints), "weather": list(weather), "day": 45873}])
 
     def races(self, season=2025):
         return self.con.execute("SELECT RaceID, Day, TrackID, State, RainRace, TemperatureRace, WeekendType FROM Races WHERE SeasonID = ? ORDER BY Day", (season,)).fetchall()
 
     def next_season(self, over=0):
         self.con.execute("UPDATE Player_State SET Day = 46030, CurrentSeason = 2026")
-        self.con.executemany("INSERT INTO Races VALUES (?, 2026, ?, ?, ?, 0, 20, 0)", [(11 + i, 46100 + 7 * i, t, 2 if i < over else 0) for i, t in enumerate((MIAMI, SPA, MONZA, BAKU))])
+        self.con.executemany("INSERT INTO Races (RaceID, SeasonID, Day, TrackID, State, RainRace, TemperatureRace, WeekendType) VALUES (?, 2026, ?, ?, ?, 0, 20, 0)", [(11 + i, 46100 + 7 * i, t, 2 if i < over else 0) for i, t in enumerate((MIAMI, SPA, MONZA, BAKU))])
 
     def test_tracks_move_and_dates_stay(self):
         before = self.races()
@@ -43,6 +46,28 @@ class ScheduleTests(unittest.TestCase):
         done, _ = self.pick([SPA, MONZA, BAKU], [BAKU])
         self.assertEqual(done, ["Now a sprint weekend: Azerbaijan", "No longer a sprint weekend: Italy"])
         self.assertEqual([r[-1] for r in self.races()], [0, 0, 0, 1])
+
+    def sky(self, track):
+        return self.con.execute("SELECT RainPractice, TemperaturePractice, WeatherStatePractice, RainQualifying, WeatherStateQualifying, RainRace, TemperatureRace, WeatherStateRace FROM Races WHERE TrackID = ?", (track,)).fetchone()
+
+    def test_weather(self):
+        done, problems = self.pick([SPA, MONZA, BAKU], weather=[[MONZA, 0, 2, 21], [MONZA, 1, 32, 20], [MONZA, 2, 16, 12], [SPA, 2, 1, 15], [MIAMI, 2, 32, 5]])
+        self.assertEqual((done, problems), (["Belgium weather: race sunny 15\u00b0C", "Italy weather: qualifying heavy rain 20\u00b0C, race rain 12\u00b0C"], []))
+        self.assertEqual(self.sky(MONZA), (0, 21.4, 2, 1, 32, 1, 12, 16))  # practice was already like that, so its exact temperature stays
+        self.assertEqual(self.sky(SPA)[-3:], (0, 15, 1))
+        self.assertEqual(self.sky(MIAMI)[-2:], (30, 1))  # it's over
+
+    def test_weather_goes_with_its_track_and_can_be_put_back(self):
+        before = self.races()
+        self.assertEqual(self.pick([BAKU, SPA, MONZA], weather=[[BAKU, 2, 32, 10]])[1], [])
+        self.assertEqual((self.races()[1][2], self.sky(BAKU)[-3:]), (BAKU, (1, 10, 32)))
+        first = schedule.view(self.con)["before"]
+        self.pick([r["track"] for r in first], [MONZA], weather=[[r["track"], i, w["kind"], w["degrees"]] for r in first if r["weather"] for i, w in enumerate(r["weather"])])
+        self.assertEqual(self.races(), before)
+
+    def test_weather_thats_refused(self):
+        for bad, season, why in (([MONZA, 2, 3, 20], 2025, "isn't weather"), ([MONZA, 3, 1, 20], 2025, "isn't weather"), ([MONZA, 2, 1, 46], 2025, "whole degrees"), ([MONZA, 2, 1, 20.5], 2025, "whole degrees"), ([MONZA, 2, 1, 20], 2026, "once it starts")):
+            self.assertIn(why, self.pick([SPA, MONZA, BAKU, MIAMI][:4 if season == 2026 else 3], season=season, weather=[bad])[1][0])
 
     def test_the_original_order_is_remembered(self):
         before = self.races()

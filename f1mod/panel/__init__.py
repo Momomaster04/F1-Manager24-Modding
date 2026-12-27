@@ -932,7 +932,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
 
     @app.route("/s/<slot>/calendar", methods=["GET", "POST"])
     def calendar_page(slot):
-        """The order of the races, this season and next."""
+        """The order of the races, this season and next, and the weather."""
         if request.method == "GET":
             save, info = open_save(slot)
             waiting = [c for c in choices.waiting(info["career"]) if c["kind"] == projects.CALENDAR]
@@ -943,9 +943,18 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             season = int(form["season"])
             order = None if form.get("leave") else [int(t) for t in form["order"].split(",")]
             sprints = [int(t) for t in form.getlist("sprint")]
-        except (KeyError, ValueError):
+            weather = []
+            for field, raw in form.items():
+                bits = field.split("_")
+                if bits[0] == "sky":
+                    weather.append([int(bits[1]), int(bits[2]), int(raw), form[f"degrees_{bits[1]}_{bits[2]}"]])
+        except (KeyError, IndexError, ValueError):
             abort(400)
-        return change_engine(slot, projects.CALENDAR, f"{season} calendar", "calendar_page", season=season, order=order, sprints=sprints)
+        try:
+            weather = [[t, i, kind, int(parse_number(raw, "The temperature"))] for t, i, kind, raw in weather]
+        except ValueError as e:
+            return not_saved(slot, e, "calendar_page")
+        return change_engine(slot, projects.CALENDAR, f"{season} calendar", "calendar_page", season=season, order=order, sprints=sprints, weather=weather)
 
     @app.route("/s/<slot>/money", methods=["GET", "POST"])
     def money(slot):
