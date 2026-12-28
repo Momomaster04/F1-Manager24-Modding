@@ -562,6 +562,7 @@
                 const line = row(node, { height: "1.5rem" });
                 label(line, r.tyre, { color: TYRE[r.tyre], fontWeight: "bold", width: "2.2rem", flexShrink: "0" });
                 label(line, r.driver + ", " + r.laps + " laps", { flex: "1 1 0", minWidth: "0", whiteSpace: "nowrap", overflow: "hidden", fontSize: "0.98rem" });
+                label(line, "tyres " + r.tyre_left + "%", { whiteSpace: "nowrap", flexShrink: "0", fontSize: "0.98rem", marginRight: "0.8rem" });
                 label(line, "best " + r.best, { whiteSpace: "nowrap", flexShrink: "0", fontSize: "0.98rem", color: C.dim });
             }
         });
@@ -575,7 +576,7 @@
             label(line, "Your car: " + words[c.state].toLowerCase(), { fontSize: "1.25rem", fontWeight: "bold", whiteSpace: "nowrap" });
             if (c.state === "track") label(line, c.tyre, { color: TYRE[c.tyre], fontWeight: "bold", fontSize: "1.25rem" });
             let more = c.driver;
-            if (c.state === "track") more += ", " + c.focus.toLowerCase() + ". Tyres on lap " + (c.worn + 1) + " of about " + c.life + ".";
+            if (c.state === "track") more += ", " + c.focus.toLowerCase() + ". Tyres: " + c.tyre_left + "% life left, on lap " + (c.worn + 1) + " of about " + c.life + ".";
             else if (c.state === "waiting") more += d.flag ? " goes when the red flag is over." : c.ready ? " goes when the car is ready, at " + c.ready + "." : " is getting in.";
             else if (c.state === "garage" && c.ready) more += " is back. The car is ready at " + c.ready + ".";
             label(node, more, { color: C.dim, whiteSpace: "normal", marginTop: "0.1rem" });
@@ -603,10 +604,16 @@
                 const who = line("Driver, and how long they can still have the car"), hours = (m) => Math.floor(m / 60) + "h" + (m % 60 >= 5 ? " " + Math.floor(m % 60 / 5) * 5 + "m" : "");
                 d.drivers.forEach((p, i) => pick(who, p.name.split(" ").pop() + (d.drivers.length > 1 ? "  " + hours(p.left) : ""), p.id === orders.driver, () => { orders.driver = p.id; again(); }, i === d.drivers.length - 1));
                 const kinds = Object.keys(d.sets), count = (k) => orders.new ? d.sets[k].new : d.sets[k].used;
-                const tyres = line("Tyres, and how many sets are left");
+                const tyres = line("Tyres: sets left, and how much life they have");
                 kinds.forEach((k) => pick(tyres, k + "  " + count(k), k === orders.tyre, () => { orders.tyre = k; again(); }));
                 pick(tyres, "New", orders.new, () => { orders.new = true; again(); });
                 pick(tyres, "Used", !orders.new, () => { orders.new = false; again(); }, true);
+                const old = d.sets[orders.tyre].worn, under = row(node, { marginTop: "0.1rem" });
+                const small = (text, lit, last) => label(under, text, { flex: "1 1 0", minWidth: "0", justifyContent: "center", fontSize: "0.92rem", marginRight: last ? "0" : "0.25rem", color: lit ? C.cream : C.dim });
+                kinds.forEach((k) => small(!count(k) ? "-" : orders.new ? "100%" : d.sets[k].worn[0].left + "%", k === orders.tyre));
+                small("");
+                small("", false, true);
+                if (!orders.new && old.length) label(node, "Life left in your used " + orders.tyre + " sets: " + old.slice(0, 5).map((o) => o.left + "%" + (o.ok ? "" : " (too worn)")).join(", ") + (old.length > 5 ? " and " + (old.length - 5) + " more" : "") + "." + (count(orders.tyre) && old.length > 1 ? " The best one goes on." : ""), { color: C.dim, fontSize: "0.92rem", whiteSpace: "normal", marginTop: "0.1rem" });
                 const best = orders.new ? d.sets[orders.tyre].life - 2 : d.sets[orders.tyre].best, far = line("Fuel, in laps at speed");
                 const change = (by) => () => { orders.laps = Math.max(1, Math.min(d.fuel.most, orders.laps + by)); again(); }, left = count(orders.tyre), tooMuch = left > 0 && orders.laps > best;
                 pick(far, "\u2212 5", false, change(-5));

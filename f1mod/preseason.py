@@ -643,7 +643,7 @@ class Test:
         car = {"state": state, "driver": self.drivers[run["driver"] if run else self.driver]["name"], "ready": clock(min(self.ready, 2 * HALF)) if self.ready > t else ""}
         if run:
             car |= {"tyre": run["tyre"], "lap": run["age"] + (run["part"] == "timed"), "of": run["age"] + run["left"], "part": run["part"], "power": run["power"], "push": run["push"], "focus": FOCUS[run["focus"]][0], "worn": run["worn"] + len(run["done"]),
-                    "life": TYRES[run["tyre"]][2], "times": [lap_time(ms) for ms in run["done"][1:][-6:]], "coming": run["left"] == 0}
+                    "life": TYRES[run["tyre"]][2], "tyre_left": life_left(run["tyre"], run["worn"] + len(run["done"])), "times": [lap_time(ms) for ms in run["done"][1:][-6:]], "coming": run["left"] == 0}
         done = [r for r in self.runs if r[0] == mine][-4:]
         plans = {k: p[:self.number + 1] for k, p in self.plans.items()}
         got = _rewards([*self.days, *([] if self.closed else [{"runs": runs}])], plans, self.teams)
@@ -654,8 +654,9 @@ class Test:
                           "tyre": r["tyre"], "laps": r["laps"], "out": r["driver"] in out} for i, r in enumerate(rows)],
                 "drivers": [{"id": d["id"], "name": d["name"], "left": round(self.left(d["id"]) / 60), "laps": sum(len(r[4]) for day in [*self.days, *([] if self.closed else [{"runs": runs}])] for r in day["runs"] if r[1] == d["id"])} for d in self.seats[mine]],
                 "sets": {c: {"new": sum(s["tyre"] == c and not s["laps"] for s in self.garages[mine]["sets"]), "used": sum(s["tyre"] == c and s["laps"] > 0 and TYRES[c][2] - s["laps"] >= LEAST_LIFE + 2 for s in self.garages[mine]["sets"]),
-                             "life": TYRES[c][2], "best": self._reach(self._set(c, False)) if self._set(c, False) else 0} for c in sorted(TYRES)},
-                "recent": [{"driver": self.drivers[r[1]]["name"], "tyre": r[2], "laps": len(r[4]), "best": lap_time(min(_fast_laps(r), default=None)), "average": lap_time(round(sum(_fast_laps(r)) / len(_fast_laps(r)))) if _fast_laps(r) else "No time"} for r in done[::-1]],
+                             "life": TYRES[c][2], "best": self._reach(self._set(c, False)) if self._set(c, False) else 0,
+                             "worn": [{"left": life_left(c, s["laps"]), "ok": TYRES[c][2] - s["laps"] >= LEAST_LIFE + 2} for s in sorted(self.garages[mine]["sets"], key=lambda s: s["laps"]) if s["tyre"] == c and s["laps"]]} for c in sorted(TYRES)},
+                "recent": [{"driver": self.drivers[r[1]]["name"], "tyre": r[2], "laps": len(r[4]), "tyre_left": life_left(r[2], r[6] + len(r[4])), "best": lap_time(min(_fast_laps(r), default=None)), "average": lap_time(round(sum(_fast_laps(r)) / len(_fast_laps(r)))) if _fast_laps(r) else "No time"} for r in done[::-1]],
                 "gains": gains(json.loads(json.dumps({"mine": mine, "rewards": got, "teams": info, "makers": self.start["makers"]})))}
 
     def result(self) -> dict:
@@ -666,6 +667,11 @@ class Test:
                  "drivers": {i: self.drivers[i]["name"] for i in ran}, "makers": self.start["makers"], "table": _table([r for d in days for r in d["runs"]]), "long": _long_runs(days),
                  "laps": {t: sum(d["laps"][t] for d in days) for t in plans}, "rewards": _rewards(days, plans, self.teams)}
         return json.loads(json.dumps(found))  # as it will be after it has been stored
+
+
+def life_left(tyre: str, laps: int) -> int:
+    """How much of a set's life is left, in percent: 100 for a new one."""
+    return max(0, round(100 * (1 - laps / TYRES[tyre][2])))
 
 
 def _lap(run: dict, team: int, t: float, teams: dict, drivers: dict, hidden: dict, rng: random.Random) -> float:

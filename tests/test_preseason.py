@@ -314,6 +314,21 @@ class PreseasonTests(unittest.TestCase):
             self.send(test, tyre="C5", new=False, laps=4)
         self.send(test, tyre="C5", new=False, laps=3)
 
+    def test_every_set_says_how_much_life_it_has(self):
+        self.assertEqual([preseason.life_left("C1", n) for n in (0, 1, 23, 46, 50)], [100, 98, 50, 0, 0])
+        test = self.live(fails=0)
+        self.assertEqual(test.look()["sets"]["C5"]["worn"], [])
+        self.send(test, tyre="C5", laps=5)
+        test.advance(200)
+        done = len(test.now[self.team]["done"])
+        self.assertEqual(test.look()["car"]["tyre_left"], preseason.life_left("C5", done))
+        test.advance(3600)
+        self.assertEqual(test.look()["sets"]["C5"]["worn"], [{"left": 50, "ok": True}])  # seven laps of fourteen
+        self.assertEqual(test.look()["recent"][0]["tyre_left"], 50)
+        self.send(test, tyre="C5", laps=10)
+        test.advance(7200)
+        self.assertEqual(test.look()["sets"]["C5"]["worn"], [{"left": 50, "ok": True}, {"left": 14, "ok": False}])  # the best first
+
     def test_an_order_from_before_the_fuel_rule_still_counts(self):
         start = preseason.begin(self.con, hands=True)
         old = {"do": "send", "driver": self.mine[0], "tyre": "C5", "new": True, "laps": 25, "power": "normal", "push": "normal", "focus": "long"}

@@ -88,7 +88,7 @@
       for (const g of d.gains) el(list, "li", g);
       if (d.recent.length) el(node, "h3", "Your last runs");
       const runs = el(node, "ul");
-      for (const r of d.recent) el(runs, "li", `${r.tyre}, ${r.driver}: ${r.laps} laps, best ${r.best}, average ${r.average}`);
+      for (const r of d.recent) el(runs, "li", `${r.tyre}, ${r.driver}: ${r.laps} laps, best ${r.best}, average ${r.average}. Tyres now at ${r.tyre_left}%`);
     });
   }
 
@@ -98,7 +98,7 @@
       const words = { over: "The day is over", track: c.part === "out" ? "On its way out" : c.part === "in" ? "Coming in" : `Lap ${c.lap} of ${c.of}`, waiting: "Going out next", repair: "Being fixed until " + c.ready, garage: "In the garage" };
       el(node, "h2", words[c.state]);
       let more = c.driver;
-      if (c.state === "track") more += `, ${c.focus.toLowerCase()}. ${c.tyre} tyres on lap ${c.worn + 1} of about ${c.life}.`;
+      if (c.state === "track") more += `, ${c.focus.toLowerCase()}. ${c.tyre} tyres: ${c.tyre_left}% life left, on lap ${c.worn + 1} of about ${c.life}.`;
       else if (c.state === "waiting") more += d.flag ? " goes when the red flag is over." : c.ready ? ` goes when the car is ready, at ${c.ready}.` : " is getting in.";
       else if (c.state === "garage" && c.ready) more += ` is back. The car is ready at ${c.ready}.`;
       el(node, "p", more, "muted");
@@ -130,10 +130,14 @@
       } else {
         const hours = (m) => Math.floor(m / 60) + "h" + (m % 60 >= 5 ? " " + Math.floor(m % 60 / 5) * 5 + "m" : ""), count = (k) => orders.new ? d.sets[k].new : d.sets[k].used;
         group("Driver, and how long they can still have the car", d.drivers.map((p) => [p.name + (d.drivers.length > 1 ? ` (${hours(p.left)})` : ""), p.id === orders.driver, () => { orders.driver = p.id; redo(); }]));
-        group("Tyres, and how many sets are left", [...Object.keys(d.sets).map((k) => [`${k} (${count(k)})`, k === orders.tyre, () => { orders.tyre = k; redo(); }, "tyre-pick"]),
+        const life = (k) => !count(k) ? "" : orders.new ? ", 100%" : `, ${d.sets[k].worn[0].left}%`;
+        group("Tyres: sets left, and how much life they have", [...Object.keys(d.sets).map((k) => [`${k} (${count(k)})${life(k)}`, k === orders.tyre, () => { orders.tyre = k; redo(); }, "tyre-pick"]),
           ["New", orders.new, () => { orders.new = true; redo(); }], ["Used", !orders.new, () => { orders.new = false; redo(); }]]);
+        const left = count(orders.tyre), old = d.sets[orders.tyre].worn;
+        if (orders.new) el(node, "p", `New ${orders.tyre} sets have 100% of their life left.`, "muted");
+        else if (old.length) el(node, "p", `Life left in your used ${orders.tyre} sets: ${old.map((s) => s.left + "%" + (s.ok ? "" : " (too worn)")).join(", ")}.${left && old.length > 1 ? " The best one goes on." : ""}`, "muted");
         const best = orders.new ? d.sets[orders.tyre].life - 2 : d.sets[orders.tyre].best;
-        const left = count(orders.tyre), tooMuch = left > 0 && orders.laps > best, change = (by) => () => { orders.laps = Math.max(1, Math.min(d.fuel.most, orders.laps + by)); redo(); };
+        const tooMuch = left > 0 && orders.laps > best, change = (by) => () => { orders.laps = Math.max(1, Math.min(d.fuel.most, orders.laps + by)); redo(); };
         group("Fuel, in laps at speed", [["\u2212 5", undefined, change(-5)], ["\u2212 1", undefined, change(-1)], ["+ 1", undefined, change(1)], ["+ 5", undefined, change(5)], [`Max ${left ? best : 0}`, left > 0 && orders.laps === best, () => { if (left) orders.laps = best; redo(); }]]);
         const amount = document.createElement("strong");
         amount.className = "test-fuel";
