@@ -448,6 +448,10 @@ def driver_ratings(con: sqlite3.Connection, season: int | None = None, everythin
     if drivers:
         gem, luck, tough = max(drivers, key=lambda d: d["better"]), max(drivers, key=lambda d: d["unlucky"]), max(drivers, key=lambda d: d["mate_level"] or 0)
         leaders = [("Best driver", f"{drivers[0]['rating']:.1f}", drivers[0], "")]
+        beats = [d for d in drivers if d["beat"] is not None]
+        if beats:
+            best = max(beats, key=lambda d: d["beat"])
+            leaders.append(("Gets the most from the car", f"{best['beat']:+.1f}", best, f"places a race above a P{best['par']:.0f} car"))
         if gem["better"] > 0:
             leaders.append(("Most underrated", f"P{gem['place']}", gem, f"P{gem['points_place']} on points"))
         if tough["mate_level"]:

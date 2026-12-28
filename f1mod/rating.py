@@ -9,8 +9,13 @@ So every result is written as: that day's average + the car + the driver, and th
 found by going round and round (fix the cars, work out the drivers, fix the drivers, work out the cars). Values with
 few races behind them are pulled towards average, so one lucky day doesn't make a star.
 
-Each race is then judged twice: against what the car should do, and against the teammate, adding how strong that
-teammate is. Beating a great driver counts for more than beating a weak one, like strength of schedule in the NFL.
+A fast car with two good drivers looks just like a very fast car. Sharing that credit out favours drivers in top teams,
+so the car gets most of it (CAR is small). Using the car's own stats instead was tried and made ratings worse: they are
+too rough a measure of real pace, and the drivers got the blame for the difference.
+
+Each race is then judged against two baselines. The car's is what an average driver would do in it. The teammate's is
+what an average driver would do against that teammate, so beating a great driver counts for more than beating a weak one,
+like strength of schedule in the NFL. The mark is how far above or below the baseline the driver got.
 """
 from __future__ import annotations
 
@@ -24,7 +29,7 @@ WEIGHTS = {"race": 40, "qualifying": 25, "consistency": 10, "wet": 10, "overtaki
 MATE_SHARE = 50
 MISTAKE = 2.0  # what throwing a race away costs that race's grade, in steps of one typical gap between drivers
 PENALTY = {"mistake": MISTAKE, "unknown": MISTAKE / 2, "car": 0.0, "contact": 0.0}  # unknown: most turn out to be mistakes
-CAR, CAREER, SEASON, UPGRADE = 10, 10, 30, 12  # how many races' worth of doubt each value starts with
+CAR, CAREER, SEASON, UPGRADE = 3, 10, 30, 12  # how many races' worth of doubt each value starts with
 BLOCK = 6  # races after which a team's car is allowed to have changed
 ENOUGH = 3  # races before a driver is ranked
 ROUNDS = 40
@@ -45,6 +50,11 @@ def _spread(place: int, of: int) -> float:
     return NormalDist().inv_cdf(1 - (min(place, of) - 0.5) / of)
 
 
+def _place(level: float, of: int) -> float:
+    """The other way round: a distance from midfield as a place."""
+    return max(1.0, min(float(of), (1 - NormalDist().cdf(level)) * of + 0.5))
+
+
 def _rows(weekends: list[dict]) -> list[dict]:
     """One row for every driver in every race, with how well both days went. Higher is better."""
     out, block = [], defaultdict(int)
@@ -58,7 +68,8 @@ def _rows(weekends: list[dict]) -> list[dict]:
             start = places.get(d) or r["grid"]
             out.append({
                 "race_id": w["id"], "driver": d, "season": w["season"], "team": (w["season"], r["team_id"]), "row": r, "weekend": w,
-                "car": (w["season"], r["team_id"], block[w["season"]] // BLOCK), "start": start,
+                "car": (w["season"], r["team_id"], block[w["season"]] // BLOCK), "start": start, "cars": cars,
+                "finish": None if r["retired"] else _spread(r["position"], cars),
                 "race": max(-2.0, min(2.0, (1 - pace[d] / middle) * 100)) if d in pace else None,
                 "qualifying": _spread(start, cars) if start else None})
         block[w["season"]] += 1
@@ -106,8 +117,10 @@ def _judge(rows: list[dict], fits: dict[str, dict], share: float) -> None:
     scales = {(key, s): _scale([fit["driver"][s, d] for d in ds if (s, d) in fit["driver"]]) for key, fit in fits.items() for s, ds in seasons.items()}
     for r in rows:
         mate = next((m for m in by_team[r["race_id"], r["team"]] if m["driver"] != r["driver"]), None)
-        r["mate"], r["marks"] = mate, {}
-        for key, fit in fits.items():
+        r["mate"], r["marks"], par = mate, {}, fits["finish"]
+        r["par"] = _place(par["base"] + par["car"][r["car"]] + scales["finish", r["season"]][0], r["cars"]) if r["car"] in par["car"] else None
+        for key in ("race", "qualifying"):
+            fit = fits[key]
             middle, step = scales[key, r["season"]]
             strength = lambda x: fit["driver"].get((x["season"], x["driver"]))
             car = mates = None
@@ -160,7 +173,7 @@ def ratings(weekends: list[dict], season: int | None = None, weights: dict[str, 
     if not sum(weights.values()):
         weights = dict(WEIGHTS)
     rows = _rows([w for w in weekends if season is None or w["season"] <= season])
-    fits = {key: _fit(rows, key) for key in ("race", "qualifying")}
+    fits = {key: _fit(rows, key) for key in ("race", "qualifying", "finish")}
     rows = [r for r in rows if season is None or r["season"] == season]
     _judge(rows, fits, max(0, min(100, mate_share)) / 100)
     worth = _worth(rows)
@@ -197,6 +210,7 @@ def ratings(weekends: list[dict], season: int | None = None, weights: dict[str, 
             "id": d, "name": last["driver"], "team": last["team"], "team_id": last["team_id"], "colour": last["colour"], "races": len(of[d]),
             "z": total, "rating": grade(total), "parts": {k: grade(v) for k, v in known.items()},
             "car": grade(_mean(r["marks"][k]["car"] for r in of[d] for k in r["marks"])), "mate": grade(_mean(r["marks"][k]["mate"] for r in of[d] for k in r["marks"])),
+            "par": _mean(r["par"] for r in of[d] if _beat(r) is not None), "beat": _mean(_beat(r) for r in of[d]),
             "mate_level": grade(_mean(mates)), "wet_races": sum(bool(r["weekend"].get("wet")) for r in of[d]),
             "causes": {c: sum((r["row"].get("cause") or "unknown") == c for r in out) for c in PENALTY}, "dnfs": len(out),
             "unlucky": lost["car", "contact"], "thrown": lost["mistake",]})
@@ -205,6 +219,11 @@ def ratings(weekends: list[dict], season: int | None = None, weights: dict[str, 
         r["place"] = i
     return {"drivers": found, "races": {d: [_race(r, weights) for r in of[d]] for d in of}, "weights": weights, "mate_share": mate_share,
             "wet_races": len({r["race_id"] for r in rows if r["weekend"].get("wet")})}
+
+
+def _beat(r: dict) -> float | None:
+    """Places finished above the car's baseline, or below it if negative."""
+    return None if r["row"]["retired"] or r["par"] is None else r["par"] - r["row"]["position"]
 
 
 def _race(r: dict, weights: dict[str, float]) -> dict:
@@ -216,6 +235,7 @@ def _race(r: dict, weights: dict[str, float]) -> dict:
     mate = r["mate"]["row"] if r["mate"] else None
     return {"race": f"{w['name']} {w['season']}", "code": w["code"], "race_id": w["id"], "season": w["season"], "wet": w.get("wet", False), "team": row["team"],
             "colour": row["colour"], "start": r["start"], "finish": None if row["retired"] else row["position"], "cause": (row.get("cause") or "unknown") if row["retired"] else None,
+            "par": r["par"], "beat": _beat(r),
             "grade": grade(z), "race_grade": grade(marks["race"]["both"]), "qualifying_grade": grade(marks["qualifying"]["both"]),
             "car": grade(_mean(m["car"] for m in marks.values())), "versus": grade(_mean(m["mate"] for m in marks.values())),
             "mate": mate["driver"] if mate else None, "mate_level": grade(_mean(m["mate_level"] for m in marks.values())),

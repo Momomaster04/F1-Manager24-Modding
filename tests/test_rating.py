@@ -1,5 +1,6 @@
 import sqlite3
 import unittest
+from unittest import mock
 
 from f1mod import rating, retirements
 
@@ -32,6 +33,29 @@ class RatingTests(unittest.TestCase):
         self.assertGreater(points[1], points[5])  # loses to 5 on track every time
         places = self.places(first + later, season=2026)
         self.assertLess(places[1], places[5])
+
+    def test_a_fast_car_is_no_help(self):
+        # Teams 1 to 3 have the same two drivers over again, a good and a weaker one, so only the cars differ. Nobody ever moves
+        stars, cars = {1: 0.2, 2: -0.2, 3: 0.2, 4: -0.2, 5: 0.2, 6: -0.2}, {1: 1.0, 2: 0.0, 3: -1.0}
+        with mock.patch.dict(STARS, stars):
+            found = {d["id"]: d for d in rating.ratings([weekend(i, {1: 1, 2: 1, 3: 2, 4: 2, 5: 3, 6: 3}, cars) for i in range(20)])["drivers"]}
+        self.assertLess(found[1]["par"], found[3]["par"])
+        self.assertLess(found[3]["par"], found[5]["par"])
+        for good, weak in ((1, 2), (3, 4), (5, 6)):
+            self.assertGreater(found[good]["beat"], found[weak]["beat"])
+        self.assertGreater(found[5]["car"], found[2]["car"])  # last car, but gets more from it than 2 does from the fastest
+        # Some of the car always sticks to the driver when nobody moves, but it must count for less than the driver does
+        self.assertLess(found[1]["car"] - found[5]["car"], found[1]["car"] - found[2]["car"])
+
+    def test_the_baseline_is_a_place(self):
+        for of in (6, 20, 22):
+            for place in range(1, of + 1):
+                self.assertAlmostEqual(rating._place(rating._spread(place, of), of), place)
+        self.assertEqual((rating._place(9, 20), rating._place(-9, 20)), (1, 20))
+        found = rating.ratings([weekend(i, {1: 1, 2: 1, 3: 2, 4: 2, 5: 3, 6: 3}, self.CARS, out={1: "car"} if i == 3 else None) for i in range(6)])
+        retired = found["races"][1][3]
+        self.assertIsNone(retired["beat"])
+        self.assertIsNotNone(retired["par"])
 
     def test_the_same_gap_is_worth_more_against_a_stronger_teammate(self):
         # 3 beats 4 by exactly as much as 5 beats 6. Earlier seasons mixed the drivers up, which shows that 4 is better than 6

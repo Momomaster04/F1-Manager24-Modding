@@ -50,7 +50,7 @@ The game can't run new logic, so the tool works on the save file between session
 - Teams: every F1 team's buildings, with their level, condition and running cost, plus pit crew skills, board targets and confidence, all editable, and team ratings and sponsor income to view
 - Cars: every team's fitted parts side by side, with a score for each part and every stat behind it, all editable
 - Teammates: any two drivers side by side over a season or the whole career, with head to heads, average pace, places and qualifying gaps, and graphs of form, points and the gaps to the winner and to pole
-- Driver ratings: a mark out of 10 for every driver and every race with the car taken out of it, judged against the car and against the teammate (adjusted for how strong the teammate is), with the likely cause of every retirement and weights you can change
+- Driver ratings: a mark out of 10 for every driver and every race with the car taken out of it, judged on how far the driver got above the baseline of the car (where an average driver would finish in it) and of the teammate (adjusted for how strong the teammate is), with the likely cause of every retirement and weights you can change
 - Season analysis and records: poles, front rows, Q2 and Q3, wins, podiums and driver of the day for drivers and teams, every pair of teammates head to head, and records for all time or any season of the career with win rates and first and last wins
 - Changes: a permanent list of every edit made in the panel, each with its own undo
 - Balance tools: bring the whole grid closer together, or give a team a boost or a penalty, with a live preview

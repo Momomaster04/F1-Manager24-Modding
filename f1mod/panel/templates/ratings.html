@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Driver ratings · FIA Control{% endblock %}
 {% macro mark(v) %}{% if v is none %}<td class="num muted" data-v="-1">–</td>{% else %}<td class="num" data-v="{{ v }}"><span class="mark" style="--v: {{ ((v - 3) / 6 * 100) | round | int }}%">{{ '%.1f' | format(v) }}</span></td>{% endif %}{% endmacro %}
+{% macro beat(v) %}{% set v = (v | round(1)) + 0.0 %}<span class="{{ 'gain' if v > 0 else 'loss' if v < 0 }}">{{ '%+.1f' | format(v) }}</span>{% endmacro %}
 {% block content %}
 <h1>Driver ratings</h1>
 {% if not data.drivers %}
@@ -12,9 +13,9 @@
 </div>
 <section class="card">
   <h2>Who is really the best?</h2>
-  <p class="help">Marks are out of 10 and average is 6.5. Every race is judged with the car taken out of it: against what that car usually does, and against the teammate, where beating a strong teammate counts for more. The rating is the average of all races, plus how steady they are and how they do in the rain, overtaking and defending. {% if data.wet_races %}Rain is based on {{ data.wet_races }} wet race{{ '' if data.wet_races == 1 else 's' }}.{% else %}There were no wet races, so rain isn't counted.{% endif %} Early in a career there's less to go on, so ratings get better with every race.</p>
+  <p class="help">Marks are out of 10 and average is 6.5. Every race is judged against two baselines. The car's baseline is where an average driver would finish in that car, so a P15 car finishing P12 is a better drive than a P2 car finishing P3. The teammate's baseline is what an average driver would do against that teammate, so beating a strong one counts for more. The rating is how far a driver gets above both, averaged over all races, plus how steady they are and how they do in the rain, overtaking and defending. {% if data.wet_races %}Rain is based on {{ data.wet_races }} wet race{{ '' if data.wet_races == 1 else 's' }}.{% else %}There were no wet races, so rain isn't counted.{% endif %} In a career's first season nobody has changed teams yet, so a great car and great drivers are hard to tell apart. Ratings get surer once drivers move.</p>
   <div class="scroll"><table class="tower records ratings sortable">
-    <thead><tr><th data-nosort></th><th>Driver</th><th aria-sort="descending">Rating</th><th class="num" title="Results compared with what the car usually does">Against<br>car</th><th class="num" title="Results compared with the teammate, adjusted for how strong the teammate is">Against<br>teammate</th><th class="num" title="How good their teammates were at the time">Teammate<br>strength</th>
+    <thead><tr><th data-nosort></th><th>Driver</th><th aria-sort="descending">Rating</th><th class="num" title="Average places finished above or below where an average driver would finish in the same car">Places vs<br>baseline</th><th class="num" title="How far above the car's baseline, in qualifying and races">Against<br>car</th><th class="num" title="Results compared with the teammate, adjusted for how strong the teammate is">Against<br>teammate</th><th class="num" title="How good their teammates were at the time">Teammate<br>strength</th>
       {% for key, text in parts.items() %}<th class="num">{{ text }}</th>{% endfor %}<th class="num">Points</th></tr></thead>
     <tbody>{% for d in data.drivers %}
       <tr class="{{ 'highlight' if d.team_id == data.player_team }}" style="{{ d.colour | shades }}">
@@ -22,6 +23,7 @@
         <td data-v="{{ d.name }}"><a class="team" href="{{ url_for('ratings_page', slot=slot, season='all' if data.everything else data.season, driver=d.id) }}#races"><i style="background: {{ d.colour }}"></i><span class="record-name driver">{{ d.name }}</span></a>
           <span class="milestones"><span>P{{ d.points_place }} on points{% if d.better %}, <b>{{ d.better | abs }} place{{ '' if d.better | abs == 1 else 's' }} {{ 'better' if d.better > 0 else 'worse' }}</b> here{% endif %}</span></span></td>
         <td class="record" data-v="{{ d.rating }}"><strong>{{ '%.1f' | format(d.rating) }}</strong><span class="bar"><i style="width: {{ d.rating * 10 }}%"></i></span></td>
+        <td class="num" data-v="{{ d.beat if d.beat is not none else -99 }}">{% if d.beat is none %}–{% else %}<strong>{{ beat(d.beat) }}</strong><br><small class="muted">P{{ d.par | round | int }} car</small>{% endif %}</td>
         {{ mark(d.car) }}{{ mark(d.mate) }}{{ mark(d.mate_level) }}
         {% for key in parts %}{{ mark(d.parts[key]) }}{% endfor %}
         <td class="num">{{ d.points | int }}</td>
@@ -38,11 +40,12 @@
   <div class="chart" data-source="rating-chart" data-label="Rating of {{ data.chosen.name }} in every race"></div>
   <script type="application/json" id="rating-chart">{{ data.chart | tojson }}</script>{% endif %}
   <div class="scroll"><table>
-    <thead><tr><th>Race</th><th class="num">Mark</th><th class="num">Qualifying</th><th class="num">Mark</th><th>Race result</th><th class="num">Mark</th><th class="num">Against car</th><th class="num">Against teammate</th><th>Teammate</th><th class="num">Their strength</th></tr></thead>
+    <thead><tr><th>Race</th><th class="num">Mark</th><th class="num">Qualifying</th><th class="num">Mark</th><th class="num">Car's baseline</th><th>Race result</th><th class="num">Mark</th><th class="num">Against car</th><th class="num">Against teammate</th><th>Teammate</th><th class="num">Their strength</th></tr></thead>
     <tbody>{% for r in data.chosen_races | reverse %}
       <tr><td>{{ r.race }}{% if r.wet %} <span class="tag">Wet</span>{% endif %}</td>{{ mark(r.grade) }}
         <td class="num">P{{ r.start }}</td>{{ mark(r.qualifying_grade) }}
-        <td>{% if r.finish %}P{{ r.finish }}{% else %}Retired <small class="muted">{{ data.causes[r.cause] }}</small>{% endif %}</td>{{ mark(r.race_grade) }}
+        <td class="num">{% if r.par %}P{{ r.par | round | int }}{% else %}–{% endif %}</td>
+        <td>{% if r.finish %}P{{ r.finish }}{% if r.beat is not none %} <small>{{ beat(r.beat) }}</small>{% endif %}{% else %}Retired <small class="muted">{{ data.causes[r.cause] }}</small>{% endif %}</td>{{ mark(r.race_grade) }}
         {{ mark(r.car) }}{{ mark(r.versus) }}
         <td>{% if r.mate %}<span class="driver">{{ r.mate }}</span> <small class="muted">P{{ r.mate_start }} to {{ r.mate_finish }}</small>{% else %}–{% endif %}</td>{{ mark(r.mate_level) }}</tr>{% endfor %}
     </tbody>
