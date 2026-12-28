@@ -57,6 +57,36 @@ class RatingTests(unittest.TestCase):
         self.assertIsNone(retired["beat"])
         self.assertIsNotNone(retired["par"])
 
+    def test_qualifying_is_judged_on_lap_times(self):
+        # 1 always takes pole from teammate 2, first by a hair and then by a mile
+        def mark(gap):
+            races = [weekend(i, {1: 1, 2: 1, 3: 2, 4: 2, 5: 3, 6: 3}, self.CARS) for i in range(6)]
+            for w in races:
+                for q in w["qualifying"]:
+                    q["times"] = [f"1:30.{gap if q['driver_id'] == 2 else 100 * (q['driver_id'] - 1):03d}", "", ""]
+            found = rating.ratings(races)
+            self.assertEqual((found["lap_races"], found["races_run"]), (6, 6))
+            return {d["id"]: d["parts"]["qualifying"] for d in found["drivers"]}
+        close, far = mark(5), mark(900)
+        self.assertGreater(far[1] - far[2], close[1] - close[2])
+        self.assertEqual(rating.ratings([weekend(0, {1: 1, 2: 1, 3: 2}, self.CARS)])["lap_races"], 0)  # places when no times were kept
+
+    def test_a_faster_track_in_q3_is_not_skill(self):
+        # Everyone finds a second in Q2, but only 1 and 2 get there. 3 was as quick as 2 in Q1
+        laps = rating._laps([{"driver_id": 1, "times": ["1:30.000", "1:29.000", ""]}, {"driver_id": 2, "times": ["1:30.200", "1:29.200", ""]},
+                             {"driver_id": 3, "times": ["1:30.200", "", ""]}, {"driver_id": 4, "times": ["1:30.400", "No time", ""]}])
+        self.assertAlmostEqual(laps[2], laps[3], places=2)
+        self.assertGreater(laps[1], laps[2])
+        self.assertGreater(laps[3], laps[4])
+        self.assertEqual(rating._laps([{"driver_id": 1, "times": ["", "", ""]}, {"driver_id": 2}]), {})
+
+    def test_time_gap_to_the_teammate(self):
+        found = rating.ratings([weekend(i, {1: 1, 2: 1, 3: 2, 4: 2, 5: 3, 6: 3}, self.CARS, out={3: "car"}) for i in range(4)])
+        d = {d["id"]: d for d in found["drivers"]}
+        self.assertAlmostEqual(d[1]["faster"], 0.2)  # 0.2% of a 100 second lap
+        self.assertAlmostEqual(d[2]["faster"], -0.2)
+        self.assertIsNone(d[4]["faster"])
+
     def test_the_same_gap_is_worth_more_against_a_stronger_teammate(self):
         # 3 beats 4 by exactly as much as 5 beats 6. Earlier seasons mixed the drivers up, which shows that 4 is better than 6
         same = {1: 0, 2: 0, 3: 0}

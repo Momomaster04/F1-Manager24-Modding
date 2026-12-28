@@ -6,12 +6,11 @@ used as the qualifying place, and Q2, Q3 and lap times stay unknown.
 """
 from __future__ import annotations
 
-import re
 import sqlite3
 from collections import Counter
 
 from .queries import career_start, team_colours, team_names
-from .results import F1, TRACKS, _person_name, live_seasons, qualifying_result, race_result, races, sprint_result, standings
+from .results import F1, TRACKS, _person_name, live_seasons, seconds as _seconds, qualifying_result, race_result, races, sprint_result, standings
 from . import rating
 from .retirements import CAUSES, keep_causes
 
@@ -20,16 +19,6 @@ SMOOTH_FROM, SMOOTH = 30, 5  # with more races than this, graphs show an average
 
 
 # --- Every race of the career ---
-
-def _seconds(text: str | None) -> float | None:
-    """'1:43.206' or '1:18:34.513' -> seconds. None if it isn't a time."""
-    if not text or not re.fullmatch(r"(\d+:)*\d+\.\d+", text):
-        return None
-    total = 0.0
-    for part in text.split(":"):
-        total = total * 60 + float(part)
-    return total
-
 
 def _gap(row: dict, winner: dict) -> float | None:
     """Seconds behind the winner. Someone a lap down gets the time their pace would have cost over the full distance."""
@@ -425,7 +414,7 @@ def driver_ratings(con: sqlite3.Connection, season: int | None = None, everythin
     seasons = [s for s in data["seasons"] if s in raced]
     season = None if everything else season if season in raced else seasons[0] if seasons else None
     team = con.execute("SELECT TeamID FROM Player").fetchone()[0]
-    rated = rating.ratings(data["weekends"], season, **(rules or {})) if seasons else {"drivers": [], "races": {}, "wet_races": 0}
+    rated = rating.ratings(data["weekends"], season, **(rules or {})) if seasons else {"drivers": [], "races": {}, "wet_races": 0, "races_run": 0, "lap_races": 0}
     points = Counter()
     for s in (seasons if season is None else [season]):
         for r in data["tables"][s]["drivers"]:

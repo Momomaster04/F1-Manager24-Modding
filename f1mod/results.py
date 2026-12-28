@@ -148,6 +148,16 @@ def practice_result(con: sqlite3.Connection, race_id: int, session: int) -> list
     } for pos, (driver, first, last, team, lap, tyre, laps) in enumerate(rows, 1)]
 
 
+def seconds(text: str | None) -> float | None:
+    """'1:43.206' or '1:18:34.513' -> seconds. None if it isn't a time."""
+    if not text or not re.fullmatch(r"(\d+:)*\d+\.\d+", text):
+        return None
+    total = 0.0
+    for part in text.split(":"):
+        total = total * 60 + float(part)
+    return total
+
+
 def qualifying_result(con: sqlite3.Connection, race_id: int, sprint: bool = False) -> list[dict]:
     """Qualifying with each driver's Q1, Q2 and Q3 times, in final order (before any grid penalties)."""
     teams, colours = team_names(con), team_colours(con)
