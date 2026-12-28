@@ -121,7 +121,8 @@ class LiveTests:
             self._tick(career, test)
             clock = self._clocks[career]
             named = lambda options: [{"key": k, "name": v[0]} for k, v in options.items()]
-            return {**test.look(), "playing": clock["playing"], "speed": clock["speed"], "halt": clock["halt"], "speeds": SPEEDS, "lengths": preseason.LENGTHS,
+            return {**test.look(), "playing": clock["playing"], "speed": clock["speed"], "halt": clock["halt"], "speeds": SPEEDS, "lengths": (3, 5, 10, 15, 20, 25),  # for a page in the game from before the fuel could be set
+                    "fuel": {"most": preseason.MOST_LAPS, "spare": preseason.SPARE, "kg": preseason.FUEL_KG},
                     "power": named(preseason.POWER), "push": named(preseason.PUSH), "focus": named(preseason.FOCUS)}
 
     def do(self, career: str, raw: dict) -> None:

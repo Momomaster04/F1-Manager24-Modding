@@ -607,14 +607,21 @@
                 kinds.forEach((k) => pick(tyres, k + "  " + count(k), k === orders.tyre, () => { orders.tyre = k; again(); }));
                 pick(tyres, "New", orders.new, () => { orders.new = true; again(); });
                 pick(tyres, "Used", !orders.new, () => { orders.new = false; again(); }, true);
-                const best = orders.new ? d.sets[orders.tyre].life - 2 : d.sets[orders.tyre].best, far = line("Laps");
-                d.lengths.forEach((n, i) => pick(far, String(n), n === orders.laps, () => { orders.laps = n; again(); }, i === d.lengths.length - 1));
-                if (count(orders.tyre) && orders.laps > best) label(node, "These tyres only last " + best + " laps, so it comes in then.", { color: C.down, fontSize: "0.92rem", marginTop: "0.15rem" });
+                const best = orders.new ? d.sets[orders.tyre].life - 2 : d.sets[orders.tyre].best, far = line("Fuel, in laps at speed");
+                const change = (by) => () => { orders.laps = Math.max(1, Math.min(d.fuel.most, orders.laps + by)); again(); }, left = count(orders.tyre), tooMuch = left > 0 && orders.laps > best;
+                pick(far, "\u2212 5", false, change(-5));
+                pick(far, "\u2212 1", false, change(-1));
+                label(far, orders.laps + (orders.laps === 1 ? " lap, " : " laps, ") + Math.round((orders.laps + d.fuel.spare) * d.fuel.kg) + " kg", { flex: "2 1 0", minWidth: "0", justifyContent: "center", fontWeight: "bold", whiteSpace: "nowrap", color: tooMuch ? C.down : C.cream });
+                pick(far, "+ 1", false, change(1));
+                pick(far, "+ 5", false, change(5));
+                pick(far, "Max " + (left ? best : 0), left > 0 && orders.laps === best, () => { if (left) orders.laps = best; again(); }, true);
+                label(node, !left ? "" : tooMuch ? "Too much fuel: these " + orders.tyre + " tyres only last " + best + " laps." : "These " + orders.tyre + " tyres last up to " + best + " laps. Less fuel is quicker.", { color: tooMuch ? C.down : C.dim, fontSize: "0.92rem", marginTop: "0.15rem" });
                 levels("Work on", d.focus, orders.focus, (key) => { orders.focus = key; again(); });
                 label(node, "Every lap " + FOR[orders.focus] + ".", { color: C.dim, fontSize: "0.92rem", marginTop: "0.15rem" });
                 levels("Engine power", d.power, orders.power, (key) => { orders.power = key; again(); });
                 levels("How hard to push", d.push, orders.push, (key) => { orders.push = key; again(); });
-                if (count(orders.tyre)) press(node, "Send it out", { height: "2.4rem", marginTop: "0.6rem", fontWeight: "bold" }, { backgroundColor: C.red, color: C.cream }, () => tellTest(Object.assign({ do: "send" }, orders)));
+                if (tooMuch) label(node, "Take fuel out to send the car", { color: C.down, fontWeight: "bold", height: "2.4rem", marginTop: "0.6rem", alignItems: "center" });
+                else if (left) press(node, "Send it out", { height: "2.4rem", marginTop: "0.6rem", fontWeight: "bold" }, { backgroundColor: C.red, color: C.cream }, () => tellTest(Object.assign({ do: "send" }, orders)));
                 else label(node, "No " + (orders.new ? "new" : "used") + " " + orders.tyre + " sets to use", { color: C.down, fontWeight: "bold", height: "2.4rem", marginTop: "0.6rem", alignItems: "center" });
             }
             const foot = row(node, { marginTop: "0.5rem" }), small = { height: "1.9rem", fontSize: "0.92rem", flex: "1 1 0", minWidth: "0", padding: "0" };

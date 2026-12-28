@@ -132,15 +132,21 @@
         group("Driver, and how long they can still have the car", d.drivers.map((p) => [p.name + (d.drivers.length > 1 ? ` (${hours(p.left)})` : ""), p.id === orders.driver, () => { orders.driver = p.id; redo(); }]));
         group("Tyres, and how many sets are left", [...Object.keys(d.sets).map((k) => [`${k} (${count(k)})`, k === orders.tyre, () => { orders.tyre = k; redo(); }, "tyre-pick"]),
           ["New", orders.new, () => { orders.new = true; redo(); }], ["Used", !orders.new, () => { orders.new = false; redo(); }]]);
-        group("Laps", d.lengths.map((n) => [n, n === orders.laps, () => { orders.laps = n; redo(); }]));
         const best = orders.new ? d.sets[orders.tyre].life - 2 : d.sets[orders.tyre].best;
-        if (count(orders.tyre) && orders.laps > best) el(node, "p", `These tyres only last ${best} laps, so it comes in then.`, "warn-text");
+        const left = count(orders.tyre), tooMuch = left > 0 && orders.laps > best, change = (by) => () => { orders.laps = Math.max(1, Math.min(d.fuel.most, orders.laps + by)); redo(); };
+        group("Fuel, in laps at speed", [["\u2212 5", undefined, change(-5)], ["\u2212 1", undefined, change(-1)], ["+ 1", undefined, change(1)], ["+ 5", undefined, change(5)], [`Max ${left ? best : 0}`, left > 0 && orders.laps === best, () => { if (left) orders.laps = best; redo(); }]]);
+        const amount = document.createElement("strong");
+        amount.className = "test-fuel";
+        amount.textContent = `${orders.laps} ${orders.laps === 1 ? "lap" : "laps"}, ${Math.round((orders.laps + d.fuel.spare) * d.fuel.kg)} kg`;
+        node.lastChild.lastChild.children[1].after(amount);
+        if (left) el(node, "p", tooMuch ? `Too much fuel: these ${orders.tyre} tyres only last ${best} laps.` : `These ${orders.tyre} tyres last up to ${best} laps. Less fuel is quicker.`, tooMuch ? "warn-text" : "muted");
         levels("Work on", d.focus, orders.focus, (key) => { orders.focus = key; redo(); });
         el(node, "p", `Every lap ${FOR[orders.focus]}.`, "muted");
         levels("Engine power", d.power, orders.power, (key) => { orders.power = key; redo(); });
         levels("How hard to push", d.push, orders.push, (key) => { orders.push = key; redo(); });
         const go = press(node, "Send it out", () => tell({ do: "send", ...orders }), "primary");
-        if (!count(orders.tyre)) { go.disabled = true; el(node, "p", `No ${orders.new ? "new" : "used"} ${orders.tyre} sets to use`, "warn-text"); }
+        go.disabled = tooMuch;
+        if (!left) { go.disabled = true; el(node, "p", `No ${orders.new ? "new" : "used"} ${orders.tyre} sets to use`, "warn-text"); }
       }
       const foot = el(node, "div", undefined, "test-foot");
       if (d.hands) {

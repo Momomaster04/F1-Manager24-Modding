@@ -56,7 +56,8 @@ POWER = {"lowest": ("Lowest", 0.9, 0.4, 0.7), "low": ("Low", 0.4, 0.65, 0.85), "
 NORMAL = "normal"
 # name, seconds slower, how fast the tyres wear, how many times as likely to spin, and to break
 PUSH = {"easy": ("Easy", 0.9, 0.7, 0.4, 0.8), "normal": ("Normal", 0.35, 1.0, 1.0, 1.0), "flat": ("Flat out", 0.0, 1.3, 2.0, 1.25)}
-LENGTHS = (3, 5, 10, 15, 20, 25)  # laps in a run
+MOST_LAPS = max(life for _, _, life in TYRES.values()) - 2  # at speed in one run, on the tyres that last longest
+SPARE, FUEL_KG = 4, 1.9  # laps of fuel on top of those, for going out, coming back and a little over, and what a lap's worth weighs
 STINT = MOST_HALVES * HALF  # a day and a half in seconds, for one driver
 LEAST_LIFE = 3  # laps a used set needs to have left to go out again
 SECRECY = {"race": "Until race 1 is over", "season": "All season", "off": "Never"}  # how long the other cars stay secret
@@ -449,7 +450,7 @@ class Test:
             run, self.wait = self.wait, None
             self._swap(run["driver"], t)
             tyres = self._set(run["tyre"], run["new"])
-            run = {"laps": min(run["laps"], self._reach(tyres)), "fuel": run["laps"] + 4, "easy": PUSH[run["push"]][1], "push": run["push"], "power": run["power"], "focus": run["focus"], "driver": run["driver"]}
+            run = {"laps": min(run["laps"], self._reach(tyres)), "fuel": run["laps"] + SPARE, "easy": PUSH[run["push"]][1], "push": run["push"], "power": run["power"], "focus": run["focus"], "driver": run["driver"]}
         else:
             if half and team != self.mine and team not in self.calmed:
                 self._after_lunch(team)
@@ -547,22 +548,25 @@ class Test:
         found = [s for s in self.garages[self.mine]["sets"] if s["tyre"] == tyre and (s["laps"] == 0) == new and TYRES[tyre][2] - s["laps"] >= LEAST_LIFE + 2]
         return min(found, key=lambda s: s["laps"], default=None)
 
-    def order(self, raw: dict) -> None:
-        """Do what the player says, now. Raises ValueError if it can't be done."""
+    def order(self, raw: dict, again: bool = False) -> None:
+        """Do what the player says, now. Raises ValueError if it can't be done. `again` is for an order that was fine when it was given."""
         what, run = raw.get("do"), self.now.get(self.mine)
         if self.closed:
             raise ValueError("the day is over")
         if what == "send":
             order = {k: raw.get(k) for k in ("driver", "tyre", "new", "laps", "power", "push", "focus")}
-            if type(order["driver"]) is not int or order["driver"] not in self.used or order["tyre"] not in tuple(TYRES) or type(order["new"]) is not bool or type(order["laps"]) is not int or order["laps"] not in LENGTHS \
+            if type(order["driver"]) is not int or order["driver"] not in self.used or order["tyre"] not in tuple(TYRES) or type(order["new"]) is not bool or type(order["laps"]) is not int or not 1 <= order["laps"] <= MOST_LAPS \
                     or order["power"] not in tuple(POWER) or order["push"] not in tuple(PUSH) or order["focus"] not in tuple(FOCUS):
                 raise ValueError("that isn't a run the car can do")
             if run:
                 raise ValueError("the car is still out")
             if self.left(order["driver"]) <= 300:
                 raise ValueError(f"{self.drivers[order['driver']]['name']} has had the car for a day and a half, which is the most")
-            if not self._set(order["tyre"], order["new"]):
+            tyres = self._set(order["tyre"], order["new"])
+            if not tyres:
                 raise ValueError(f"there's no {'new' if order['new'] else 'used'} set of {order['tyre']} left to use")
+            if order["laps"] > self._reach(tyres) and not again:
+                raise ValueError(f"that's fuel for {order['laps']} laps, and those {order['tyre']} tyres only last {self._reach(tyres)}")
             if 2 * HALF - max(self.at, self.ready, self.flag_ends) < 240:
                 raise ValueError("there isn't enough time left today")
             self.hands, self.rest, self.wait = True, False, order
@@ -614,7 +618,7 @@ class Test:
         for number, t, order in orders:
             go_to(number)
             test.advance(t)
-            test.order(order)
+            test.order(order, again=True)
         go_to(day)
         if closed:
             test.close_day()

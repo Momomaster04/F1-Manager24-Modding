@@ -284,7 +284,7 @@ class PreseasonTests(unittest.TestCase):
             while test.at < 2 * preseason.HALF:
                 test.advance(min(2 * preseason.HALF, test.at + rng.uniform(60, 1200)))
                 try:
-                    self.send(test, driver=rng.choice(self.mine), tyre=rng.choice([*preseason.TYRES]), new=rng.random() < 0.6, laps=rng.choice(preseason.LENGTHS), power=rng.choice([*preseason.POWER]), push=rng.choice([*preseason.PUSH]), focus=rng.choice([*preseason.FOCUS]))
+                    self.send(test, driver=rng.choice(self.mine), tyre=rng.choice([*preseason.TYRES]), new=rng.random() < 0.6, laps=rng.randint(1, 30), power=rng.choice([*preseason.POWER]), push=rng.choice([*preseason.PUSH]), focus=rng.choice([*preseason.FOCUS]))
                 except ValueError:
                     pass
                 json.dumps(test.look())
@@ -299,6 +299,26 @@ class PreseasonTests(unittest.TestCase):
         for tyre, n in test.ordered[self.team].items():
             self.assertLessEqual(sum(r[0] == self.team and r[2] == tyre and r[6] == 0 for d in test.days for r in d["runs"]), n)
         preseason.summary(test.result())
+
+    def test_fuel_can_only_go_as_far_as_the_tyres(self):
+        for tyre, most in (("C5", 12), ("C4", 18), ("C3", 30), ("C2", 38), ("C1", 44)):
+            test = self.live(fails=0)
+            with self.assertRaisesRegex(ValueError, f"only last {most}" if most < preseason.MOST_LAPS else "a run the car can do"):
+                self.send(test, tyre=tyre, laps=most + 1)
+            self.send(test, tyre=tyre, laps=most)
+        test = self.live(fails=0)
+        self.send(test, tyre="C5", laps=7)
+        test.advance(3600)
+        self.assertEqual(test.look()["sets"]["C5"]["best"], 14 - 9 - 2)
+        with self.assertRaisesRegex(ValueError, "only last 3"):  # the same set again, nine laps old
+            self.send(test, tyre="C5", new=False, laps=4)
+        self.send(test, tyre="C5", new=False, laps=3)
+
+    def test_an_order_from_before_the_fuel_rule_still_counts(self):
+        start = preseason.begin(self.con, hands=True)
+        old = {"do": "send", "driver": self.mine[0], "tyre": "C5", "new": True, "laps": 25, "power": "normal", "push": "normal", "focus": "long"}
+        test = preseason.Test.again(start, [[0, 10.0, old]], 0, 300.0, False)
+        self.assertEqual(test.look()["car"]["of"], 12)
 
     def test_a_driver_runs_out_of_time(self):
         test = self.live(fails=0)
