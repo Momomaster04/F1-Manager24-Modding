@@ -1020,11 +1020,12 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
                 raw = []
                 for i in range(preseason.DAYS):
                     who = [form.get(f"driver_{i}_{half}", "") for half in (0, 1)]
-                    raw.append({"focus": form.get(f"focus_{i}"), "drivers": [int(w) if w.isdigit() else None for w in who]})
+                    raw.append({"focus": form.get(f"focus_{i}"), "power": form.get(f"power_{i}", preseason.NORMAL), "drivers": [int(w) if w.isdigit() else None for w in who]})
                 days = preseason.read_days(con, raw)
+            sets = None if form.get("tyres") != "mine" else preseason.read_sets({c: int(form[f"sets_{c}"]) if form.get(f"sets_{c}", "").isdigit() else None for c in preseason.TYRES})
         except ValueError as e:
             return not_saved(slot, e, "preseason_page")
-        return change_engine(slot, projects.TEST, f"{season} preseason test", "preseason_page", season=season, days=days)
+        return change_engine(slot, projects.TEST, f"{season} preseason test", "preseason_page", season=season, days=days, sets=sets)
 
     @app.route("/s/<slot>/calendar", methods=["GET", "POST"])
     def calendar_page(slot):

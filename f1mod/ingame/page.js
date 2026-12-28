@@ -353,25 +353,35 @@
     // ---- the preseason test ----
 
     // The plan as it's being changed, and the day being played back: these have to outlive a redraw
-    let plan = null, planFor = "", laps = null, lapsFor = 0, replayDay = 0, replayAt = 0, replaying = null, screen = null;
+    let plan = null, planFor = "", sets = null, laps = null, lapsFor = 0, replayDay = 0, replayAt = 0, replaying = null, screen = null;
     const TYRE = { C5: "#ff5b5b", C4: "#ff9d5c", C3: "#ffd23f", C2: "#ffffff", C1: "#aeb6c6" };
 
     function preseason(parent, data) {
         const t = data.test;
         screen = null;
         notices(parent, data.programme);
-        if (t.state === "plan" && t.drivers.length) return testPlan(parent, t);
+        const area = column(parent, { flexShrink: "0" });  // redrawn by itself, so the notices stay
+        if (t.state === "plan" && t.drivers.length) return testPlan(area, t);
         if (t.state === "running") return label(panel(parent, true, { flexShrink: "0" }), "The test is on. The results are here once day 3 is over and the game has saved.", { fontSize: "1.15rem" });
         if (!t.result) return label(panel(parent, true, { flexShrink: "0" }), "No test was recorded this season. You can plan the next one here from January " + (t.season + 1) + ".", { fontSize: "1.15rem" });
-        testResult(parent, t);
+        testResult(area, t);
+    }
+
+    // Draws part of the page again without moving the list
+    function redo(parent, action) {
+        const list = overlay && overlay.querySelector("[data-f1mod=body]"), top = list ? list.scrollTop : 0;
+        while (parent.firstChild) parent.removeChild(parent.firstChild);
+        action();
+        if (list) list.scrollTop = top;
     }
 
     function testPlan(parent, t) {
-        const saved = JSON.stringify(t.days);
-        if (!plan || planFor !== saved) { plan = JSON.parse(saved); planFor = saved; }
-        const top = panel(parent, true, { marginBottom: "0.8rem", flexShrink: "0" }, "0.8rem 1.2rem");
+        const saved = JSON.stringify([t.days, t.sets]);
+        if (!plan || planFor !== saved) { [plan, sets] = JSON.parse(saved); planFor = saved; }
+        const head = row(panel(parent, true, { marginBottom: "0.8rem", flexShrink: "0" }, "0.8rem 1.2rem"), { justifyContent: "space-between" });
+        const top = column(head, { minWidth: "0" }), foot = row(head, { flexShrink: "0", marginLeft: "1.5rem" });  // saving stays in view up here
         label(top, "Preseason test, " + t.dates[0] + " to " + t.dates[1], { fontSize: "1.3rem", fontWeight: "bold" });
-        label(top, "10:00 to 14:00 and 15:00 to 19:00 each day, one car per team. Pick who drives each half, and what the day is for. Nobody can do more than a day and a half.", { color: C.dim, marginTop: "0.2rem" });
+        label(top, "10:00 to 14:00 and 15:00 to 19:00 each day, one car per team, a day and a half at most per driver.", { color: C.dim, marginTop: "0.2rem" });
         const days = row(parent, { alignItems: "stretch", flexShrink: "0" });
         const again = () => refreshPlan(parent, t);
         plan.forEach((d, i) => {
@@ -380,24 +390,42 @@
             slashes(title, "1.1rem", C.red);
             heading(title, "Day " + (i + 1), "1.4rem", C.cream);
             ["Morning", "Afternoon"].forEach((half, h) => {
-                label(card, half, { color: C.dim, margin: "0.5rem 0 0.3rem 0" });
-                for (const p of t.drivers) press(card, p.name + (p.role === "Reserve" ? " (reserve)" : ""), { height: "2rem", marginBottom: "0.25rem", justifyContent: "flex-start" }, d.drivers[h] === p.id ? LIT : IDLE, () => { d.drivers[h] = p.id; again(); });
+                label(card, half, { color: C.dim, margin: "0.35rem 0 0.2rem 0" });
+                for (const p of t.drivers) press(card, p.name + (p.role === "Reserve" ? " (reserve)" : ""), { height: "1.9rem", marginBottom: "0.2rem", justifyContent: "flex-start" }, d.drivers[h] === p.id ? LIT : IDLE, () => { d.drivers[h] = p.id; again(); });
             });
             label(card, d.drivers[0] === d.drivers[1] ? "One driver all day" : "Half a day each", { color: C.up, marginTop: "0.3rem" });
-            label(card, "Work on", { color: C.dim, margin: "0.7rem 0 0.3rem 0" });
-            for (const f of t.focus) press(card, f.name, { height: "2rem", marginBottom: "0.25rem", justifyContent: "flex-start" }, d.focus === f.key ? LIT : IDLE, () => { d.focus = f.key; again(); });
+            label(card, "Work on", { color: C.dim, margin: "0.45rem 0 0.2rem 0" });
+            const jobs = row(card, {});
+            for (const f of t.focus) press(jobs, f.name, { flex: "1 1 0", minWidth: "0", height: "2rem", padding: "0", fontSize: "0.98rem", marginRight: f === t.focus[t.focus.length - 1] ? "0" : "0.25rem" }, d.focus === f.key ? LIT : IDLE, () => { d.focus = f.key; again(); });
             label(card, t.focus.filter((f) => f.key === d.focus)[0].about, { color: C.dim, marginTop: "0.2rem", whiteSpace: "normal" });
+            label(card, "Engine power", { color: C.dim, margin: "0.45rem 0 0.2rem 0" });
+            const levels = row(card, {});
+            t.power.forEach((p, n) => press(levels, p.name, { flex: "1 1 0", minWidth: "0", height: "2rem", padding: "0", fontSize: "0.98rem", marginRight: n < t.power.length - 1 ? "0.25rem" : "0" }, d.power === p.key ? LIT : IDLE, () => { d.power = p.key; again(); }));
+            label(card, t.power.filter((p) => p.key === d.power)[0].about || "The usual balance", { color: C.dim, marginTop: "0.25rem", whiteSpace: "nowrap" });
         });
-        const foot = row(parent, { marginTop: "0.9rem", flexShrink: "0" });
+        const mix = sets || t.usual[plan.filter((d) => d.focus === "fast").length], names = Object.keys(mix), left = t.dry - names.reduce((sum, c) => sum + mix[c], 0);
+        const tyres = row(panel(parent, false, { marginTop: "0.8rem", flexShrink: "0" }, "0.6rem 1.1rem"), { flexWrap: "wrap" });
+        label(tyres, "Tyres", { fontWeight: "bold", marginRight: "1rem" });
+        press(tyres, "Team picks", { height: "2rem", marginRight: "0.3rem" }, sets ? IDLE : LIT, () => { sets = null; again(); });
+        press(tyres, "I pick", { height: "2rem", marginRight: "1.4rem" }, sets ? LIT : IDLE, () => { sets = sets || Object.assign({}, mix); again(); });
+        for (const c of names) {
+            label(tyres, c, { color: TYRE[c], fontWeight: "bold", marginRight: "0.4rem" });
+            const change = (by) => () => { if (sets[c] + by < 0 || sets[c] + by > t.dry) return; sets[c] += by; again(); };
+            if (sets) press(tyres, "\u2212", { width: "2rem", height: "2rem", padding: "0" }, IDLE, change(-1));
+            label(tyres, String(mix[c]), { width: "2.2rem", justifyContent: "center", fontWeight: "bold" });
+            if (sets) press(tyres, "+", { width: "2rem", height: "2rem", padding: "0" }, IDLE, change(1));
+            box(tyres, { width: "1.1rem" });
+        }
+        label(tyres, left > 0 ? left + " more to pick" : left < 0 ? -left + " too many" : "and 1 set of intermediates", { color: left ? C.down : C.dim });
         const halves = [].concat.apply([], plan.map((d) => d.drivers)), over = t.drivers.filter((p) => halves.filter((h) => h === p.id).length > t.most)[0];
-        if (over) { box(foot, { color: C.dark, fontSize: "1.1rem", fontWeight: "bold" }, over.name + " is down for more than a day and a half, so this can't be saved yet."); return; }
-        if (JSON.stringify(plan) !== saved || !t.chosen) press(foot, "Save the plan", { height: "2.6rem", padding: "0 2rem", fontWeight: "bold" }, { backgroundColor: C.red, color: C.cream }, () => choose({ kind: "test", season: t.season, days: plan }));
-        box(foot, { color: C.dark, fontSize: "1.05rem", marginLeft: "0.9rem" }, t.chosen ? "This is your plan." : "This is what happens if you leave it alone.");
+        if (over) { label(foot, over.name + " has more than a day and a half", { color: C.down, fontWeight: "bold" }); return; }
+        if (left) { label(foot, "Pick exactly " + t.dry + " dry sets", { color: C.down, fontWeight: "bold" }); return; }
+        if (JSON.stringify([plan, sets]) !== saved || !t.chosen) press(foot, "Save the plan", { height: "2.6rem", padding: "0 2rem", fontWeight: "bold" }, { backgroundColor: C.red, color: C.cream }, () => choose({ kind: "test", season: t.season, days: plan, sets: sets }));
+        else label(foot, "Your plan is saved", { color: C.up });
     }
 
     function refreshPlan(parent, t) {
-        while (parent.firstChild) parent.removeChild(parent.firstChild);
-        testPlan(parent, t);
+        redo(parent, () => testPlan(parent, t));
     }
 
     const lapTime = (ms) => ms ? Math.floor(ms / 60000) + ":" + ("0" + (ms % 60000 / 1000).toFixed(3)).slice(-6) : "No time";
@@ -467,7 +495,7 @@
             label(line, x.name, { width: "15rem", flexShrink: "0", whiteSpace: "nowrap", overflow: "hidden", color: x.yours ? C.up : C.cream });
             for (const d of x.days) {
                 const cell = column(line, { flex: "1 1 0", minWidth: "0", marginRight: "0.8rem" });
-                label(cell, d.focus + ": " + d.drivers.join(", then ") + (d.drivers.length === 1 ? " all day" : ""), { fontSize: "0.98rem", whiteSpace: "nowrap", overflow: "hidden" });
+                label(cell, d.focus + ", " + d.power.toLowerCase() + " power: " + d.drivers.join(", then ") + (d.drivers.length === 1 ? " all day" : ""), { fontSize: "0.98rem", whiteSpace: "nowrap", overflow: "hidden" });
                 if (d.why) label(cell, d.why, { fontSize: "0.9rem", color: C.dim, whiteSpace: "nowrap", overflow: "hidden" });
             }
         }
@@ -476,8 +504,7 @@
     }
 
     function redrawTest(parent, t) {
-        while (parent.firstChild) parent.removeChild(parent.firstChild);
-        testResult(parent, t);
+        redo(parent, () => testResult(parent, t));
     }
 
     function fetchLaps(season) {

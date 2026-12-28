@@ -585,6 +585,13 @@ main:has(.records) { max-width: 1500px; }
 .test-day legend { font: italic 700 20px/1 var(--head); text-transform: uppercase; padding: 0 6px; }
 .test-day label { display: block; margin: 0 0 12px; color: var(--muted); font-size: 13px; }
 .test-day select { display: block; width: 100%; margin-top: 4px; }
+.test-sets { margin-bottom: 16px; }
+.test-day label.check { color: var(--text); font-size: 14px; margin-bottom: 6px; }
+.set-row { display: flex; flex-wrap: wrap; gap: 14px; margin: 12px 0; }
+.set-row label { width: 74px; margin: 0; }
+.set-row strong { display: block; font: 700 17px/1.4 var(--head); }
+.set-row input { width: 100%; }
+.set-row input:read-only { opacity: 0.6; }
 .test-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .test-controls input { flex: 1; min-width: 160px; accent-color: var(--bright); }
 .test-controls [aria-pressed="true"] { background: var(--deep); border-color: var(--bright); }

@@ -19,7 +19,7 @@ The game can't run new logic, so the tool works on the save file between session
 - Deleting saves from the panel: a deleted save goes to a bin (`work/deleted-saves`) and can be restored with one click
 - Next season's car rules: overrule the teams' vote with any of the game's 28 technical changes or none at all, and set how much of its knowledge every team loses, part by part. Or choose the two changes the teams vote on and let them decide. On the panel and in the game. Parts already being designed for next season are worked out again to match
 - Set the race calendar: the order of the races, which are sprint weekends, the weather for practice, qualifying and the race, and a plan for next season
-- A preseason test, simulated lap by lap: three days of eight hours with one car per team, 35 tyre sets each, red flags and breakdowns. The other teams plan each day from how the last one went, and no driver does more than a day and a half. Pick who drives each half day and what each day is for, watch it back on a live timing screen, and what your team learned goes into the save
+- A preseason test, simulated lap by lap: three days of eight hours with one car per team, 35 tyre sets each, red flags and breakdowns. The other teams plan each day from how the last one went, and no driver does more than a day and a half. Pick your tyre sets, who drives each half day, what each day is for and how hard the engine runs, watch it back on a live timing screen, and what your team learned goes into the save
 - Money and regulation editing from the panel, within the game's own limits: prize money, board payments, cost cap, wind tunnel and CFD hours, points and more
 
 **Built, still being tested in game:**

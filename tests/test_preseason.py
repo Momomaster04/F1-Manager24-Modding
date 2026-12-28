@@ -86,7 +86,7 @@ class PreseasonTests(unittest.TestCase):
         other = self.mine[-1]
         done, problems = self.plan([{"focus": "long", "drivers": [one, one]}, {"focus": "fast", "drivers": [other, one]}, {"focus": "reliability", "drivers": [other, self.mine[1]]}])
         self.assertEqual(problems, [])
-        self.assertEqual(len(done), 3)
+        self.assertEqual(len(done), 4)  # the tyres and three days
         self.assertFalse(projects.is_on(self.con))
         go_to(self.con, LAST + 1)
         days = [[r for r in d["runs"] if r[0] == self.team] for d in preseason.run(self.con)["days"]]
@@ -104,7 +104,7 @@ class PreseasonTests(unittest.TestCase):
         for bad in (None, [good] * 2, [good, good, {**good, "focus": "x"}], [good, good, {**good, "drivers": [999999, self.mine[0]]}], [good, good, {**good, "drivers": [self.mine[0]]}], ["a", "b", "c"]):
             with self.assertRaises(ValueError):
                 projects.read_choice(self.con, {"kind": "test", "season": 2025, "days": bad}, 0)
-        self.assertEqual(projects.read_choice(self.con, {"kind": "test", "season": 2025, "days": [good] * 3}, 0)["days"], [good] * 3)
+        self.assertEqual(projects.read_choice(self.con, {"kind": "test", "season": 2025, "days": [good] * 3}, 0)["days"], [{**good, "power": "normal"}] * 3)
         self.assertEqual(self.plan([good] * 3, FIRST)[1], [])  # chosen before it started, or it couldn't have been this day in the save
         go_to(self.con, FIRST)
         self.assertEqual(self.plan([good] * 3, FIRST)[1], ["the test has started, so the plan can't change"])
@@ -137,6 +137,52 @@ class PreseasonTests(unittest.TestCase):
                     self.assertLessEqual(sum(r[0] == int(team) and r[2] == tyre and r[6] == 0 for d in result["days"] for r in d["runs"]), sets[tyre])
             for row in preseason.summary(result)["tyres"]:
                 self.assertLessEqual(max(n for d in row["new"] for n in d), 10)
+
+    def test_the_player_picks_tyres_and_power(self):
+        days = [{"focus": "long", "power": p, "drivers": self.mine[:2]} for p in ("lowest", "normal", "highest")]
+        for bad in ({}, {"C1": 34}, {**dict.fromkeys(preseason.TYRES, 0), "C3": 33}, {**dict.fromkeys(preseason.TYRES, 0), "C3": 35, "C1": -1}, "C3"):
+            with self.assertRaises(ValueError):
+                preseason.read_sets(bad)
+        with self.assertRaises(ValueError):
+            preseason.read_days(self.con, [{**days[0], "power": "full"}] * 3)
+        for n in range(4):
+            self.assertEqual(preseason.read_sets(preseason.usual_sets(n)), preseason.usual_sets(n))
+        sets = {"C1": 0, "C2": 10, "C3": 20, "C4": 4, "C5": 0}
+        _, problems = projects.apply_choices(self.con, [{"kind": projects.TEST, "season": 2025, "days": days, "sets": sets, "day": FIRST - 5}])
+        self.assertEqual(problems, [])
+        self.assertEqual(preseason.view(self.con)["sets"], sets)
+        go_to(self.con, LAST + 1)
+        result = preseason.run(self.con)
+        self.assertEqual(result["ordered"][str(self.team)], {**sets, preseason.WET: 1})
+        self.assertEqual([d["power"] for d in result["plan"]], ["lowest", "normal", "highest"])
+
+    def test_nobody_gets_stuck(self):
+        """Whatever anyone picks, every car without a problem keeps running to the end of the day."""
+        go_to(self.con, LAST + 1)
+        preseason._tables(self.con)
+        seen = set()
+        for seed, only in enumerate([*preseason.TYRES] * 4):  # all 34 sets the same, even the ones that last 14 laps
+            power = [*preseason.POWER][seed % 5]
+            plan = {"days": [{"focus": [*preseason.FOCUS][seed % 3], "power": power, "drivers": self.mine[:2]}] * 3, "sets": {**dict.fromkeys(preseason.TYRES, 0), only: 34}}
+            self.con.execute("INSERT OR REPLACE INTO F1Mod_PreseasonPlan VALUES (2025, ?)", (json.dumps(plan),))
+            self.con.execute("UPDATE Player SET UniqueSeed = ?", (seed,))
+            result = preseason.run(self.con)
+            for i, day in enumerate(result["days"]):
+                for team, plan in result["plans"].items():
+                    if int(team) != self.team:
+                        seen |= {plan[i]["power"], plan[i]["focus"]}
+                    starts = [0] + [r[3] for r in day["runs"] if r[0] == int(team)] + [2 * preseason.HALF]
+                    if not any(e[1] == int(team) for e in day["events"]):
+                        self.assertLess(max(b - a for a, b in zip(starts, starts[1:])), 2.2 * 3600)
+                for r in day["runs"]:
+                    self.assertLessEqual(r[6] + len(r[4]), preseason.TYRES[r[2]][2] + 4)
+        self.assertEqual(seen, {*preseason.POWER, *preseason.FOCUS})  # the rivals use everything they can
+
+    def test_more_power_is_quicker_and_breaks_more(self):
+        levels = list(preseason.POWER.values())
+        self.assertEqual([v[1] for v in levels], sorted((v[1] for v in levels), reverse=True))
+        self.assertEqual([v[2] for v in levels], sorted(v[2] for v in levels))
+        self.assertEqual([v[3] for v in levels], sorted(v[3] for v in levels))
 
     def test_the_clock(self):
         self.assertEqual([preseason.clock(s) for s in (0, preseason.HALF - 60, preseason.HALF, 2 * preseason.HALF)], ["10:00", "13:59", "15:00", "19:00"])
@@ -206,7 +252,7 @@ class PreseasonPanelTests(unittest.TestCase):
         other = shown["drivers"][1]["id"]
         days = [{"focus": "fast", "drivers": [who, other]}] * 3
         shown = self.client.post("/ingame/choose", data=json.dumps({"kind": "test", "season": 2025, "days": days})).get_json()
-        self.assertEqual((shown["test"]["days"], shown["programme"]["problems"]), (days, []))
+        self.assertEqual((shown["test"]["days"], shown["programme"]["problems"]), ([{**d, "power": "normal"} for d in days], []))
         self.assertEqual(self.client.get("/ingame/preseason.json").status_code, 404)
 
         self.edit(go_to, LAST + 1)  # played on and saved, with the game still open
@@ -235,12 +281,13 @@ class PreseasonPanelTests(unittest.TestCase):
         page = self.client.get("/s/save12/preseason").get_data(as_text=True)
         self.assertIn("Your plan", page)
         token, who = page.split('name="token" value="')[1].split('"')[0], page.split('<option value="')[1].split('"')[0]
-        form = {"token": token, **{f"focus_{i}": "long" for i in range(3)}, **{f"driver_{i}_{h}": str(int(who) + h) for i in range(3) for h in (0, 1)}}
+        form = {"token": token, "tyres": "mine", "sets_C1": "0", "sets_C2": "0", "sets_C3": "30", "sets_C4": "4", "sets_C5": "0", **{f"power_{i}": "high" for i in range(3)}, **{f"focus_{i}": "long" for i in range(3)}, **{f"driver_{i}_{h}": str(int(who) + h) for i in range(3) for h in (0, 1)}}
         self.assertEqual(self.client.post("/s/save12/preseason", data={**form, "token": "x"}).status_code, 403)
         self.assertIn("every half day needs", self.client.post("/s/save12/preseason", data={**form, "driver_0_0": "zz"}, follow_redirects=True).get_data(as_text=True).lower())
+        self.assertIn("34 sets of dry tyres", self.client.post("/s/save12/preseason", data={**form, "sets_C5": "1"}, follow_redirects=True).get_data(as_text=True))
         self.client.post("/s/save12/preseason", data=form)
         with Save.load(self.path).read() as con:
-            self.assertEqual(json.loads(con.execute("SELECT Days FROM F1Mod_PreseasonPlan").fetchone()[0]), [{"focus": "long", "drivers": [int(who), int(who) + 1]}] * 3)
+            self.assertEqual(json.loads(con.execute("SELECT Days FROM F1Mod_PreseasonPlan").fetchone()[0]), {"days": [{"focus": "long", "power": "high", "drivers": [int(who), int(who) + 1]}] * 3, "sets": {"C1": 0, "C2": 0, "C3": 30, "C4": 4, "C5": 0}})
         self.edit(go_to, LAST + 1)
         page = self.client.get("/s/save12/preseason").get_data(as_text=True)
         self.assertIn("live timing", page)

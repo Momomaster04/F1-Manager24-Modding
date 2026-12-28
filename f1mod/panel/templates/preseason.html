@@ -25,8 +25,15 @@
         <label>{{ half }}<select name="driver_{{ day }}_{{ loop.index0 }}">{% for p in test.drivers %}<option value="{{ p.id }}" {{ 'selected' if p.id == d.drivers[0 if half == "Morning" else 1] }}>{{ p.name }}{{ " (reserve)" if p.role == "Reserve" }}</option>{% endfor %}</select></label>
         {% endfor %}
         <label>Work on<select name="focus_{{ day }}">{% for f in test.focus %}<option value="{{ f.key }}" {{ 'selected' if f.key == d.focus }}>{{ f.name }}: {{ f.about | lower }}</option>{% endfor %}</select></label>
+        <label>Engine power<select name="power_{{ day }}">{% for p in test.power %}<option value="{{ p.key }}" {{ 'selected' if p.key == d.power }}>{{ p.name }}{{ ": " ~ p.about if p.about }}</option>{% endfor %}</select></label>
       </fieldset>{% endfor %}
     </div>
+    <fieldset class="test-day test-sets" data-usual='{{ test.usual | tojson }}' data-dry="{{ test.dry }}"><legend>Tyres</legend>
+      <label class="check"><input type="radio" name="tyres" value="team" {{ 'checked' if not test.sets }}> Let the team pick, to suit your plan</label>
+      <label class="check"><input type="radio" name="tyres" value="mine" {{ 'checked' if test.sets }}> Pick them myself</label>
+      <div class="set-row">{% for c, n in (test.sets or test.usual[0]).items() %}<label><strong class="tyre-{{ c }}">{{ c }}</strong><input type="number" name="sets_{{ c }}" value="{{ n }}" min="0" max="{{ test.dry }}" step="1"></label>{% endfor %}</div>
+      <p class="muted">C1 is the hardest and lasts longest. C5 is the softest and quickest. You get {{ test.dry }} dry sets, plus one set of intermediates. <strong data-count aria-live="polite"></strong></p>
+    </fieldset>
     <button class="btn primary">Save the plan</button> <span class="warn-text" data-most="{{ test.most }}" aria-live="polite"></span>
   </form>
 </section>
@@ -54,7 +61,7 @@
   <section class="card"><h2>What you got</h2>
     <ul>{% for g in r.gains %}<li>{{ g }}</li>{% endfor %}</ul>
     {% if test.state == "due" and r.season == test.season %}<p><strong>It goes in when you close the game.</strong></p>{% endif %}
-    <h3>Your days</h3><ol>{% for d in r.plan %}<li>{{ d.focus }}: {{ d.drivers | join(", then ") }}{{ " all day" if d.drivers | length == 1 }}</li>{% endfor %}</ol>
+    <h3>Your days</h3><ol>{% for d in r.plan %}<li>{{ d.focus }}, {{ d.power | lower }} engine power: {{ d.drivers | join(", then ") }}{{ " all day" if d.drivers | length == 1 }}</li>{% endfor %}</ol>
   </section>
   <section class="card"><h2>Race pace</h2>
     <p class="help">From each team's longest runs, as if they were all on new C3 tyres. Teams hide how fast they are by carrying extra fuel, so take it as a hint and not a promise.</p>
@@ -69,7 +76,7 @@
 </section>{% endfor %}
 <section class="card"><h2>What every team did</h2><div class="scroll"><table>
   <thead><tr><th>Team</th>{% for d in r.days %}<th>Day {{ loop.index }}</th>{% endfor %}</tr></thead>
-  <tbody>{% for x in r.teams %}<tr class="{{ 'highlight' if x.yours }}"><td>{{ team(x) }}</td>{% for d in x.days %}<td><strong>{{ d.focus }}</strong><br>{{ d.drivers | join(", then ") }}{{ " all day" if d.drivers | length == 1 }}{% if d.why %}<br><span class="muted">{{ d.why }}</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  <tbody>{% for x in r.teams %}<tr class="{{ 'highlight' if x.yours }}"><td>{{ team(x) }}</td>{% for d in x.days %}<td><strong>{{ d.focus }}</strong> <span class="muted">{{ d.power | lower }} power</span><br>{{ d.drivers | join(", then ") }}{{ " all day" if d.drivers | length == 1 }}{% if d.why %}<br><span class="muted">{{ d.why }}</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
 </table></div></section>
 <section class="card"><h2>Tyres</h2>
   <p class="help">Every car gets 35 sets for the three days, as in the real tests, and each team picks its own mix before it starts. C1 is the hardest and C5 the softest. Harder tyres are slower but last longer. A session can only use its share of the new sets, so cars also go out on used ones.</p>
@@ -91,8 +98,17 @@ for (const note of document.querySelectorAll("[data-most]")) {
   const check = () => {
     const over = drivers.find((s) => drivers.filter((o) => o.value === s.value).length > Number(note.dataset.most));
     note.textContent = over ? over.selectedOptions[0].textContent + " is down for more than a day and a half" : "";
-    button.disabled = Boolean(over);
+    const mine = form.querySelector("[name=tyres][value=mine]").checked, inputs = [...form.querySelectorAll("[name^=sets_]")], box = form.querySelector(".test-sets");
+    if (!mine) {  // the team's own mix follows the plan
+      const usual = JSON.parse(box.dataset.usual)[[...form.querySelectorAll("[name^=focus_]")].filter((s) => s.value === "fast").length];
+      for (const i of inputs) i.value = usual[i.name.slice(5)];
+    }
+    for (const i of inputs) i.readOnly = !mine;
+    const left = Number(box.dataset.dry) - inputs.reduce((sum, i) => sum + Number(i.value), 0);
+    box.querySelector("[data-count]").textContent = left > 0 ? left + " more to pick." : left < 0 ? -left + " too many." : "";
+    button.disabled = Boolean(over) || left !== 0;
   };
+  form.addEventListener("input", check);
   form.addEventListener("change", check);
   check();
 }

@@ -10,7 +10,10 @@ flag that sends everybody else back to the garage, as it would in real life.
 Tyres are as in the real tests: 35 sets for each car over the three days, in a mix of compounds the team picked itself.
 Every set is followed from new to worn out, and a session can only use its share of them.
 
-The other teams decide day by day, looking at how the last day went. Nobody drives more than a day and a half.
+The engine can run at five levels. More power is quicker and shows more about how long the engine lasts, but it breaks
+more often. Test engines are separate: nothing here wears out or counts towards the parts for the season.
+
+The other teams have the same choices as the player. They decide day by day, looking at how the last day went. Nobody drives more than a day and a half.
 
 The player picks who drives each half of a day and what the day is for. When the test is over it is run once, kept in
 the save, and every team is paid for what it did:
@@ -39,8 +42,12 @@ LATEST = 3  # races into the season after which a test that was missed isn't mad
 LONG, FAST, RELIABLE = "long", "fast", "reliability"
 FOCUS = {LONG: ("Long runs", "Learn the parts on your car"), FAST: ("Fast laps", "Learn for your next car parts"), RELIABLE: ("Reliability", "Make your engine last longer")}
 MOST_HALVES = 3  # half days for one driver: a day and a half
-VERSION = 2  # of how a test is worked out. One that isn't in a save yet is run again if this has gone up
+VERSION = 3  # of how a test is worked out. One that isn't in a save yet is run again if this has gone up
 TYRES = {"C5": (0.0, 0.10, 14), "C4": (0.25, 0.08, 20), "C3": (0.55, 0.055, 32), "C2": (0.95, 0.04, 40), "C1": (1.35, 0.03, 46)}  # seconds slower, seconds lost per lap, laps in a set
+WORN_OUT = 0.15  # more seconds per lap once a set is past its life
+# name, seconds slower, how many times as likely to break, how much is learned about how long it lasts
+POWER = {"lowest": ("Lowest", 0.9, 0.4, 0.7), "low": ("Low", 0.4, 0.65, 0.85), "normal": ("Normal", 0.0, 1.0, 1.0), "high": ("High", -0.2, 1.6, 1.15), "highest": ("Highest", -0.4, 2.6, 1.3)}
+NORMAL = "normal"
 SETS, WET = 35, "Intermediate"  # for each car over the whole test. One of them is a set of intermediates
 LAP = 90.2  # a good lap of Bahrain for an average team on the softest tyre
 FUEL = 0.032  # seconds per lap of fuel on board
@@ -112,7 +119,9 @@ def read_days(con: sqlite3.Connection, raw: object) -> list[dict]:
         who = d.get("drivers") if isinstance(d, dict) else None
         if not isinstance(who, list) or len(who) != 2 or d.get("focus") not in FOCUS or not all(type(w) is int and w in mine for w in who):
             raise ValueError("every half day needs one of your drivers, and every day something to work on")
-        days.append({"focus": d["focus"], "drivers": who})
+        if d.get("power", NORMAL) not in tuple(POWER):
+            raise ValueError("that isn't an engine power you can choose")
+        days.append({"focus": d["focus"], "power": d.get("power", NORMAL), "drivers": who})
     if len(mine) > 1 and _too_much(days):
         raise ValueError("a driver can do a day and a half at most")
     return days
@@ -123,7 +132,24 @@ def _too_much(days: list[dict]) -> bool:
     return any(halves.count(w) > MOST_HALVES for w in halves)
 
 
-def choose(con: sqlite3.Connection, season: int, days: list[dict], on_day: int) -> list[str]:
+def read_sets(raw: object) -> dict[str, int] | None:
+    """The tyres the player picked, checked, or None to leave it to the team. The intermediates always come with them."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) != set(TYRES) or not all(type(n) is int and n >= 0 for n in raw.values()):
+        raise ValueError("those aren't tyres you can pick")
+    if sum(raw.values()) != SETS - 1:
+        raise ValueError(f"you get {SETS - 1} sets of dry tyres, and that's {sum(raw.values())}")
+    return {c: raw[c] for c in sorted(TYRES)}
+
+
+def usual_sets(fast: int) -> dict[str, int]:
+    """What the player's team orders if it's left to them, for this many days of fast laps."""
+    mix = {"C1": 4 - fast, "C2": 7 - fast, "C4": 2 + 2 * fast, "C5": 1 + (fast > 0) + (fast > 2)}
+    return {**{c: mix.get(c, SETS - 1 - sum(mix.values())) for c in sorted(TYRES)}}
+
+
+def choose(con: sqlite3.Connection, season: int, days: list[dict], on_day: int, sets: dict[str, int] | None = None) -> list[str]:
     """Note the player's plan for the test. It has to be made before the test starts."""
     when = dates(con, season)
     if not when or season != _now(con)[1]:
@@ -131,25 +157,28 @@ def choose(con: sqlite3.Connection, season: int, days: list[dict], on_day: int) 
     if on_day >= when[0]:
         raise ValueError("the test has started, so the plan can't change")
     _tables(con)
-    text = json.dumps(days)
+    text = json.dumps({"days": days, "sets": sets})
     old = con.execute("SELECT Days FROM F1Mod_PreseasonPlan WHERE Season = ?", (season,)).fetchone()
     if old and old[0] == text:
         return []
     con.execute("INSERT OR REPLACE INTO F1Mod_PreseasonPlan VALUES (?, ?)", (season, text))
     names = {d["id"]: d["name"] for team in _drivers(con).values() for d in team}
-    return [f"Preseason day {i}: {FOCUS[d['focus']][0].lower()}, " + (f"{names.get(d['drivers'][0], '?')} all day" if len(set(d["drivers"])) == 1 else " then ".join(names.get(w, "?") for w in d["drivers"]))
+    tyres = ["Preseason tyres: " + (", ".join(f"{n} {c}" for c, n in sets.items() if n) if sets else "the team picks")]
+    return tyres + [f"Preseason day {i}: {FOCUS[d['focus']][0].lower()}, {POWER[d.get('power', NORMAL)][0].lower()} engine power, " + (f"{names.get(d['drivers'][0], '?')} all day" if len(set(d["drivers"])) == 1 else " then ".join(names.get(w, "?") for w in d["drivers"]))
             for i, d in enumerate(days, 1)]
 
 
-def _plan(con: sqlite3.Connection, season: int, mine: list[dict]) -> tuple[list[dict], bool]:
-    """(the three days, whether the player chose them). A driver who has left since is replaced by the usual one."""
+def _plan(con: sqlite3.Connection, season: int, mine: list[dict]) -> tuple[list[dict], bool, dict[str, int] | None]:
+    """(the three days, whether the player chose them, the tyres they picked). A driver who has left since is replaced by the usual one."""
     row = con.execute("SELECT Days FROM F1Mod_PreseasonPlan WHERE Season = ?", (season,)).fetchone() if _has_table(con, "F1Mod_PreseasonPlan") else None
-    days = json.loads(row[0]) if row else [{"focus": f, "drivers": _usual(mine, i)} for i, f in enumerate((RELIABLE, LONG, FAST))]
+    plan = json.loads(row[0]) if row else None
+    plan = {"days": plan, "sets": None} if isinstance(plan, list) else plan  # from before the tyres could be picked
+    days = plan["days"] if plan else [{"focus": f, "drivers": _usual(mine, i)} for i, f in enumerate((RELIABLE, LONG, FAST))]
     here = {d["id"] for d in mine}
-    days = [{"focus": d["focus"], "drivers": [w if w in here else u for w, u in zip(d["drivers"] or _usual(mine, i), _usual(mine, i))]} for i, d in enumerate(days)]
+    days = [{"focus": d["focus"], "power": d.get("power", NORMAL), "drivers": [w if w in here else u for w, u in zip(d["drivers"] or _usual(mine, i), _usual(mine, i))]} for i, d in enumerate(days)]
     if len(mine) > 1 and _too_much(days):  # after someone has left
         days = [{**d, "drivers": _usual(mine, i)} for i, d in enumerate(days)]
-    return days, bool(row)
+    return days, bool(row), plan["sets"] if plan else None
 
 
 def _rival_day(i: int, drivers: list[dict], team: dict, before: list[dict], new_rules: bool, rng: random.Random) -> dict:
@@ -172,9 +201,15 @@ def _rival_day(i: int, drivers: list[dict], team: dict, before: list[dict], new_
         weigh[d["focus"]] *= 0.55  # there's more to learn from something new
     focus = rng.choices(list(weigh), list(weigh.values()))[0]
 
+    likes = dict(zip(POWER, {RELIABLE: (1, 2, 4, 2, 1), LONG: (0.5, 3, 5, 1.5, 0.5), FAST: (0.2, 1, 3, 4, 2)}[focus]))
+    careful = (team["lasts"] < 0.45) + bool(before and before[-1]["lost"] > 60) - (team["lasts"] > 0.7) - (i == DAYS - 1)
+    for step, level in enumerate(POWER):  # an engine that might not last is looked after, and a strong one is used
+        likes[level] *= 1.5 ** ((2 - step) * careful)
+    power = rng.choices(list(likes), list(likes.values()))[0]
+
     pair, had = [d["id"] for d in drivers[:2]], [w for d in before for w in d["drivers"]]
     if len(pair) < 2:
-        return {"focus": focus, "drivers": pair * 2, "why": why[focus]}
+        return {"focus": focus, "power": power, "drivers": pair * 2, "why": why[focus]}
     laps = {w: sum(d["laps"].get(w, 0) for d in before) for w in pair}
     options, chances = [], []
     for first in pair + ([d["id"] for d in drivers[2:3]] if i < DAYS - 1 else []):
@@ -189,15 +224,17 @@ def _rival_day(i: int, drivers: list[dict], team: dict, before: list[dict], new_
                     chance *= 2 ** ((sum(laps.values()) / 2 - laps[w]) / 50)
             options.append([first, second])
             chances.append(chance)
-    return {"focus": focus, "drivers": rng.choices(options, chances)[0], "why": why[focus]}
+    return {"focus": focus, "power": power, "drivers": rng.choices(options, chances)[0], "why": why[focus]}
 
 
 # ---- tyres ----
 
-def _pick_tyres(plan: list[dict] | None, team: dict, rng: random.Random) -> dict[str, int]:
-    """The 35 sets a team orders before the test. In real life it's mostly the C3, so it is here too."""
-    fast = sum(d["focus"] == FAST for d in plan) if plan else 1 + (team["pace"] > 0.25)
-    mix = {"C5": rng.randint(0, 1) + (fast > 0), "C4": rng.randint(1, 3) + 2 * fast, "C2": rng.randint(3, 6), "C1": rng.randint(1, 4)}
+def _pick_tyres(team: dict, rng: random.Random) -> dict[str, int]:
+    """The 35 sets another team orders before the test. In real life it's mostly the C3, so it is here too.
+
+    A slow team wants soft tyres to work on speed, and one that needs laps on its engine wants hard ones that last."""
+    fast, laps = 1 + (team["pace"] > 0.25), 2 * (team["lasts"] < 0.45)
+    mix = {"C5": rng.randint(1, 2), "C4": rng.randint(1, 3) + 2 * fast, "C2": rng.randint(2, 6) + laps, "C1": rng.randint(0, 4) + laps}
     mix["C3"] = SETS - 1 - sum(mix.values())
     return {**{c: mix[c] for c in sorted(TYRES)}, WET: 1}
 
@@ -215,8 +252,10 @@ def _take_set(garage: dict, half: int, wanted: tuple[str, ...], laps: int, fresh
                 found = look(c)[0]
                 garage["allowed"] -= not found["laps"]
                 return found
-    spare = [s for c in TYRES for s in new(c)]  # nothing they wanted is left
-    found = spare[0] if spare else min(garage["sets"], key=lambda s: s["laps"] / TYRES[s["tyre"]][2])
+    # Nothing they wanted is left. A new set is better than one that's finished, even if it was meant for later
+    life = lambda s: TYRES[s["tyre"]][2] - s["laps"]
+    unused, longest = [s for s in garage["sets"] if not s["laps"]], max(garage["sets"], key=life)
+    found = longest if life(longest) >= 6 and longest["laps"] or not unused else max(unused, key=life)
     garage["allowed"] -= not found["laps"]
     return found
 
@@ -299,14 +338,15 @@ def _day(number: int, plans: dict[int, dict], garages: dict[int, dict], teams: d
                 run = _next_run(plan["focus"], 2 * HALF - t, rng)
                 run |= {"driver": plan["drivers"][half], "start": round(t, 1), "done": [], "ends": ends, "part": "out", "left": run["laps"]}
                 tyres = _take_set(garages[team], 2 * number + half, run["wants"], run["laps"], run["fresh"])
-                run |= {"set": tyres, "tyre": tyres["tyre"], "worn": tyres["laps"]}
+                run["laps"] = run["left"] = max(2, min(run["laps"], TYRES[tyres["tyre"]][2] - tyres["laps"] - 2))  # no further than the tyres go
+                run |= {"power": plan.get("power", NORMAL), "set": tyres, "tyre": tyres["tyre"], "worn": tyres["laps"]}
                 now[team] = run
                 run["next"] = _lap(run, team, t, teams, drivers, hidden, rng)
                 heapq.heappush(queue, (t + run["next"], team))
             continue
         run["done"].append(round(run["next"] * 1000))
         back, ready = True, None
-        if rng.random() < fails * (1.75 - 1.5 * teams[team]["lasts"]):
+        if rng.random() < fails * POWER[run["power"]][2] * (1.75 - 1.5 * teams[team]["lasts"]):
             on_track = run["part"] != "in" and rng.random() < 0.55
             back, ready = not on_track, stop(t, team, rng.choice(FAULTS), rng.uniform(35, 170), on_track)
         elif run["part"] == "timed" and rng.random() < SPIN * (1.6 - drivers[run["driver"]]["control"] / 100):
@@ -328,10 +368,10 @@ def _day(number: int, plans: dict[int, dict], garages: dict[int, dict], teams: d
 def _lap(run: dict, team: int, t: float, teams: dict, drivers: dict, hidden: dict, rng: random.Random) -> float:
     if run["part"] != "timed":
         return LAP + (OUT_LAP if run["part"] == "out" else IN_LAP) + rng.uniform(-2, 5)
-    slower, wears, _ = TYRES[run["tyre"]]
+    slower, wears, life = TYRES[run["tyre"]]
     age = run["laps"] - run["left"]
     heat = 0.45 * (1 - abs(t - HALF) / HALF) + 0.35 * (1 - t / HALF / 2)  # hot around lunch, dusty in the morning, best in the last hour
-    lap = LAP + teams[team]["pace"] - (drivers[run["driver"]]["rating"] - 85) * DRIVER_PACE + slower + wears * (age + run["worn"]) + max(0, run["fuel"] - age) * FUEL + run["easy"] + hidden[team] + heat
+    lap = LAP + teams[team]["pace"] - (drivers[run["driver"]]["rating"] - 85) * DRIVER_PACE + slower + wears * (age + run["worn"]) + WORN_OUT * max(0, age + run["worn"] - life) + POWER[run["power"]][1] + max(0, run["fuel"] - age) * FUEL + run["easy"] + hidden[team] + heat
     lap += abs(rng.gauss(0, 0.22))
     return lap + (rng.uniform(0.4, 2.5) if rng.random() < 0.06 else 0)  # held up
 
@@ -377,7 +417,7 @@ def _rewards(days: list[dict], plans: dict[int, list[dict]], teams: dict[int, di
         laps = [sum(len(r[4]) for r in d["runs"] if r[0] == t) for d in days]
         known[t] = round(min(MOST_KNOWN, sum(n * KNOWN_PER_LAP[p["focus"]] for n, p in zip(laps, plan))), 3)
         learned[t] = round(sum(n for n, p in zip(laps, plan) if p["focus"] == FAST) * EXPERTISE_PER_LAP, 1)
-        users.setdefault(teams[t]["maker"], []).append(sum(n for n, p in zip(laps, plan) if p["focus"] == RELIABLE) * RELIABILITY_PER_LAP)
+        users.setdefault(teams[t]["maker"], []).append(sum(n * POWER[p.get("power", NORMAL)][3] for n, p in zip(laps, plan) if p["focus"] == RELIABLE) * RELIABILITY_PER_LAP)
     for maker, points in users.items():
         if maker is not None:
             lasts[maker] = round(sum(points) / len(points) / 2 + max(points) / 2, 1)  # a team alone with its engine learns as much as four that share one
@@ -396,10 +436,10 @@ def run(con: sqlite3.Connection) -> dict:
     new_rules = rules.rule(con, season)[0] == rules.OVERHAUL
     fails = FAILS * (FAILS_NEW_RULES if new_rules else 1)
     plans = {t: _plan(con, season, d)[0] if t == mine else [] for t, d in everyone.items() if d}
-    ordered = {t: _pick_tyres(plans[t], teams[t], rng) for t in plans}
+    ordered = {t: {**(_plan(con, season, everyone[t])[2] or usual_sets(sum(d["focus"] == FAST for d in plans[t]))), WET: 1} if t == mine else _pick_tyres(teams[t], rng) for t in plans}
     garages = {t: {"half": -1, "allowed": 0, "sets": [{"tyre": c, "laps": 0} for c, n in o.items() if c in TYRES for _ in range(n)]} for t, o in ordered.items()}
     past: dict[int, list[dict]] = {t: [] for t in plans}
-    shy = {t: rng.uniform(0.1, 0.9) for t in plans}  # how much each team hides: fuel it doesn't need, engine turned down
+    shy = {t: 0.0 if t == mine else rng.uniform(0.0, 0.6) for t in plans}  # how much the other teams hide by carrying fuel they don't need
     days = []
     for i in range(DAYS):
         hidden = {t: shy[t] * (1.0, 0.8, 0.45)[i] + rng.uniform(0, 0.15) for t in plans}
@@ -537,9 +577,9 @@ def summary(result: dict) -> dict:
     quickest = result["long"][0]["pace"] if result["long"] else 0
     most = sorted(result["laps"].items(), key=lambda x: -x[1])
     who = lambda d: [result["drivers"].get(str(w), "?") for w in dict.fromkeys(d["drivers"])]
-    return {"season": result["season"], "days": days, "tyres": _tyres_used(result), "teams": [{**team(int(t)), "days": [{"focus": FOCUS[d["focus"]][0], "drivers": who(d), "why": d.get("why", "")} for d in plan]} for t, plan in result["plans"].items()], "table": table(result["table"]), "long": [{**team(r["team"]), "gap": round(r["pace"] - quickest, 2), "runs": r["runs"]} for r in result["long"]],
+    return {"season": result["season"], "days": days, "tyres": _tyres_used(result), "teams": [{**team(int(t)), "days": [{"focus": FOCUS[d["focus"]][0], "power": POWER[d.get("power", NORMAL)][0], "drivers": who(d), "why": d.get("why", "")} for d in plan]} for t, plan in result["plans"].items()], "table": table(result["table"]), "long": [{**team(r["team"]), "gap": round(r["pace"] - quickest, 2), "runs": r["runs"]} for r in result["long"]],
             "laps": [{**team(int(t)), "laps": n, "each": [d["laps"][t] for d in result["days"]]} for t, n in most], "gains": gains(result),
-            "plan": [{"focus": FOCUS[d["focus"]][0], "drivers": who(d)} for d in result["plan"]]}
+            "plan": [{"focus": FOCUS[d["focus"]][0], "power": POWER[d.get("power", NORMAL)][0], "drivers": who(d)} for d in result["plan"]]}
 
 
 def _tyres_used(result: dict) -> list[dict]:
@@ -577,10 +617,11 @@ def view(con: sqlite3.Connection, kept: dict | None = None, season: int | None =
     current, now = _now(con)[1], state(con)
     when = dates(con, current)
     mine = _drivers(con).get(con.execute("SELECT TeamID FROM Player").fetchone()[0], [])
-    days, chosen = _plan(con, current, mine)
+    days, chosen, sets = _plan(con, current, mine)
     result = latest(con, kept, season)
     had = seasons(con)
-    return {"state": now, "season": current, "dates": [f"{game_date(d):%d %b %Y}".lstrip("0") for d in when] if when else [], "chosen": chosen, "days": days, "most": MOST_HALVES if len(mine) > 1 else 2 * DAYS,
+    return {"state": now, "season": current, "dates": [f"{game_date(d):%d %b %Y}".lstrip("0") for d in when] if when else [], "chosen": chosen, "days": days, "sets": sets, "usual": [usual_sets(n) for n in range(DAYS + 1)], "dry": SETS - 1,
+            "power": [{"key": k, "name": v[0], "about": "" if k == NORMAL else f"{abs(v[1]):.1f}s a lap {'slower' if v[1] > 0 else 'quicker'}, breaks {'less' if v[2] < 1 else 'more'} often"} for k, v in POWER.items()], "most": MOST_HALVES if len(mine) > 1 else 2 * DAYS,
             "drivers": [{"id": d["id"], "name": d["name"], "role": "Reserve" if d["seat"] == 3 else "Driver"} for d in mine],
             "focus": [{"key": k, "name": n, "about": a} for k, (n, a) in FOCUS.items()],
             "seasons": ([current] if now == "due" else []) + had, "result": summary(result) if result else None}

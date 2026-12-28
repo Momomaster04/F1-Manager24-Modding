@@ -535,7 +535,7 @@ def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[st
             elif c["kind"] == CALENDAR:
                 done += schedule.choose(con, c["season"], c["order"], c.get("sprints"), {(t, i): (k, d) for t, i, k, d in c.get("weather") or ()})
             elif c["kind"] == TEST:
-                done += preseason.choose(con, c["season"], c["days"], day)
+                done += preseason.choose(con, c["season"], c["days"], day, c.get("sets"))
             elif c["kind"] == LEAVE:
                 left, owed = contracts.leave(con, c["season"])
                 done += left + programme.pay(con, owed, "Leaving your supplier")
@@ -683,7 +683,7 @@ def read_choice(con: sqlite3.Connection, raw: dict, seed: int) -> dict:
             raise ValueError("a vote needs two of the game's own changes")
         _check_rows(choice["losses"], 4)
     elif kind == TEST:
-        choice = {"season": whole("season"), "days": preseason.read_days(con, raw.get("days"))}
+        choice = {"season": whole("season"), "days": preseason.read_days(con, raw.get("days")), "sets": preseason.read_sets(raw.get("sets"))}
     elif kind == FUTURE:
         choice = {"what": raw.get("what"), "partner": raw.get("partner"), "supplier": raw.get("supplier"), "years": raw.get("years"), "season": future.season_for(con)}
         if choice["what"] not in (future.KEEP, future.PARTNER, future.ALONE, future.CUSTOMER, future.RETURN) or choice["years"] not in (None, *contracts.YEARS):
