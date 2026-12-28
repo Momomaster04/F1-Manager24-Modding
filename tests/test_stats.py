@@ -99,6 +99,29 @@ class StatsTests(unittest.TestCase):
                 self.con.execute(f"DELETE FROM {table} WHERE {column} <= 2025")
             self.assertEqual(look(), before)
 
+    def test_ratings_page_and_weights(self):
+        from test_panel import make_career_save
+        from f1mod.panel import create_app
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "save12.sav").write_bytes(make_career_save())
+            client = create_app(tmp, archive=archive.Archive(Path(tmp) / "kept" / "results.sqlite")).test_client()
+            page = client.get("/s/save12/ratings").get_data(as_text=True)
+            self.assertIn("Sergio <b>Perez</b>" if "Sergio <b>Perez</b>" in page else "Sergio Perez", page)
+            chosen = {"race": 100, "qualifying": 0, "consistency": 0, "wet": 0, "overtaking": 0, "defending": 0, "mate_share": 250}
+            self.assertEqual(client.post("/s/save12/ratings", data={**chosen, "season": "all"}).status_code, 302)
+            page = client.get("/s/save12/ratings").get_data(as_text=True)
+            self.assertIn('name="race" min="0" max="100" value="100"', page)
+            self.assertIn('name="mate_share" min="0" max="100" value="100"', page)  # kept within limits
+            client.post("/s/save12/ratings", data=dict.fromkeys(chosen, 0))  # nothing would count: ignored
+            self.assertIn('name="race" min="0" max="100" value="100"', client.get("/s/save12/ratings").get_data(as_text=True))
+            client.post("/s/save12/ratings", data={"reset": "1"})
+            self.assertIn('name="race" min="0" max="100" value="40"', client.get("/s/save12/ratings").get_data(as_text=True))
+
+    def test_compare_has_ratings(self):
+        data = stats.compare(self.con, PEREZ, DRIVER, 2025)
+        self.assertIsNotNone(data["a"]["marks"]["rating"])
+        self.assertIsNotNone(next(g for g in data["graphs"] if g["key"] == "rating")["chart"])
+
 
 if __name__ == "__main__":
     unittest.main()

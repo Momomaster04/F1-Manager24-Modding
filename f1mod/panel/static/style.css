@@ -567,3 +567,13 @@ main:has(.records) { max-width: 1500px; }
   .duel-row { grid-template-columns: minmax(0, 1fr) 96px minmax(0, 1fr); }
 }
 
+
+/* Driver ratings */
+.ratings th { vertical-align: bottom; line-height: 1.25; }
+.ratings .record { min-width: 120px; }
+.ratings a.team:hover .record-name { text-decoration: underline; }
+.mark { display: inline-block; min-width: 40px; padding: 3px 6px; text-align: center; font: 600 15px/1.2 var(--head); background: color-mix(in srgb, #15784F clamp(0%, var(--v), 100%), #7A2B33); color: #fff; }
+.leader span { min-width: 0; } .leader small { display: block; font-size: 13px; }
+.weights { display: flex; flex-wrap: wrap; gap: 14px 18px; margin-bottom: 12px; }
+.weights label { display: grid; gap: 6px; font: 600 14px/1.3 var(--head); color: var(--muted); }
+.weights input { width: 110px; }

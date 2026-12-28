@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Driver ratings · FIA Control{% endblock %}
+{% macro mark(v) %}{% if v is none %}<td class="num muted" data-v="-1">–</td>{% else %}<td class="num" data-v="{{ v }}"><span class="mark" style="--v: {{ ((v - 3) / 6 * 100) | round | int }}%">{{ '%.1f' | format(v) }}</span></td>{% endif %}{% endmacro %}
+{% block content %}
+<h1>Driver ratings</h1>
+{% if not data.drivers %}
+<p class="empty">Ratings start after the first race.</p>
+{% else %}
+{% with whole = 'Whole career', every = data.everything, keep = {'driver': data.chosen.id} %}{% include "_season.html" %}{% endwith %}
+<div class="highlights">
+  {% for title, value, d, note in data.leaders %}<section class="card" style="{{ d.colour | shades }}"><p class="muted">{{ title }}</p><p class="leader"><b>{{ value }}</b><span><strong>{{ d.name }}</strong>{% if note %}<small class="muted">{{ note }}</small>{% endif %}</span></p></section>{% endfor %}
+</div>
+<section class="card">
+  <h2>Who is really the best?</h2>
+  <p class="help">Marks are out of 10 and average is 6.5. Every race is judged with the car taken out of it: against what that car usually does, and against the teammate, where beating a strong teammate counts for more. The rating is the average of all races, plus how steady they are and how they do in the rain, overtaking and defending. {% if data.wet_races %}Rain is based on {{ data.wet_races }} wet race{{ '' if data.wet_races == 1 else 's' }}.{% else %}There were no wet races, so rain isn't counted.{% endif %} Early in a career there's less to go on, so ratings get better with every race.</p>
+  <div class="scroll"><table class="tower records ratings sortable">
+    <thead><tr><th data-nosort></th><th>Driver</th><th aria-sort="descending">Rating</th><th class="num" title="Results compared with what the car usually does">Against<br>car</th><th class="num" title="Results compared with the teammate, adjusted for how strong the teammate is">Against<br>teammate</th><th class="num" title="How good their teammates were at the time">Teammate<br>strength</th>
+      {% for key, text in parts.items() %}<th class="num">{{ text }}</th>{% endfor %}<th class="num">Points</th></tr></thead>
+    <tbody>{% for d in data.drivers %}
+      <tr class="{{ 'highlight' if d.team_id == data.player_team }}" style="{{ d.colour | shades }}">
+        <td>{{ d.place }}</td>
+        <td data-v="{{ d.name }}"><a class="team" href="{{ url_for('ratings_page', slot=slot, season='all' if data.everything else data.season, driver=d.id) }}#races"><i style="background: {{ d.colour }}"></i><span class="record-name driver">{{ d.name }}</span></a>
+          <span class="milestones"><span>P{{ d.points_place }} on points{% if d.better %}, <b>{{ d.better | abs }} place{{ '' if d.better | abs == 1 else 's' }} {{ 'better' if d.better > 0 else 'worse' }}</b> here{% endif %}</span></span></td>
+        <td class="record" data-v="{{ d.rating }}"><strong>{{ '%.1f' | format(d.rating) }}</strong><span class="bar"><i style="width: {{ d.rating * 10 }}%"></i></span></td>
+        {{ mark(d.car) }}{{ mark(d.mate) }}{{ mark(d.mate_level) }}
+        {% for key in parts %}{{ mark(d.parts[key]) }}{% endfor %}
+        <td class="num">{{ d.points | int }}</td>
+      </tr>{% endfor %}
+    </tbody>
+  </table></div>
+</section>
+
+<section class="card" id="races">
+  <div class="race-head"><h2>{{ data.chosen.name }}, race by race</h2>
+    <form method="get" action="{{ request.path }}#races"><input type="hidden" name="season" value="{{ 'all' if data.everything else data.season }}">
+      <label>Driver <select name="driver" onchange="this.form.submit()">{% for d in data.drivers | sort(attribute='name') %}<option value="{{ d.id }}" {{ 'selected' if d.id == data.chosen.id }}>{{ d.name }}</option>{% endfor %}</select></label><noscript><button class="btn">Show</button></noscript></form></div>
+  {% if data.chart %}{% if data.smooth %}<p class="muted">Each point is the average of the last {{ data.smooth }} races.</p>{% endif %}
+  <div class="chart" data-source="rating-chart" data-label="Rating of {{ data.chosen.name }} in every race"></div>
+  <script type="application/json" id="rating-chart">{{ data.chart | tojson }}</script>{% endif %}
+  <div class="scroll"><table>
+    <thead><tr><th>Race</th><th class="num">Mark</th><th class="num">Qualifying</th><th class="num">Mark</th><th>Race result</th><th class="num">Mark</th><th class="num">Against car</th><th class="num">Against teammate</th><th>Teammate</th><th class="num">Their strength</th></tr></thead>
+    <tbody>{% for r in data.chosen_races | reverse %}
+      <tr><td>{{ r.race }}{% if r.wet %} <span class="tag">Wet</span>{% endif %}</td>{{ mark(r.grade) }}
+        <td class="num">P{{ r.start }}</td>{{ mark(r.qualifying_grade) }}
+        <td>{% if r.finish %}P{{ r.finish }}{% else %}Retired <small class="muted">{{ data.causes[r.cause] }}</small>{% endif %}</td>{{ mark(r.race_grade) }}
+        {{ mark(r.car) }}{{ mark(r.versus) }}
+        <td>{% if r.mate %}<span class="driver">{{ r.mate }}</span> <small class="muted">P{{ r.mate_start }} to {{ r.mate_finish }}</small>{% else %}–{% endif %}</td>{{ mark(r.mate_level) }}</tr>{% endfor %}
+    </tbody>
+  </table></div>
+</section>
+
+<section class="card">
+  <h2>Retirements</h2>
+  <p class="help">The game doesn't store why a driver retired, so the panel works it out. If the car left the race with a dead engine, ERS or gearbox, it was a car failure. If two cars went out on the same lap, they hit each other. Otherwise it was most likely a mistake. After a retirement, qualifying is used to judge how good the day could have been: a mistake costs marks, a car failure or a crash with another car doesn't.{% if data.unchecked %} {{ data.unchecked }} of these happened in seasons the panel wasn't there to check. Those count as half a mistake, because nearly all the ones it could check were mistakes.{% endif %} Points are what a car starting from that place usually scores.</p>
+  {% if data.drivers | sum(attribute='dnfs') %}
+  <div class="scroll"><table class="sortable">
+    <thead><tr><th>Driver</th><th class="num" aria-sort="descending">Retired</th><th class="num">Car failure</th><th class="num">Crash with another car</th><th class="num">Driver mistake</th><th class="num">Not known</th><th class="num">Points lost to bad luck</th><th class="num">Points thrown away</th></tr></thead>
+    <tbody>{% for d in data.drivers | sort(attribute='dnfs', reverse=true) if d.dnfs %}
+      <tr class="{{ 'highlight' if d.team_id == data.player_team }}"><td><span class="team"><i style="background: {{ d.colour }}"></i><span class="driver">{{ d.name }}</span></span></td><td class="num"><strong>{{ d.dnfs }}</strong></td>
+        {% for c in ('car', 'contact', 'mistake', 'unknown') %}<td class="num">{{ d.causes[c] }}</td>{% endfor %}<td class="num">{{ d.unlucky | round | int }}</td><td class="num">{{ d.thrown | round | int }}</td></tr>{% endfor %}
+    </tbody></table></div>
+  {% else %}<p class="empty">Nobody has retired yet.</p>{% endif %}
+</section>
+
+{% if can_keep %}
+<section class="card" id="weights">
+  <h2>What counts most</h2>
+  <p class="help">Bigger numbers count for more. They don't have to add up to 100. This only changes the panel, never the save, and it's used for every save.</p>
+  <form method="post" action="{{ url_for('ratings_page', slot=slot) }}">
+    <input type="hidden" name="season" value="{{ 'all' if data.everything else data.season }}">
+    <div class="weights">
+      {% for key, text in parts.items() %}<label>{{ text }}<input type="number" name="{{ key }}" min="0" max="100" value="{{ rules.weights[key] | int }}"></label>{% endfor %}
+      <label>Teammate share, %<input type="number" name="mate_share" min="0" max="100" value="{{ rules.mate_share | int }}"></label>
+    </div>
+    <p class="muted">Teammate share: at 0 race and qualifying are judged only against the car, at 100 only against the teammate.</p>
+    <button class="btn">Use these</button>{% if own_rules %} <button class="btn secondary" name="reset" value="1">Back to normal</button>{% endif %}
+  </form>
+</section>
+{% endif %}
+{% endif %}
+<script src="{{ url_for('static', filename='charts.js') }}"></script>
+<script src="{{ url_for('static', filename='sort.js') }}"></script>
+{% endblock %}

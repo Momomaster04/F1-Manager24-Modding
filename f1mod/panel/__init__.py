@@ -1,6 +1,7 @@
 """The control panel: a local web app for viewing and editing a career save."""
 from __future__ import annotations
 
+import json
 import secrets
 import tempfile
 from contextlib import nullcontext
@@ -13,7 +14,7 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, url
 from .. import carrules, cars, changelog, contracts, development, edits, facilities, future, ingame, people, programme, projects, queries, report, rnd, schedule, sponsors, supply, teams, transfers
 from .. import history as career
 from .. import home
-from .. import stats
+from .. import rating, stats
 from .. import results as race_results
 from ..archive import Archive
 from ..diff import diff_databases
@@ -653,7 +654,34 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     def teammates_page(slot):
         a, b = request.args.get("a", type=int), request.args.get("b", type=int)
         season, everything = chosen_season()
-        return page("teammates.html", slot, lambda con: stats.compare(con, a, b, season, everything, archive.shelf(slot) if archive else None))
+        return page("teammates.html", slot, lambda con: stats.compare(con, a, b, season, everything, archive.shelf(slot) if archive else None, rating_rules()))
+
+    rules_file = archive.path.with_name("rating-weights.json") if archive else None
+
+    def rating_rules():
+        """How much each part of the driver rating counts: the user's own choice if they made one."""
+        try:
+            chosen = json.loads(rules_file.read_text(encoding="utf-8")) if rules_file else {}
+            return {"weights": {k: float(chosen["weights"][k]) for k in rating.PARTS}, "mate_share": float(chosen["mate_share"])}
+        except (OSError, ValueError, KeyError, TypeError):
+            return {"weights": dict(rating.WEIGHTS), "mate_share": rating.MATE_SHARE}
+
+    @app.route("/s/<slot>/ratings", methods=["GET", "POST"])
+    def ratings_page(slot):
+        if request.method == "POST":
+            if rules_file and request.form.get("reset"):
+                rules_file.unlink(missing_ok=True)
+            elif rules_file:
+                percent = lambda key, usual: max(0, min(100, request.form.get(key, usual, type=int)))
+                rules = {"weights": {k: percent(k, rating.WEIGHTS[k]) for k in rating.PARTS}, "mate_share": percent("mate_share", rating.MATE_SHARE)}
+                if sum(rules["weights"].values()):
+                    rules_file.write_text(json.dumps(rules), encoding="utf-8")
+            return redirect(url_for("ratings_page", slot=slot, season=request.form.get("season") or None))
+        season, everything = chosen_season()
+        rules = rating_rules()
+        return page("ratings.html", slot, lambda con: stats.driver_ratings(
+            con, season, everything, request.args.get("driver", type=int), archive.shelf(slot) if archive else None, rules),
+            parts=rating.PARTS, rules=rules, own_rules=bool(rules_file and rules_file.exists()), can_keep=rules_file is not None)
 
     @app.route("/s/<slot>/analysis")
     def analysis_page(slot):

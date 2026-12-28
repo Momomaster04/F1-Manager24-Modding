@@ -1146,7 +1146,7 @@ class HistoryTests(unittest.TestCase):
             page = client.get("/s/save12/history").get_data(as_text=True)  # a first season: nothing finished yet
             self.assertIn("no finished seasons yet", page)
             self.assertIn("All-time records", page)
-            for page in ("records", "records?by=titles&who=teams", "records?season=2025", "analysis", "analysis?season=all", "teammates", "teammates?a=nonsense&season=1"):
+            for page in ("records", "records?by=titles&who=teams", "records?season=2025", "analysis", "analysis?season=all", "teammates", "teammates?a=nonsense&season=1", "ratings", "ratings?season=all&driver=17"):
                 self.assertEqual(client.get(f"/s/save12/{page}").status_code, 200, page)
             self.assertEqual(client.get("/s/save12/history?season=nonsense").status_code, 200)
 

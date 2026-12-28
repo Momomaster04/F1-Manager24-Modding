@@ -12,6 +12,8 @@ from collections import Counter
 
 from .queries import career_start, team_colours, team_names
 from .results import F1, TRACKS, _person_name, live_seasons, qualifying_result, race_result, races, sprint_result, standings
+from . import rating
+from .retirements import CAUSES, keep_causes
 
 WHITE = "#F4F5F7"
 SMOOTH_FROM, SMOOTH = 30, 5  # with more races than this, graphs show an average of the last few
@@ -70,8 +72,10 @@ def career(con: sqlite3.Connection, kept=None) -> dict:
             for r in races(con, season):
                 if r["finished"]:
                     sessions = {"race": race_result(con, r["id"]), "sprint": sprint_result(con, r["id"]), "qualifying": qualifying_result(con, r["id"])}
-                    if kept and not sessions["qualifying"]:
-                        sessions["qualifying"] = kept.sessions(con, r["id"]).get("qualifying", [])
+                    if kept and (not sessions["qualifying"] or any(x["cause"] == "unknown" for x in sessions["race"])):
+                        before = kept.sessions(con, r["id"])
+                        sessions["qualifying"] = sessions["qualifying"] or before.get("qualifying", [])
+                        keep_causes(sessions["race"], before.get("race", []))
                     found.append({**r, "sessions": sessions})
         else:
             tables[season], found = shelved[season], kept.weekends(season)
@@ -83,6 +87,7 @@ def career(con: sqlite3.Connection, kept=None) -> dict:
             race = w["sessions"]["race"]
             weekends.append({
                 "id": w["id"], "season": season, "round": w["round"], "name": w["name"], "code": w["code"], "date": w["date"],
+                "wet": w.get("wet", False), "wet_qualifying": w.get("wet_qualifying", False),
                 "race": race, "sprint": w["sessions"].get("sprint", []), "qualifying": w["sessions"].get("qualifying", []),
                 "pole_point": pole_point, "best": picked.get(w["id"]) or driver_of_the_day(race), "picked": w["id"] in picked})
     return {"seasons": sorted(tables, reverse=True), "weekends": weekends, "tables": tables}
@@ -181,12 +186,14 @@ GRAPHS = (  # key, tab, what it shows, how values are written, whether lower is 
     ("race", "Race form", "Finishing place in each race. Retirements are left out.", "place", True),
     ("qualifying", "Qualifying form", "Qualifying place in each race.", "place", True),
     ("points", "Points", "Points added up, race by race, with sprints.", "points", False),
+    ("rating", "Rating", "A mark out of 10 for every race, with the car taken out of it. See Driver ratings.", None, False),
     ("winner", "Gap to the winner", "Seconds behind the winner. For a lapped car it's worked out from its pace.", "seconds", True),
     ("pole", "Gap to pole", "Seconds from pole, using the best lap in the last part they reached.", "seconds", True),
 )
 
 
-def compare(con: sqlite3.Connection, a: int | None = None, b: int | None = None, season: int | None = None, everything: bool = False, kept=None) -> dict:
+def compare(con: sqlite3.Connection, a: int | None = None, b: int | None = None, season: int | None = None, everything: bool = False, kept=None,
+            rules: dict | None = None) -> dict:
     """Two drivers over one season, or over every season with `everything`."""
     data = career(con, kept)
     raced = {w["season"] for w in data["weekends"]}
@@ -207,13 +214,16 @@ def compare(con: sqlite3.Connection, a: int | None = None, b: int | None = None,
         mate = next((p for p in pairs if a in (p["a"]["id"], p["b"]["id"])), None)
         b = (mate["b"] if mate["a"]["id"] == a else mate["a"])["id"] if mate else next(d["id"] for d in drivers if d["id"] != a)
 
+    rated = rating.ratings(data["weekends"], season, **(rules or {}))
+    marks = {d["id"]: d for d in rated["drivers"]}
+    grades = {d: {r["race_id"]: r["grade"] for r in rated["races"].get(d, [])} for d in (a, b)}
     entries = {d: _entries(weekends, d) for d in (a, b)}
     both = sorted(entries[a].keys() & entries[b].keys())
     sides = []
     for d in (a, b):
         rows = list(entries[d].values())
         finished = [e for e in rows if e["finish"]]
-        sides.append({**totals[d], "points_a_race": share(totals[d]["points"], len(rows)),
+        sides.append({**totals[d], "marks": marks.get(d), "points_a_race": share(totals[d]["points"], len(rows)),
                       "finish": _mean(e["finish"] for e in rows), "grid": _mean(e["race"]["grid"] for e in rows),
                       "gained": _mean(e["race"]["gained"] for e in finished), "qualifying": _mean(e["start"] for e in rows),
                       "best_race": _best(rows, "finish"), "best_qualifying": _best(rows, "start"),
@@ -241,7 +251,7 @@ def compare(con: sqlite3.Connection, a: int | None = None, b: int | None = None,
     used = [i for i in range(len(weekends)) if i in entries[a] or i in entries[b]]
     place, smooth = {i: n for n, i in enumerate(used)}, len(used) > SMOOTH_FROM
     values = {"race": lambda e: e["finish"], "qualifying": lambda e: e["start"], "winner": lambda e: e["gap"],
-              "pole": lambda e: e["qualifying"]["gap"] if e["qualifying"] else None}
+              "rating": lambda e: grades[e["race"]["driver_id"]].get(e["weekend"]["id"]), "pole": lambda e: e["qualifying"]["gap"] if e["qualifying"] else None}
     graphs = []
     for key, name, text, unit, low in GRAPHS:
         series = []
@@ -403,3 +413,47 @@ def season_extras(con: sqlite3.Connection, season: int, kept=None) -> dict:
     data = career(con, kept)
     weekends = _choose(data, season)
     return {"drivers": {d["name"]: d for d in _tally(weekends, data["tables"]).values()}, "teams": _tally(weekends, data["tables"], "team")}
+
+
+# --- Driver ratings ---
+
+def driver_ratings(con: sqlite3.Connection, season: int | None = None, everything: bool = False, driver: int | None = None, kept=None,
+                   rules: dict | None = None) -> dict:
+    """Every driver's rating (see rating.py) next to where the championship puts them, and one driver race by race."""
+    data = career(con, kept)
+    raced = {w["season"] for w in data["weekends"]}
+    seasons = [s for s in data["seasons"] if s in raced]
+    season = None if everything else season if season in raced else seasons[0] if seasons else None
+    team = con.execute("SELECT TeamID FROM Player").fetchone()[0]
+    rated = rating.ratings(data["weekends"], season, **(rules or {})) if seasons else {"drivers": [], "races": {}, "wet_races": 0}
+    points = Counter()
+    for s in (seasons if season is None else [season]):
+        for r in data["tables"][s]["drivers"]:
+            points[r["driver_id"]] += r["points"]
+    drivers = rated["drivers"]
+    by_points = sorted(drivers, key=lambda d: (-points[d["id"]], d["place"]))
+    if season is not None:  # ties are already settled in the championship table
+        order = {r["driver_id"]: r["position"] for r in data["tables"][season]["drivers"]}
+        by_points.sort(key=lambda d: order.get(d["id"], 99))
+    for i, d in enumerate(by_points, 1):
+        d.update(points=points[d["id"]], points_place=i, better=i - d["place"])
+    chosen = next((d for d in drivers if d["id"] == driver), None) or next((d for d in drivers if d["team_id"] == team), drivers[0] if drivers else None)
+    races = rated["races"].get(chosen["id"], []) if chosen else []
+    smooth = len(races) > SMOOTH_FROM
+    chart = {"kind": "runs", "low": False, "from": 0, "to": max(1, len(races) - 1), "short": True,
+             "labels": [r["code"] if season else f"{r['code']} {r['season'] % 100}" for r in races], "notes": [r["race"] for r in races],
+             "series": [{"name": chosen["name"], "colour": chosen["colour"], "main": True,
+                         "points": _smooth([[i, r["grade"]] for i, r in enumerate(races) if r["grade"] is not None], smooth)}]} if len(races) > 1 else None
+    leaders = []
+    if drivers:
+        gem, luck, tough = max(drivers, key=lambda d: d["better"]), max(drivers, key=lambda d: d["unlucky"]), max(drivers, key=lambda d: d["mate_level"] or 0)
+        leaders = [("Best driver", f"{drivers[0]['rating']:.1f}", drivers[0], "")]
+        if gem["better"] > 0:
+            leaders.append(("Most underrated", f"P{gem['place']}", gem, f"P{gem['points_place']} on points"))
+        if tough["mate_level"]:
+            leaders.append(("Toughest teammate", f"{tough['mate_level']:.1f}", tough, "had the strongest teammate"))
+        if luck["unlucky"] >= 1:
+            leaders.append(("Unluckiest", f"{luck['unlucky']:.0f}", luck, "points lost, not their fault"))
+    return {**rated, "season": season, "seasons": seasons, "everything": everything, "player_team": team, "chosen": chosen, "chosen_races": races,
+            "chart": chart, "smooth": SMOOTH if smooth else None, "leaders": leaders, "causes": CAUSES,
+            "unchecked": sum(d["causes"]["unknown"] for d in drivers)}

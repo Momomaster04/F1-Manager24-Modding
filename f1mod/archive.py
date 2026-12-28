@@ -29,6 +29,7 @@ from typing import Iterator
 from .history import final_standings
 from .queries import career_id, player_team
 from .results import live_seasons, standings, weekends
+from .retirements import keep_causes
 from .rnd import car_snapshot, correct_steps, engine_steps
 from .savefile import Save
 
@@ -248,7 +249,9 @@ class Archive:
         old = db.execute("SELECT Data FROM Weekends WHERE RaceID = ? AND Fingerprint = ?", (weekend["id"], code)).fetchone()
         weekend = {**weekend, "date": weekend["date"].isoformat()}
         if old:  # never lose a session the game has since deleted
-            weekend["sessions"] = {**json.loads(old[0])["sessions"], **weekend["sessions"]}
+            before = json.loads(old[0])["sessions"]
+            weekend["sessions"] = {**before, **weekend["sessions"]}
+            keep_causes(weekend["sessions"].get("race", []), before.get("race", []))
         db.execute("INSERT OR REPLACE INTO Weekends VALUES (?, ?, ?)", (weekend["id"], code, json.dumps(weekend)))
         db.execute("INSERT OR REPLACE INTO SlotWeekends VALUES (?, ?, ?, ?, ?)",
                    (slot, weekend["id"], code, season, weekend["date"]))

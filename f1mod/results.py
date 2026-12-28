@@ -9,6 +9,7 @@ import re
 import sqlite3
 
 from .queries import _loc_name, career_start, game_date, player_team, team_colours, team_names
+from .retirements import causes
 
 F1 = 1
 FINISHED = 2  # Races.State
@@ -64,38 +65,49 @@ def _finish(retired: int, laps: int, gap: float, total: float, winner_laps: int,
     return f"+{down} lap{'s' if down != 1 else ''}" if down > 0 else f"+{gap:.3f}"
 
 
+def _columns(con: sqlite3.Connection, table: str) -> set[str]:
+    return {c[1] for c in con.execute(f"PRAGMA table_info({table})")}
+
+
+MOVES = {"overtakes": "SuccessfulOvertakes", "failed_overtakes": "FailedOvertakes", "defends": "SuccessfulDefends", "failed_defends": "FailedDefends"}
+
+
 def races(con: sqlite3.Connection, season: int) -> list[dict]:
     """The season's F1 calendar in order."""
     out = []
-    for number, (race_id, day, state, track) in enumerate(con.execute(
-            "SELECT r.RaceID, r.Day, r.State, t.Name FROM Races r "
+    rain = [c if c in _columns(con, "Races") else "0" for c in ("RainRace", "RainQualifying")]
+    for number, (race_id, day, state, track, wet, wet_qualifying) in enumerate(con.execute(
+            f"SELECT r.RaceID, r.Day, r.State, t.Name, {', '.join(rain)} FROM Races r "
             "JOIN Races_Tracks t ON t.TrackID = r.TrackID "
             "WHERE r.SeasonID = ? ORDER BY r.Day", (season,)), 1):
         name, code = TRACKS.get(track, (track, track[:3].upper()))
         out.append({"id": race_id, "round": number, "date": game_date(day), "name": name, "code": code,
-                    "finished": state == FINISHED})
+                    "finished": state == FINISHED, "wet": bool(wet), "wet_qualifying": bool(wet_qualifying)})
     return out
 
 
 def race_result(con: sqlite3.Connection, race_id: int) -> list[dict]:
     """The full finishing order of one race."""
     teams, colours = team_names(con), team_colours(con)
+    moves = "".join(f", r.{c}" for c in MOVES.values()) if set(MOVES.values()) <= _columns(con, "Races_Results") else ""
     rows = con.execute(
         "SELECT r.FinishingPos, r.DriverID, s.FirstName, s.LastName, r.TeamID, r.StartingPos, r.Laps, r.Time, "
-        "r.FastestLap, r.Points, r.DNF FROM Races_Results r "
+        f"r.FastestLap, r.Points, r.DNF, r.Season{moves} FROM Races_Results r "
         "JOIN Staff_BasicData s ON s.StaffID = r.DriverID "
         "WHERE r.RaceID = ? ORDER BY r.FinishingPos", (race_id,)).fetchall()
     if not rows:
         return []
     winner_laps, winner_time = rows[0][6], rows[0][7]
     fastest = min((r[8] for r in rows if r[8] and r[8] > 0), default=None)
+    why = causes(con, rows[0][11]) if any(r[10] for r in rows) else {}
     return [{
         "position": pos, "driver_id": driver, "driver": f"{_person_name(first)} {_person_name(last)}",
         "team": teams.get(team, "?"), "colour": colours.get(team, "#888888"), "team_id": team,
         "grid": grid, "gained": grid - pos, "retired": bool(dnf), "points": points,
         "finish": _finish(dnf, laps, time - winner_time, time, winner_laps, pos),
         "best_lap": lap_time(lap), "fastest_lap": fastest is not None and lap == fastest, "laps": laps, "seconds": time,
-    } for pos, driver, first, last, team, grid, laps, time, lap, points, dnf in rows]
+        "cause": why.get((race_id, driver)), **dict(zip(MOVES, made)),
+    } for pos, driver, first, last, team, grid, laps, time, lap, points, dnf, _, *made in rows]
 
 
 def sprint_result(con: sqlite3.Connection, race_id: int) -> list[dict]:

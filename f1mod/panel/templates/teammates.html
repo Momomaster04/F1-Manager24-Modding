@@ -47,6 +47,7 @@
 <div class="duel-tables" style="--a: {{ a.line }}; --b: {{ b.line }}">
 <section class="card">
   <h2>Season</h2>
+  {% if a.marks and b.marks %}{{ versus('Rating', a.marks.rating, b.marks.rating, 'high', num(a.marks.rating), num(b.marks.rating)) }}{% endif %}
   {{ versus('Points', a.points | int, b.points | int) }}
   {{ versus('Points a race', a.points_a_race, b.points_a_race, 'high', num(a.points_a_race), num(b.points_a_race)) }}
   {{ versus('Wins', a.wins, b.wins, 'high', none, none, percent(a.win_rate), percent(b.win_rate)) }}
