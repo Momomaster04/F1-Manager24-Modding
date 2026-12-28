@@ -22,6 +22,7 @@ from .. import lineup, preseason, projects
 from ..safety import GameRunningError, game_running
 from ..savefile import Save
 from ..transfers import no_race_weekend
+from .livetest import LiveTests
 
 MOST_WAITING = 50
 TEST_FILE = "preseason-test.json"
@@ -32,7 +33,8 @@ class Choices:
 
     def __init__(self, path: Path | str):
         self.path, self.lock = Path(path), threading.RLock()
-        self.tested: dict[str, int] = {}  # saves already looked at for a finished preseason test
+        self.tests = LiveTests(self.path.with_name(TEST_FILE))
+        self.not_yet: dict[str, int] = {}  # saves from before the end of a test that has been run already
         self.mid_weekend: dict[str, int] = {}  # saves made during a race weekend: left alone until the game writes them again
 
     def _load(self) -> dict:
@@ -166,34 +168,33 @@ class Choices:
 
 
 def note_test(choices: Choices, path: Path, career: str) -> dict | None:
-    """The preseason test of the career being played, once it's over. It's run the first time it's seen and then kept in a
-    file until the game closes, so what the player saw is what goes in the save. Going back to before the test forgets it."""
-    file = choices.path.with_name(TEST_FILE)
-    with choices.lock:
-        try:
-            kept = json.loads(file.read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):
-            kept = {}
+    """The preseason test of the career being played, if it has been run and isn't in the save yet.
+
+    The player can run it until the first race is over. After that the team has to have done it, with the player's plan or
+    from wherever the player had got to. A test that's in the save, or from another season, is forgotten."""
+    tests = choices.tests
+    with choices.lock, tests.lock:
         when = path.stat().st_mtime_ns
-        if choices.tested.get(career) == when:
-            return kept.get(career)
+        if tests.looked.get(career) == when:
+            return tests.result(career)
         save = Save.load(path)
-        copy = Save(save.header, list(save.dbs))
-        with copy.edit() as con:
-            waiting = [c for c in choices.waiting(career) if c["kind"] == projects.TEST]
-            if waiting:
-                projects.apply_choices(con, waiting)
-            season, old = projects._season(con), kept.get(career)
-            now = preseason.state(con)
-            new = old if now == "due" and old and old["season"] == season and old.get("version") == preseason.VERSION else preseason.run(con) if now == "due" else None
-        if new != old:
-            kept = {**kept, career: new} if new else {c: r for c, r in kept.items() if c != career}
-            file.parent.mkdir(parents=True, exist_ok=True)
-            tmp = file.with_suffix(".tmp")
-            tmp.write_text(json.dumps(kept, separators=(",", ":")), encoding="utf-8")
-            os.replace(tmp, file)
-        choices.tested[career] = when
-        return new
+        with save.read() as con:
+            season, now, late = projects._season(con), preseason.state(con), preseason.too_late(con)
+        entry = tests.entry(career)
+        if entry and (entry["season"] != season or now in ("done", "none")):
+            tests.forget(career)
+        if late and not tests.result(career):
+            if tests.going(career):
+                tests.finish(career)
+            else:
+                with Save(save.header, list(save.dbs)).edit() as con:
+                    waiting = [c for c in choices.waiting(career) if c["kind"] == projects.TEST]
+                    if waiting:
+                        projects.apply_choices(con, waiting)
+                    result = preseason.run(con)
+                tests.keep(career, result)
+        tests.looked[career] = when
+        return tests.result(career)
 
 
 def preview(save: Save, waiting: list[dict], also: Callable | None = None) -> dict:
@@ -218,8 +219,7 @@ def run_once(choices: Choices, save_dir: Path, backup_dir: Path, saves: list[dic
              check_game: bool = True, settle: float = 10) -> list[str]:
     """Bring saves up to date if the game is closed. `saves` is newest first. Returns the slots that changed."""
     choices.meet(saves, save_dir)
-    if saves and time.time() - saves[0]["mtime"] >= settle:
-        note_test(choices, save_dir / f"{saves[0]['slot']}.sav", saves[0]["career"])
+    test = note_test(choices, save_dir / f"{saves[0]['slot']}.sav", saves[0]["career"]) if saves and time.time() - saves[0]["mtime"] >= settle else None
     targets = {}
     for career in choices.careers():
         newest = next((s for s in saves if s["career"] == career), None)
@@ -231,14 +231,18 @@ def run_once(choices: Choices, save_dir: Path, backup_dir: Path, saves: list[dic
     for slot, info in targets.items():
         path, waiting = save_dir / f"{slot}.sav", choices.waiting(info["career"])
         stat = path.stat()
-        if (not waiting and choices.seen(slot) == stat.st_mtime_ns) or time.time() - stat.st_mtime < settle:
+        mine = test if slot == saves[0]["slot"] else None  # a test the player ran, maybe long after the save was last looked at
+        if (not waiting and choices.seen(slot) == stat.st_mtime_ns and (not mine or choices.not_yet.get(slot) == stat.st_mtime_ns)) or time.time() - stat.st_mtime < settle:
             continue
         if check_game and game_running():
             break
         if choices.mid_weekend.get(slot) == stat.st_mtime_ns:
             continue
         with Save.load(path).read() as con:
-            if not waiting and not projects.due(con) and not preseason.due(con):
+            storing = preseason.due(con) and (mine is not None or preseason.too_late(con))
+            if mine and not storing:
+                choices.not_yet[slot] = stat.st_mtime_ns
+            if not waiting and not projects.due(con) and not storing:
                 choices.mark_seen(slot, stat.st_mtime_ns)
                 continue
             try:
@@ -255,7 +259,8 @@ def run_once(choices: Choices, save_dir: Path, backup_dir: Path, saves: list[dic
                 problems.extend(failed)
                 if done:
                     groups.append({"heading": "Your choices", "changes": done})
-            groups += preseason.carry_out(con, note_test(choices, path, info["career"]) if saves[0]["slot"] == slot else None)
+            if storing:
+                groups += preseason.carry_out(con, mine)
             return groups + projects.advance(con, secrets.randbelow(2**31))
 
         try:

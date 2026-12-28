@@ -115,7 +115,11 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             return False
         return request.endpoint != "car_page" or (request.view_args or {}).get("team_id") != info["team_id"]
 
-    app.jinja_env.globals.update(tabs=TABS, open_tab=tabs, spoiler=spoiler)
+    def known(info: dict) -> str:
+        """What's known about the other cars, with a test that has been run but isn't in the save yet."""
+        return "after" if info["phase"] == "before" and choices.tests.result(info["career"]) else info["phase"]
+
+    app.jinja_env.globals.update(tabs=TABS, open_tab=tabs, spoiler=spoiler, known=known)
     app.jinja_env.filters["pct"] = lambda v: f"{v * 100:.1f}%"
     # Exact values for form boxes: millions (508.728294) and percentages (13.0)
     app.jinja_env.filters["millions"] = lambda v: f"{v / 1_000_000:.6f}".rstrip("0").rstrip(".")
@@ -226,7 +230,8 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             with save.read() as con:
                 day, career = queries.game_date(con.execute("SELECT Day FROM Player_State").fetchone()[0]), queries.career_id(con)
             test = note_test(choices, save_dir / f"{slot}.sav", career)
-            data = preview(save, choices.waiting(career), also=lambda con: {**ingame.engine_page(con), "test": preseason.view(con, test, mode=choices.secrecy(career))})  # with new names and prices already in
+            live = choices.tests.going(career)
+            data = preview(save, choices.waiting(career), also=lambda con: {**ingame.engine_page(con), "test": preseason.view(con, test, mode=choices.secrecy(career), live=live)})  # with new names and prices already in
             reply, status = {**data.pop("also"), "slot": slot, "date": f"{day:%d %b %Y}".lstrip("0"), "programme": data}, 200
             data["problems"] += [problem] if problem else choices.problems(career)
         return for_the_game(reply, status)
@@ -249,6 +254,44 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         laps = test_laps(*found, request.args.get("season", type=int)) if found else None
         return for_the_game(laps) if laps else for_the_game({"error": "There's no preseason test to show yet."}, 404)
 
+    @app.route("/ingame/live.json")
+    def ingame_live():
+        """How the test the player is running stands now. Asked about once a second, so no save is opened for it."""
+        saves = list_saves(save_dir, summaries)[0]
+        shown = choices.tests.look(saves[0]["career"]) if saves else None
+        return for_the_game(shown or {"error": "There's no test going on."}, 200 if shown else 404)
+
+    @app.post("/ingame/live")
+    def ingame_live_do():
+        """A button on the live test, in the game or on the panel's own page."""
+        from_the_game(CHOICE_LIMIT)
+        raw, found = request.get_json(force=True, silent=True), played_save()
+        if not isinstance(raw, dict) or not found:
+            abort(400)
+        slot, save = found
+        with save.read() as con:
+            career = queries.career_id(con)
+            note_test(choices, save_dir / f"{slot}.sav", career)
+            try:
+                if raw.get("do") in ("start", "team"):
+                    if not preseason.can_run(con):
+                        raise ValueError("this season's test can't be run any more")
+                    if choices.tests.entry(career):
+                        raise ValueError("this season's test has been started already")
+                    start = preseason.begin(con, preseason.read_days(con, raw.get("days")), preseason.read_sets(raw.get("sets")), hands=raw["do"] == "start")
+                    choices.tests.start(career, start)
+                    if raw["do"] == "team":
+                        choices.tests.finish(career)
+                elif raw.get("do") == "again":
+                    if not preseason.can_run(con):
+                        raise ValueError("the test is in the save, so it can't be run again")
+                    choices.tests.forget(career)
+                else:
+                    choices.tests.do(career, raw)
+            except ValueError as e:
+                return for_the_game({"problem": str(e)[0].upper() + str(e)[1:] + "."})
+        return for_the_game(choices.tests.look(career) or {"gone": True})
+
     @app.route("/ingame/secret.json")
     def ingame_secret():
         """Whether the game's own Car Analysis screen may show the other cars. Asked often, so no save is opened for it."""
@@ -256,7 +299,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         if not saves:
             return for_the_game({"hide": False})
         s = saves[0]
-        return for_the_game({"hide": preseason.secret(s["phase"], choices.secrecy(s["career"])), "phase": s["phase"], "team": s["team"].strip()})
+        return for_the_game({"hide": preseason.secret(s["phase"], choices.secrecy(s["career"])), "phase": known(s), "team": s["team"].strip()})
 
     @app.post("/ingame/choose")
     def ingame_choose():
@@ -1040,9 +1083,11 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         save, info = open_save(slot)
         if request.method == "GET":
             waiting, kept, season = choices.waiting(info["career"]), test_kept(slot, info["career"]), request.args.get("season", type=int)
-            test = preview(save, waiting, also=lambda con: preseason.view(con, kept, season, choices.secrecy(info["career"])))["also"]
+            newest = slot == list_saves(save_dir, summaries)[0][0]["slot"]
+            live = newest and choices.tests.going(info["career"])
+            test = preview(save, waiting, also=lambda con: preseason.view(con, kept, season, choices.secrecy(info["career"]), live))["also"]
             return page("preseason.html", slot, lambda con: None, test=test, laps=test_laps(slot, save, test["result"]["season"]) if test["result"] else None,
-                        waiting=any(c["kind"] == projects.TEST for c in waiting), problems=choices.problems(info["career"]))
+                        newest=newest, problems=choices.problems(info["career"]))
         form = request.form
         try:
             with save.read() as con:

@@ -186,7 +186,7 @@ class PreseasonTests(unittest.TestCase):
 
     def test_what_is_known_about_the_other_cars(self):
         at = lambda day: (go_to(self.con, day), preseason.phase(self.con))[1]
-        self.assertEqual([at(d) for d in (FIRST - 5, FIRST, LAST + 1)], ["before", "before", "after"])
+        self.assertEqual([at(d) for d in (FIRST - 5, FIRST, LAST + 1)], ["before", "before", "before"])
         preseason.carry_out(self.con)
         self.assertEqual(preseason.phase(self.con), "after")
         self.con.execute("INSERT INTO Races (RaceID, SeasonID, Day, State, TrackID) VALUES (8001, 2025, ?, 2, 1)", (LAST + 7,))
@@ -198,11 +198,12 @@ class PreseasonTests(unittest.TestCase):
 
     def test_the_test_only_tells_what_could_be_seen(self):
         go_to(self.con, LAST + 1)
-        shown = preseason.view(self.con, mode="race")
+        result = preseason.run(self.con)
+        shown = preseason.view(self.con, result, mode="race")
         for team in shown["result"]["teams"]:
             self.assertEqual({bool(d["power"]) for d in team["days"]}, {team["yours"]})
             self.assertEqual({d["why"] for d in team["days"]}, {""})
-        self.assertTrue(all(d["power"] for t in preseason.view(self.con, mode="off")["result"]["teams"] for d in t["days"]))
+        self.assertTrue(all(d["power"] for t in preseason.view(self.con, result, mode="off")["result"]["teams"] for d in t["days"]))
         looks = shown["result"]["looks"]
         self.assertEqual(len(looks), len(shown["result"]["teams"]))
         self.assertEqual(looks[0]["place"], "Front runner")
@@ -232,6 +233,100 @@ class PreseasonTests(unittest.TestCase):
         from f1mod import archive, history, rating, results as race_results, stats
         for module in (archive, history, rating, race_results, stats):
             self.assertNotIn("preseason", inspect.getsource(module).lower())
+
+    def live(self, **more):
+        return preseason.Test({**preseason.begin(self.con, hands=True), **more})
+
+    def send(self, test, **more):
+        test.order({"do": "send", "driver": self.mine[0], "tyre": "C3", "new": True, "laps": 5, "power": "normal", "push": "normal", "focus": "long", **more})
+
+    def test_the_car_waits_for_orders(self):
+        test = self.live(fails=0)
+        test.advance(3600)
+        self.assertEqual([r for r in test.runs if r[0] == self.team], [])
+        self.assertTrue(test.runs)  # the others don't wait
+        self.send(test)
+        self.assertEqual(test.look()["car"]["state"], "waiting")
+        test.advance(3660)
+        self.assertEqual(test.look()["car"]["state"], "track")
+        with self.assertRaisesRegex(ValueError, "still out"):
+            self.send(test)
+        self.assertTrue(test.advance(2 * preseason.HALF, halt=True))  # stops the moment it's back
+        mine = [r for r in test.runs if r[0] == self.team]
+        self.assertEqual((len(mine), len(mine[0][4]), mine[0][7]), (1, 7, "long"))  # five laps, and the ones out and in
+        self.assertLess(test.at, 3600 + 900)
+
+    def test_orders_change_the_laps_to_come(self):
+        def second_half(**order):
+            test = self.live(fails=0)
+            self.send(test, laps=20, tyre="C1")
+            test.advance(1000)
+            before = list(test.now[self.team]["done"])
+            if order:
+                test.order({"do": "set", **order})
+            test.advance(2000)
+            done = (test.now.get(self.team) or {"done": [r for r in test.runs if r[0] == self.team][0][4]})["done"]
+            self.assertEqual(done[:len(before)], before)
+            return sum(done[len(before) + 1:len(before) + 8])
+        self.assertLess(second_half(push="flat", power="highest"), second_half() - 2000)
+        self.assertGreater(second_half(push="easy", power="lowest"), second_half() + 5000)
+        test = self.live(fails=0)
+        self.send(test, laps=25, tyre="C1")
+        test.advance(600)
+        test.order({"do": "in"})
+        test.advance(1000)
+        self.assertNotIn("lap", test.look()["car"])
+
+    def test_the_same_orders_give_the_same_test(self):
+        import random
+        rng, test = random.Random(1), self.live()
+        while True:
+            while test.at < 2 * preseason.HALF:
+                test.advance(min(2 * preseason.HALF, test.at + rng.uniform(60, 1200)))
+                try:
+                    self.send(test, driver=rng.choice(self.mine), tyre=rng.choice([*preseason.TYRES]), new=rng.random() < 0.6, laps=rng.choice(preseason.LENGTHS), power=rng.choice([*preseason.POWER]), push=rng.choice([*preseason.PUSH]), focus=rng.choice([*preseason.FOCUS]))
+                except ValueError:
+                    pass
+                json.dumps(test.look())
+            test.close_day()
+            if test.over:
+                break
+            test.next_day()
+        self.assertGreater(len(test.orders), 20)
+        again = preseason.Test.again(json.loads(json.dumps(test.start)), json.loads(json.dumps(test.orders)), test.number, test.at, True)
+        self.assertEqual(again.result(), test.result())
+        self.assertLessEqual(max(test.used.values()), preseason.STINT + 900)
+        for tyre, n in test.ordered[self.team].items():
+            self.assertLessEqual(sum(r[0] == self.team and r[2] == tyre and r[6] == 0 for d in test.days for r in d["runs"]), n)
+        preseason.summary(test.result())
+
+    def test_a_driver_runs_out_of_time(self):
+        test = self.live(fails=0)
+        test.used[self.mine[0]] = preseason.STINT - 1200
+        self.send(test, laps=25, tyre="C1")
+        test.advance(2 * preseason.HALF, halt=True)
+        self.assertLess(test.at, 1200 + 300)
+        with self.assertRaisesRegex(ValueError, "a day and a half"):
+            self.send(test)
+        self.send(test, driver=self.mine[1])
+
+    def test_bad_orders_are_refused(self):
+        test = self.live()
+        for bad in ({"driver": 1}, {"driver": True}, {"tyre": "C9"}, {"tyre": ["C3"]}, {"laps": 1000}, {"power": None}, {"push": {}}, {"focus": "x"}, {"new": 1}, {"new": False}):
+            with self.assertRaises(ValueError):
+                self.send(test, **bad)
+        for bad in ({"do": "in"}, {"do": "set", "push": "flat"}, {"do": "x"}, {}, {"do": "hands"}):
+            with self.assertRaises(ValueError):
+                test.order(bad)
+        self.assertEqual(test.orders, [])
+
+    def test_the_team_can_take_over(self):
+        test = self.live(fails=0)
+        self.send(test)
+        result = test.finish().result()
+        self.assertGreater(result["laps"][str(self.team)], 150)
+        self.assertEqual(result["days"][0]["runs"], sorted(result["days"][0]["runs"], key=lambda r: r[3]))
+        self.assertEqual(len(preseason.replay(result)["days"][0]["runs"][0]), 7)  # nobody's settings are sent to the screen
 
     def test_the_clock(self):
         self.assertEqual([preseason.clock(s) for s in (0, preseason.HALF - 60, preseason.HALF, 2 * preseason.HALF)], ["10:00", "13:59", "15:00", "19:00"])
@@ -304,9 +399,14 @@ class PreseasonPanelTests(unittest.TestCase):
         self.assertEqual((shown["test"]["days"], shown["programme"]["problems"]), ([{**d, "power": "normal"} for d in days], []))
         self.assertEqual(self.client.get("/ingame/preseason.json").status_code, 404)
 
+        self.assertEqual(self.client.get("/ingame/live.json").status_code, 404)
+
         self.edit(go_to, LAST + 1)  # played on and saved, with the game still open
+        self.assertEqual(self.close_the_game(), ["save12"])  # only the plan: the test is still the player's to run
         shown = self.client.get("/ingame/engines.json").get_json()["test"]
-        self.assertEqual(shown["state"], "due")
+        self.assertEqual((shown["state"], shown["open"], shown["result"]), ("due", True, None))
+        self.assertEqual(self.do(do="team", days=shown["days"]), {"gone": True})
+        shown = self.client.get("/ingame/engines.json").get_json()["test"]
         self.assertEqual({d["focus"] for d in shown["result"]["plan"]}, {"Fast laps"})
         self.edit(lambda con: con.execute("UPDATE Parts_Designs_StatValues SET Value = Value * 0.8"))  # cars change afterwards: what was seen doesn't
         self.assertEqual(self.client.get("/ingame/engines.json").get_json()["test"]["result"], shown["result"])
@@ -316,9 +416,71 @@ class PreseasonPanelTests(unittest.TestCase):
         self.assertEqual(self.close_the_game(), ["save12"])
         self.assertEqual(self.choices.waiting(self.career), [])
         after = self.client.get("/ingame/engines.json").get_json()["test"]
-        self.assertEqual((after["state"], after["result"]), ("done", shown["result"]))
+        self.assertEqual((after["state"], after["again"], after["result"]), ("done", False, shown["result"]))
         self.assertEqual(self.client.get("/ingame/preseason.json").get_json(), laps)
         self.assertEqual(self.close_the_game(), [])
+        self.assertIn("in the save", self.do(do="again")["problem"])
+
+    def do(self, **what):
+        return self.client.post("/ingame/live", data=json.dumps(what)).get_json()
+
+    def test_running_it_live(self):
+        self.close_the_game()  # what any new career gets the first time
+        with Save.load(self.path).read() as con:
+            self.assertEqual(preseason.state(con), "plan")
+        now = [0.0]
+        self.choices.tests.now = lambda: now[0]
+        def wait(seconds):
+            for _ in range(seconds):
+                now[0] += 1
+                shown = self.client.get("/ingame/live.json").get_json()
+            return shown
+        first = self.client.get("/ingame/engines.json").get_json()["test"]
+        self.assertIn("three days", self.do(do="start", days=[])["problem"])
+        self.assertEqual(self.do(do="start", days=first["days"])["clock"], "10:00")
+        self.assertIn("already", self.do(do="start", days=first["days"])["problem"])
+        self.assertTrue(self.client.get("/ingame/engines.json").get_json()["test"]["live"])
+        self.assertIn('id="live-test"', self.client.get("/s/save12/preseason").get_data(as_text=True))
+        self.assertEqual(wait(5)["clock"], "10:00")  # it waits for the player
+        self.assertIn("isn't out", self.do(do="in")["problem"])
+        order = {"driver": first["drivers"][0]["id"], "tyre": "C3", "new": True, "laps": 10, "power": "normal", "push": "normal", "focus": "long"}
+        self.assertTrue(self.do(do="send", **order)["playing"])
+        self.assertEqual(wait(5)["clock"], "10:05")
+        self.assertEqual(self.do(do="speed", speed=240)["speed"], 240)
+        self.assertIn("speed", self.do(do="speed", speed=9)["problem"])
+        now[0] += 600  # nobody was looking, so it waited
+        self.assertEqual(self.client.get("/ingame/live.json").get_json()["clock"], "10:17")
+        back = wait(30)
+        self.assertEqual((back["playing"], back["car"]["state"] in ("garage", "repair")), (False, True))
+
+        self.choices.tests._tests.clear()  # the panel is restarted
+        again = self.client.get("/ingame/live.json").get_json()
+        self.assertEqual({k: v for k, v in again.items() if k != "playing"}, {k: v for k, v in back.items() if k != "playing"})
+
+        self.assertEqual(self.close_the_game(), [])  # nothing goes in halfway
+        self.assertTrue(self.do(do="day")["closed"])
+        self.assertEqual(self.do(do="next")["day"], 2)
+        self.assertEqual(self.do(do="all"), {"gone": True})
+        shown = self.client.get("/ingame/engines.json").get_json()["test"]
+        self.assertEqual((shown["live"], shown["open"], shown["again"], shown["state"]), (False, False, True, "plan"))
+        self.assertEqual(self.client.get("/ingame/secret.json").get_json()["phase"], "after")
+        self.assertEqual(self.close_the_game(), [])  # it waits for the real dates
+        self.edit(go_to, LAST + 1)
+        self.assertEqual(self.close_the_game(), ["save12"])
+        self.assertEqual(self.client.get("/ingame/engines.json").get_json()["test"]["result"], shown["result"])
+
+    def test_after_race_1_the_team_has_done_it(self):
+        self.do(do="start", days=self.client.get("/ingame/engines.json").get_json()["test"]["days"])
+        def race(con):
+            go_to(con, LAST + 9)
+            con.execute("INSERT INTO Races (RaceID, SeasonID, Day, State, TrackID) VALUES (8001, 2025, ?, 2, 1)", (LAST + 7,))
+        self.edit(race)
+        self.assertEqual(self.close_the_game(), ["save12"])
+        self.assertEqual(self.client.get("/ingame/engines.json").get_json()["test"]["state"], "done")
+        self.assertIn("can't be run", self.do(do="start", days=[])["problem"])
+
+    def test_only_this_pc_can_give_orders(self):
+        self.assertEqual(self.client.post("/ingame/live", data="{}", headers={"Origin": "https://example.com"}).status_code, 403)
 
     def test_the_other_cars_stay_secret(self):
         ask = lambda: self.client.get("/ingame/secret.json").get_json()
@@ -336,11 +498,13 @@ class PreseasonPanelTests(unittest.TestCase):
         self.client.post("/s/save12/preseason/secret", data={"token": token, "mode": "season"})
         self.assertTrue(ask()["hide"])
 
-    def test_going_back_forgets_the_test(self):
-        self.edit(go_to, LAST + 1)
+    def test_running_it_again(self):
+        days = self.client.get("/ingame/engines.json").get_json()["test"]["days"]
+        self.do(do="team", days=days)
         self.assertIsNotNone(note_test(self.choices, self.path, self.career))
-        self.edit(go_to, FIRST - 5)
+        self.assertEqual(self.do(do="again"), {"gone": True})
         self.assertIsNone(note_test(self.choices, self.path, self.career))
+        self.assertTrue(self.client.get("/ingame/engines.json").get_json()["test"]["open"])
 
     def test_the_page(self):
         page = self.client.get("/s/save12/preseason").get_data(as_text=True)
@@ -354,8 +518,10 @@ class PreseasonPanelTests(unittest.TestCase):
         with Save.load(self.path).read() as con:
             self.assertEqual(json.loads(con.execute("SELECT Days FROM F1Mod_PreseasonPlan").fetchone()[0]), {"days": [{"focus": "long", "power": "high", "drivers": [int(who), int(who) + 1]}] * 3, "sets": {"C1": 0, "C2": 0, "C3": 30, "C4": 4, "C5": 0}})
         self.edit(go_to, LAST + 1)
+        self.assertIn("Start day 1", self.client.get("/s/save12/preseason").get_data(as_text=True))
+        self.do(do="team", days=self.client.get("/ingame/engines.json").get_json()["test"]["days"])
         page = self.client.get("/s/save12/preseason").get_data(as_text=True)
-        self.assertIn("live timing", page)
+        self.assertIn("Watch the 2025 test again", page)
         self.assertIn("It goes in when you close the game", page)
 
 

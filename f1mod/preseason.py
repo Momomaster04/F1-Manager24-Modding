@@ -15,6 +15,9 @@ more often. Test engines are separate: nothing here wears out or counts towards 
 
 The other teams have the same choices as the player. They decide day by day, looking at how the last day went. Nobody drives more than a day and a half.
 
+The player can run the test live: the clock stops wherever they like, and they tell their own car what to do next. Only
+what it started with and the orders are kept, because the same orders at the same times always give the same test.
+
 Until the first race, how good the other cars really are can be kept secret. All there is to go on then is what everyone
 could see at the test, and a team running little power or a lot of fuel looks slower than it is.
 
@@ -45,12 +48,17 @@ LATEST = 3  # races into the season after which a test that was missed isn't mad
 LONG, FAST, RELIABLE = "long", "fast", "reliability"
 FOCUS = {LONG: ("Long runs", "Learn the parts on your car"), FAST: ("Fast laps", "Learn for your next car parts"), RELIABLE: ("Reliability", "Make your engine last longer")}
 MOST_HALVES = 3  # half days for one driver: a day and a half
-VERSION = 3  # of how a test is worked out. One that isn't in a save yet is run again if this has gone up
+VERSION = 4  # of how a test is worked out. One that isn't in a save yet is run again if this has gone up
 TYRES = {"C5": (0.0, 0.10, 14), "C4": (0.25, 0.08, 20), "C3": (0.55, 0.055, 32), "C2": (0.95, 0.04, 40), "C1": (1.35, 0.03, 46)}  # seconds slower, seconds lost per lap, laps in a set
 WORN_OUT = 0.15  # more seconds per lap once a set is past its life
 # name, seconds slower, how many times as likely to break, how much is learned about how long it lasts
 POWER = {"lowest": ("Lowest", 0.9, 0.4, 0.7), "low": ("Low", 0.4, 0.65, 0.85), "normal": ("Normal", 0.0, 1.0, 1.0), "high": ("High", -0.2, 1.6, 1.15), "highest": ("Highest", -0.4, 2.6, 1.3)}
 NORMAL = "normal"
+# name, seconds slower, how fast the tyres wear, how many times as likely to spin, and to break
+PUSH = {"easy": ("Easy", 0.9, 0.7, 0.4, 0.8), "normal": ("Normal", 0.35, 1.0, 1.0, 1.0), "flat": ("Flat out", 0.0, 1.3, 2.0, 1.25)}
+LENGTHS = (3, 5, 10, 15, 20, 25)  # laps in a run
+STINT = MOST_HALVES * HALF  # a day and a half in seconds, for one driver
+LEAST_LIFE = 3  # laps a used set needs to have left to go out again
 SECRECY = {"race": "Until race 1 is over", "season": "All season", "off": "Never"}  # how long the other cars stay secret
 CLOSE, BEHIND = 0.4, 1.0  # seconds a lap off the best at the test to look like a front runner, or like the midfield
 SETS, WET = 35, "Intermediate"  # for each car over the whole test. One of them is a set of intermediates
@@ -312,71 +320,357 @@ def _next_run(focus: str, left: float, rng: random.Random) -> dict:
 GARAGE = {LONG: (17, 34), FAST: (15, 30), RELIABLE: (15, 30)}  # minutes between runs
 
 
-def _day(number: int, plans: dict[int, dict], garages: dict[int, dict], teams: dict[int, dict], drivers: dict[int, dict], hidden: dict[int, float], fails: float, rng: random.Random) -> dict:
-    """Eight hours. Returns every run as [team, driver, tyre, start, laps in ms, whether it got back, laps the set had done], plus what happened."""
-    runs, events, flags, now = [], [], [], {}
-    queue = [(rng.uniform(0, 900), t) for t in plans]
-    heapq.heapify(queue)
-    flag_ends = 0.0
+class Test:
+    """A test as it goes. It can stop at any moment, take an order for the player's car and carry on.
 
-    def stop(t: float, team: int, text: str, minutes: float, on_track: bool) -> float:
+    Every team has its own dice, so what the player does changes nothing for the others except the red flags."""
+
+    def __init__(self, start: dict):
+        numbered = lambda d: {int(k): v for k, v in d.items()}
+        self.start, self.mine = start, start["mine"]
+        self.teams, self.seats = numbered(start["cars"]), numbered(start["seats"])
+        self.drivers = {d["id"]: d for seats in self.seats.values() for d in seats}
+        self.rng = {t: random.Random(f"{start['seed']}-{t}") for t in self.seats}
+        self.plans = {t: [dict(d) for d in start["plan"]] if t == self.mine else [] for t in self.seats}
+        self.ordered = {t: {**start["sets"], WET: 1} if t == self.mine else _pick_tyres(self.teams[t], self.rng[t]) for t in self.seats}
+        self.garages = {t: {"half": -1, "allowed": 0, "sets": [{"tyre": c, "laps": 0} for c, n in o.items() if c in TYRES for _ in range(n)]} for t, o in self.ordered.items()}
+        self.past: dict[int, list[dict]] = {t: [] for t in self.seats}
+        self.shy = {t: 0.0 if t == self.mine else self.rng[t].uniform(0.0, 0.6) for t in self.seats}  # how much the other teams hide by carrying fuel they don't need
+        self.token = dict.fromkeys(self.seats, 0)  # only the newest thing planned for a car counts
+        self.days: list[dict] = []
+        self.orders: list[list] = []
+        self.used = {d["id"]: 0.0 for d in self.seats.get(self.mine, [])}  # how long each of the player's drivers has had the car
+        self.hands = bool(start.get("hands"))  # whether the player sends the car out, or the team does
+        self.number = -1
+        self.next_day()
+
+    # ---- the days ----
+
+    def next_day(self) -> None:
+        self.number += 1
+        self.at, self.closed, self.rest = 0.0, False, False
+        self.runs, self.events, self.flags, self.now, self.queue, self.flag_ends = [], [], [], {}, [], 0.0
+        self.wait, self.ready, self.calmed = None, 0.0, set()
+        i = self.number
+        self.hidden = {t: self.shy[t] * (1.0, 0.8, 0.45)[i] + self.rng[t].uniform(0, 0.15) for t in self.seats}
+        for t, plan in self.plans.items():
+            if t != self.mine:
+                plan.append(_rival_day(i, self.seats[t], self.teams[t], self.past[t], self.start["new_rules"], self.rng[t]))
+        self.driver, self.since = None, 0.0
+        if self.used:
+            self.driver = self._someone(self.plans[self.mine][i]["drivers"][0])
+        for t in self.seats:
+            if t != self.mine or not self.hands:
+                self._next(t, self.rng[t].uniform(0, 900))
+
+    def close_day(self) -> None:
+        """Everybody comes in, and the day is written down."""
+        while self.queue:
+            self._step()
+        self.at, self.closed, self.wait = 2.0 * HALF, True, None
+        self._charge(self.at)
+        runs = sorted(self.runs, key=lambda r: r[3])
+        if self.mine in self.plans:
+            self._what_we_did([r for r in runs if r[0] == self.mine])
+        for t, plan in self.plans.items():
+            done: dict[int, int] = {}
+            for r in runs:
+                if r[0] == t:
+                    done[r[1]] = done.get(r[1], 0) + len(r[4])
+            self.past[t].append({**plan[self.number], "laps": done, "lost": sum(e[4] for e in self.events if e[1] == t)})
+        self.days.append({"runs": runs, "events": sorted(self.events), "flags": self.flags, "date": self.start["dates"][self.number], "table": _table(runs), "laps": {t: sum(len(r[4]) for r in runs if r[0] == t) for t in self.seats}})
+
+    def _what_we_did(self, runs: list[list]) -> None:
+        """The player's plan for the day becomes what the car really did."""
+        if not runs or not self.hands:
+            return
+        most = lambda place: max({r[place] for r in runs}, key=lambda x: sum(len(r[4]) for r in runs if r[place] == x))
+        self.plans[self.mine][self.number] = {"focus": most(7), "power": most(9), "drivers": list(dict.fromkeys(r[1] for r in runs))}
+
+    @property
+    def over(self) -> bool:
+        return self.closed and self.number == DAYS - 1
+
+    def finish(self) -> "Test":
+        """The team runs whatever is left."""
+        while True:
+            if not self.closed:
+                self.order({"do": "rest"})
+                self.close_day()
+            if self.over:
+                return self
+            self.next_day()
+
+    # ---- what happens next ----
+
+    def _next(self, team: int, t: float) -> None:
+        self.token[team] += 1
+        heapq.heappush(self.queue, (t, team, self.token[team]))
+
+    def advance(self, t: float, halt: bool = False) -> bool:
+        """Move the clock on. With `halt` it stops when the player's car comes back in, and returns True."""
+        while self.queue and self.queue[0][0] <= t:
+            before = self.now.get(self.mine)
+            at = self._step()
+            if halt and before and not self.now.get(self.mine):
+                self.at = max(self.at, at)
+                return True
+        self.at = t
+        return False
+
+    def _step(self) -> float:
+        t, team, token = heapq.heappop(self.queue)
+        if token == self.token[team]:
+            if self.now.get(team):
+                self._lap_done(t, team, self.now[team])
+            else:
+                self._garage(t, team)
+        return t
+
+    @property
+    def hands_on(self) -> bool:
+        return self.hands and not self.rest
+
+    def _garage(self, t: float, team: int) -> None:
+        """A car that's due to go out."""
+        rng, half, own = self.rng[team], 0 if t < HALF else 1, team == self.mine and self.hands_on
+        ends = (half + 1) * HALF
+        if own and not self.wait:
+            return
+        if t < self.flag_ends:
+            return self._next(team, self.flag_ends + (5 if own else rng.uniform(5, 240)))
+        if ends - t < (240 if own else 420):
+            if half == 0:
+                self._next(team, HALF + (5 if own else rng.uniform(5, 700)))
+            else:
+                self.wait = None if own else self.wait
+            return
+        if own:
+            run, self.wait = self.wait, None
+            self._swap(run["driver"], t)
+            tyres = self._set(run["tyre"], run["new"])
+            run = {"laps": min(run["laps"], self._reach(tyres)), "fuel": run["laps"] + 4, "easy": PUSH[run["push"]][1], "push": run["push"], "power": run["power"], "focus": run["focus"], "driver": run["driver"]}
+        else:
+            if half and team != self.mine and team not in self.calmed:
+                self._after_lunch(team)
+            plan = self.plans[team][self.number]
+            run = _next_run(plan["focus"], 2 * HALF - t, rng)
+            run |= {"driver": plan["drivers"][half], "push": NORMAL, "power": plan.get("power", NORMAL), "focus": plan["focus"]}
+            if team == self.mine:
+                if self.since < HALF <= t:
+                    self._charge(HALF)
+                run["driver"] = self._someone(run["driver"])
+                self.driver = run["driver"]
+            tyres = _take_set(self.garages[team], 2 * self.number + half, run["wants"], run["laps"], run["fresh"])
+            run["laps"] = max(2, min(run["laps"], TYRES[tyres["tyre"]][2] - tyres["laps"] - 2))  # no further than the tyres go
+        run |= {"start": round(t, 1), "done": [], "ends": ends, "part": "out", "left": run["laps"], "age": 0, "wear": 0.0, "learned": 0.0, "set": tyres, "tyre": tyres["tyre"], "worn": tyres["laps"]}
+        self.now[team] = run
+        self._lap(t, team, run)
+
+    def _after_lunch(self, team: int) -> None:
+        """Another team looks at its morning, and takes it easier or goes faster if it has to."""
+        self.calmed.add(team)
+        plan, levels = self.plans[team][self.number], list(POWER)
+        lost, level = sum(e[4] for e in self.events if e[1] == team), levels.index(plan["power"])
+        best = {r["team"]: r["best"] for r in reversed(_table(self.runs)) if r["best"]}
+        if lost > 45 and level > 0:
+            plan["power"], plan["why"] = levels[level - 1], plan["why"] + ", then easier on the engine after a bad morning"
+        elif plan["focus"] == FAST and level < len(levels) - 1 and best and best.get(team, 1e9) - min(best.values()) > 1500:
+            plan["power"], plan["why"] = levels[level + 1], plan["why"] + ", then more power after a slow morning"
+
+    def _lap(self, t: float, team: int, run: dict) -> None:
+        run["next"] = _lap(run, team, t, self.teams, self.drivers, self.hidden, self.rng[team])
+        self._next(team, t + run["next"])
+
+    def _stop(self, t: float, team: int, text: str, minutes: float, on_track: bool) -> float:
         """A car in trouble. Returns when it can go again."""
-        nonlocal flag_ends
-        events.append([round(t), team, now[team]["driver"], text, round(minutes)])
-        if on_track and t > flag_ends:
-            flag_ends = t + rng.uniform(6, 14) * 60
-            flags.append([round(t), round(flag_ends)])
+        self.events.append([round(t), team, self.now[team]["driver"], text, round(minutes)])
+        if on_track and t > self.flag_ends:
+            self.flag_ends = t + self.rng[team].uniform(6, 14) * 60
+            self.flags.append([round(t), round(self.flag_ends)])
         return t + minutes * 60
 
-    while queue:
-        t, team = heapq.heappop(queue)
-        plan, run = plans[team], now.get(team)
-        half = 0 if t < HALF else 1
-        ends = (half + 1) * HALF
-        if run is None:  # in the garage
-            if t < flag_ends:
-                heapq.heappush(queue, (flag_ends + rng.uniform(5, 240), team))
-            elif ends - t < 420:
-                if half == 0:
-                    heapq.heappush(queue, (HALF + rng.uniform(5, 700), team))
-            else:
-                run = _next_run(plan["focus"], 2 * HALF - t, rng)
-                run |= {"driver": plan["drivers"][half], "start": round(t, 1), "done": [], "ends": ends, "part": "out", "left": run["laps"]}
-                tyres = _take_set(garages[team], 2 * number + half, run["wants"], run["laps"], run["fresh"])
-                run["laps"] = run["left"] = max(2, min(run["laps"], TYRES[tyres["tyre"]][2] - tyres["laps"] - 2))  # no further than the tyres go
-                run |= {"power": plan.get("power", NORMAL), "set": tyres, "tyre": tyres["tyre"], "worn": tyres["laps"]}
-                now[team] = run
-                run["next"] = _lap(run, team, t, teams, drivers, hidden, rng)
-                heapq.heappush(queue, (t + run["next"], team))
-            continue
+    def _lap_done(self, t: float, team: int, run: dict) -> None:
+        rng, push = self.rng[team], PUSH[run["push"]]
         run["done"].append(round(run["next"] * 1000))
+        run["learned"] += POWER[run["power"]][3]
         back, ready = True, None
-        if rng.random() < fails * POWER[run["power"]][2] * (1.75 - 1.5 * teams[team]["lasts"]):
+        if rng.random() < self.start["fails"] * POWER[run["power"]][2] * push[4] * (1.75 - 1.5 * self.teams[team]["lasts"]):
             on_track = run["part"] != "in" and rng.random() < 0.55
-            back, ready = not on_track, stop(t, team, rng.choice(FAULTS), rng.uniform(35, 170), on_track)
-        elif run["part"] == "timed" and rng.random() < SPIN * (1.6 - drivers[run["driver"]]["control"] / 100):
-            back, ready = False, stop(t, team, "Spun off", rng.uniform(20, 90), True)
+            back, ready = not on_track, self._stop(t, team, rng.choice(FAULTS), rng.uniform(35, 170), on_track)
+        elif run["part"] == "timed" and rng.random() < SPIN * push[3] * (1.6 - self.drivers[run["driver"]]["control"] / 100):
+            back, ready = False, self._stop(t, team, "Spun off", rng.uniform(20, 90), True)
         if ready is None and run["part"] != "in":
             if run["part"] == "timed":
-                run["left"] -= 1
-            run["part"] = "timed" if run["left"] > 0 and t >= flag_ends and t < run["ends"] - 60 else "in"
-            run["next"] = _lap(run, team, t, teams, drivers, hidden, rng)
-            heapq.heappush(queue, (t + run["next"], team))
-            continue
-        runs.append([team, run["driver"], run["tyre"], run["start"], run["done"], back, run["worn"]])
+                run["left"], run["age"], run["wear"] = max(0, run["left"] - 1), run["age"] + 1, run["wear"] + push[2]
+            if team == self.mine and self.left(run["driver"], t) <= 0 and t < run["ends"] - 600:
+                run["left"] = 0  # a day and a half is the most
+            run["part"] = "timed" if run["left"] > 0 and t >= self.flag_ends and t < run["ends"] - 60 else "in"
+            return self._lap(t, team, run)
+        self.runs.append([team, run["driver"], run["tyre"], run["start"], run["done"], back, run["worn"], run["focus"], round(run["learned"], 2), run["power"]])
         run["set"]["laps"] += len(run["done"])
-        now[team] = None
-        heapq.heappush(queue, (ready if ready is not None else t + rng.uniform(*GARAGE[plan["focus"]]) * 60, team))
-    return {"runs": sorted(runs, key=lambda r: r[3]), "events": events, "flags": flags}
+        self.now[team] = None
+        if team == self.mine:
+            self.ready = ready if ready is not None else t + rng.uniform(5, 9) * 60
+            if self.hands_on:
+                return
+        self._next(team, ready if ready is not None else t + rng.uniform(*GARAGE[run["focus"]]) * 60)
+
+    # ---- the player's car ----
+
+    def _charge(self, t: float) -> None:
+        if self.driver is not None:
+            self.used[self.driver] += max(0.0, min(t, 2 * HALF) - self.since)
+        self.since = t
+
+    def _swap(self, driver: int, t: float) -> None:
+        if driver != self.driver:
+            self._charge(t)
+            self.driver = driver
+
+    def left(self, driver: int, t: float | None = None) -> float:
+        """How many seconds of the test a driver can still have the car for."""
+        if len(self.used) < 2:
+            return float(DAYS * 2 * HALF)
+        now = min(self.at if t is None else t, 2 * HALF)
+        return max(0.0, STINT - self.used[driver] - (max(0.0, now - self.since) if driver == self.driver and not self.closed else 0))
+
+    def _someone(self, wanted: int) -> int:
+        """The driver asked for, or whoever has the most time left if theirs is up."""
+        return wanted if self.left(wanted) > 300 else max(self.used, key=self.left)
+
+    def _reach(self, tyres: dict) -> int:
+        """The longest run a set is good for, with the laps out and in."""
+        return max(1, TYRES[tyres["tyre"]][2] - tyres["laps"] - 2)
+
+    def _set(self, tyre: str, new: bool) -> dict | None:
+        found = [s for s in self.garages[self.mine]["sets"] if s["tyre"] == tyre and (s["laps"] == 0) == new and TYRES[tyre][2] - s["laps"] >= LEAST_LIFE + 2]
+        return min(found, key=lambda s: s["laps"], default=None)
+
+    def order(self, raw: dict) -> None:
+        """Do what the player says, now. Raises ValueError if it can't be done."""
+        what, run = raw.get("do"), self.now.get(self.mine)
+        if self.closed:
+            raise ValueError("the day is over")
+        if what == "send":
+            order = {k: raw.get(k) for k in ("driver", "tyre", "new", "laps", "power", "push", "focus")}
+            if type(order["driver"]) is not int or order["driver"] not in self.used or order["tyre"] not in tuple(TYRES) or type(order["new"]) is not bool or type(order["laps"]) is not int or order["laps"] not in LENGTHS \
+                    or order["power"] not in tuple(POWER) or order["push"] not in tuple(PUSH) or order["focus"] not in tuple(FOCUS):
+                raise ValueError("that isn't a run the car can do")
+            if run:
+                raise ValueError("the car is still out")
+            if self.left(order["driver"]) <= 300:
+                raise ValueError(f"{self.drivers[order['driver']]['name']} has had the car for a day and a half, which is the most")
+            if not self._set(order["tyre"], order["new"]):
+                raise ValueError(f"there's no {'new' if order['new'] else 'used'} set of {order['tyre']} left to use")
+            if 2 * HALF - max(self.at, self.ready, self.flag_ends) < 240:
+                raise ValueError("there isn't enough time left today")
+            self.hands, self.rest, self.wait = True, False, order
+            self._next(self.mine, max(self.at + 1, self.ready, self.flag_ends + 5))
+            raw = {"do": what, **order}
+        elif what == "hold":
+            self.wait = None
+        elif what == "in":
+            if not run:
+                raise ValueError("the car isn't out")
+            run["left"] = 0
+        elif what == "set":
+            if not run:
+                raise ValueError("the car isn't out")
+            if raw.get("power", NORMAL) not in tuple(POWER) or raw.get("push", NORMAL) not in tuple(PUSH):
+                raise ValueError("the car can't do that")
+            run["power"] = raw.get("power", run["power"])
+            if "push" in raw:
+                run["push"], run["easy"] = raw["push"], PUSH[raw["push"]][1]
+            raw = {k: raw[k] for k in ("do", "power", "push") if k in raw}
+        elif what in ("rest", "hands"):  # the team takes over for today, or until it's told otherwise
+            if what == "hands":
+                if type(raw.get("on")) is not bool:
+                    raise ValueError("that isn't something the car can do")
+                self.hands, self.rest = raw["on"], False
+            else:
+                self.rest = True
+            self.wait = None
+            if self.mine in self.seats and not run:
+                if self.hands_on:
+                    self.token[self.mine] += 1
+                else:
+                    self._next(self.mine, max(self.at, self.ready) + self.rng[self.mine].uniform(30, 300))
+            raw = {k: raw[k] for k in ("do", "on") if k in raw}
+        else:
+            raise ValueError("that isn't something the car can do")
+        self.orders.append([self.number, self.at, raw])
+
+    @classmethod
+    def again(cls, start: dict, orders: list[list], day: int, at: float, closed: bool) -> "Test":
+        """A test as it was left, worked out again from its orders."""
+        test = cls(start)
+
+        def go_to(number: int) -> None:
+            while test.number < number:
+                if not test.closed:
+                    test.close_day()
+                test.next_day()
+        for number, t, order in orders:
+            go_to(number)
+            test.advance(t)
+            test.order(order)
+        go_to(day)
+        if closed:
+            test.close_day()
+        else:
+            test.advance(at)
+        return test
+
+    # ---- showing it ----
+
+    def _out(self) -> list[list]:
+        """The runs going on now, written like the finished ones."""
+        return [[t, r["driver"], r["tyre"], r["start"], r["done"], False, r["worn"], r["focus"], r["learned"], r["power"]] for t, r in self.now.items() if r]
+
+    def look(self) -> dict:
+        """What the live timing screen shows. Nothing here gives away what is still to come, or another team's settings."""
+        runs, t, mine = self.runs + self._out(), self.at, self.mine
+        out = {r["driver"] for r in self.now.values() if r}
+        rows, run, info = _table(runs), self.now.get(mine), self.start["teams"]
+        best = rows[0]["best"] if rows else None
+        name = lambda team: info[str(team)]["name"]
+        state = "over" if self.closed else "track" if run else "waiting" if self.wait else "repair" if any(e[1] == mine for e in self.events) and self.ready - t > 540 else "garage"
+        car = {"state": state, "driver": self.drivers[run["driver"] if run else self.driver]["name"], "ready": clock(min(self.ready, 2 * HALF)) if self.ready > t else ""}
+        if run:
+            car |= {"tyre": run["tyre"], "lap": run["age"] + (run["part"] == "timed"), "of": run["age"] + run["left"], "part": run["part"], "power": run["power"], "push": run["push"], "focus": FOCUS[run["focus"]][0], "worn": run["worn"] + len(run["done"]),
+                    "life": TYRES[run["tyre"]][2], "times": [lap_time(ms) for ms in run["done"][1:][-6:]], "coming": run["left"] == 0}
+        done = [r for r in self.runs if r[0] == mine][-4:]
+        plans = {k: p[:self.number + 1] for k, p in self.plans.items()}
+        got = _rewards([*self.days, *([] if self.closed else [{"runs": runs}])], plans, self.teams)
+        return {"day": self.number + 1, "days": DAYS, "date": self.start["dates"][self.number], "clock": clock(t), "half": "Morning" if t < HALF else "Afternoon", "part": round(t / 2 / HALF, 4), "closed": self.closed, "over": self.over,
+                "flag": t < self.flag_ends and not self.closed, "hands": self.hands_on, "car": car,
+                "news": [{"at": clock(e[0]), "team": name(e[1]), "colour": info[str(e[1])]["colour"], "yours": e[1] == mine, "text": f"{self.drivers[e[2]]['name']}: {e[3].lower()}"} for e in sorted(self.events)[-3:][::-1]],
+                "rows": [{"driver": self.drivers[r["driver"]]["name"], "team": name(r["team"]), "colour": info[str(r["team"])]["colour"], "yours": r["team"] == mine, "time": lap_time(r["best"]), "gap": f"+{(r['best'] - best) / 1000:.3f}" if i and r["best"] else "",
+                          "tyre": r["tyre"], "laps": r["laps"], "out": r["driver"] in out} for i, r in enumerate(rows)],
+                "drivers": [{"id": d["id"], "name": d["name"], "left": round(self.left(d["id"]) / 60), "laps": sum(len(r[4]) for day in [*self.days, *([] if self.closed else [{"runs": runs}])] for r in day["runs"] if r[1] == d["id"])} for d in self.seats[mine]],
+                "sets": {c: {"new": sum(s["tyre"] == c and not s["laps"] for s in self.garages[mine]["sets"]), "used": sum(s["tyre"] == c and s["laps"] > 0 and TYRES[c][2] - s["laps"] >= LEAST_LIFE + 2 for s in self.garages[mine]["sets"]),
+                             "life": TYRES[c][2], "best": self._reach(self._set(c, False)) if self._set(c, False) else 0} for c in sorted(TYRES)},
+                "recent": [{"driver": self.drivers[r[1]]["name"], "tyre": r[2], "laps": len(r[4]), "best": lap_time(min(_fast_laps(r), default=None)), "average": lap_time(round(sum(_fast_laps(r)) / len(_fast_laps(r)))) if _fast_laps(r) else "No time"} for r in done[::-1]],
+                "gains": gains(json.loads(json.dumps({"mine": mine, "rewards": got, "teams": info, "makers": self.start["makers"]})))}
+
+    def result(self) -> dict:
+        """The finished test."""
+        plans, days = self.plans, self.days
+        ran = {r[1] for d in days for r in d["runs"]} | {w for p in plans.values() for d in p for w in d["drivers"]}
+        found = {"version": VERSION, "season": self.start["season"], "mine": self.mine, "days": days, "plans": plans, "ordered": self.ordered, "plan": plans.get(self.mine, []), "teams": self.start["teams"],
+                 "drivers": {i: self.drivers[i]["name"] for i in ran}, "makers": self.start["makers"], "table": _table([r for d in days for r in d["runs"]]), "long": _long_runs(days),
+                 "laps": {t: sum(d["laps"][t] for d in days) for t in plans}, "rewards": _rewards(days, plans, self.teams)}
+        return json.loads(json.dumps(found))  # as it will be after it has been stored
 
 
 def _lap(run: dict, team: int, t: float, teams: dict, drivers: dict, hidden: dict, rng: random.Random) -> float:
     if run["part"] != "timed":
         return LAP + (OUT_LAP if run["part"] == "out" else IN_LAP) + rng.uniform(-2, 5)
     slower, wears, life = TYRES[run["tyre"]]
-    age = run["laps"] - run["left"]
+    age, worn = run["age"], run["wear"] + run["worn"]
     heat = 0.45 * (1 - abs(t - HALF) / HALF) + 0.35 * (1 - t / HALF / 2)  # hot around lunch, dusty in the morning, best in the last hour
-    lap = LAP + teams[team]["pace"] - (drivers[run["driver"]]["rating"] - 85) * DRIVER_PACE + slower + wears * (age + run["worn"]) + WORN_OUT * max(0, age + run["worn"] - life) + POWER[run["power"]][1] + max(0, run["fuel"] - age) * FUEL + run["easy"] + hidden[team] + heat
+    lap = LAP + teams[team]["pace"] - (drivers[run["driver"]]["rating"] - 85) * DRIVER_PACE + slower + wears * worn + WORN_OUT * max(0, worn - life) + POWER[run["power"]][1] + max(0, run["fuel"] - age) * FUEL + run["easy"] + hidden[team] + heat
     lap += abs(rng.gauss(0, 0.22))
     return lap + (rng.uniform(0.4, 2.5) if rng.random() < 0.06 else 0)  # held up
 
@@ -391,7 +685,7 @@ def _fast_laps(run: list) -> list[int]:
 def _table(runs: list[list]) -> list[dict]:
     """Every driver's best lap and number of laps, fastest first."""
     rows: dict[int, dict] = {}
-    for team, driver, tyre, _, laps, back, _ in runs:
+    for team, driver, tyre, _, laps, back, *_ in runs:
         row = rows.setdefault(driver, {"driver": driver, "team": team, "best": None, "tyre": "", "laps": 0})
         row["laps"] += len(laps)
         best = min(_fast_laps([0, 0, 0, 0, laps, back]), default=None)
@@ -406,7 +700,7 @@ def _long_runs(days: list[dict]) -> list[dict]:
     longest: dict[int, int] = {}
     for r in (r for d in days for r in d["runs"]):
         longest[r[0]] = max(longest.get(r[0], 0), len(_fast_laps(r)))
-    for team, _, tyre, _, laps, back, worn in (r for d in days for r in d["runs"]):
+    for team, _, tyre, _, laps, back, worn, *_ in (r for d in days for r in d["runs"]):
         quick = _fast_laps([0, 0, 0, 0, laps, back])
         if len(quick) >= min(12, max(8, longest[team])):  # shorter runs are done with less fuel
             middle = sorted(quick)[:max(6, len(quick) * 3 // 4)]  # leaves out traffic
@@ -419,54 +713,36 @@ def _rewards(days: list[dict], plans: dict[int, list[dict]], teams: dict[int, di
     """What every team gets: {"known": {team: share}, "expertise": {team: points}, "lasts": {maker: points}}."""
     known, learned, lasts, users = {}, {}, {}, {}
     for t, plan in plans.items():
-        laps = [sum(len(r[4]) for r in d["runs"] if r[0] == t) for d in days]
-        known[t] = round(min(MOST_KNOWN, sum(n * KNOWN_PER_LAP[p["focus"]] for n, p in zip(laps, plan))), 3)
-        learned[t] = round(sum(n for n, p in zip(laps, plan) if p["focus"] == FAST) * EXPERTISE_PER_LAP, 1)
-        users.setdefault(teams[t]["maker"], []).append(sum(n * POWER[p.get("power", NORMAL)][3] for n, p in zip(laps, plan) if p["focus"] == RELIABLE) * RELIABILITY_PER_LAP)
+        # What each lap was for. The player can change that from run to run; a run without a note follows the day's plan
+        runs = [(len(r[4]), *(r[7:9] if len(r) > 8 else (p["focus"], len(r[4]) * POWER[p.get("power", NORMAL)][3]))) for d, p in zip(days, plan) for r in d["runs"] if r[0] == t]
+        known[t] = round(min(MOST_KNOWN, sum(n * KNOWN_PER_LAP[focus] for n, focus, _ in runs)), 3)
+        learned[t] = round(sum(n for n, focus, _ in runs if focus == FAST) * EXPERTISE_PER_LAP, 1)
+        users.setdefault(teams[t]["maker"], []).append(sum(worth for _, focus, worth in runs if focus == RELIABLE) * RELIABILITY_PER_LAP)
     for maker, points in users.items():
         if maker is not None:
             lasts[maker] = round(sum(points) / len(points) / 2 + max(points) / 2, 1)  # a team alone with its engine learns as much as four that share one
     return {"known": known, "expertise": learned, "lasts": lasts}
 
 
-def run(con: sqlite3.Connection) -> dict:
-    """The test of the season the save is in. The same save always gives the same test."""
+def begin(con: sqlite3.Connection, days: list[dict] | None = None, sets: dict[str, int] | None = None, hands: bool = False) -> dict:
+    """Everything a test starts from, taken from the save once so nothing that changes there later matters."""
     season = _now(con)[1]
     first, _ = dates(con, season)
-    rng = random.Random(f"{career_id(con)}-{season}")
-    teams, everyone = _teams(con, season), _drivers(con)
+    teams, everyone = _teams(con, season), {t: d for t, d in _drivers(con).items() if d}
     mine = con.execute("SELECT TeamID FROM Player").fetchone()[0]
     names, colours, makers = team_names(con), team_colours(con), {m: n for m, n, _ in development.makers(con)}
-    drivers = {d["id"]: d for team in everyone.values() for d in team}
     new_rules = rules.rule(con, season)[0] == rules.OVERHAUL
-    fails = FAILS * (FAILS_NEW_RULES if new_rules else 1)
-    plans = {t: _plan(con, season, d)[0] if t == mine else [] for t, d in everyone.items() if d}
-    ordered = {t: {**(_plan(con, season, everyone[t])[2] or usual_sets(sum(d["focus"] == FAST for d in plans[t]))), WET: 1} if t == mine else _pick_tyres(teams[t], rng) for t in plans}
-    garages = {t: {"half": -1, "allowed": 0, "sets": [{"tyre": c, "laps": 0} for c, n in o.items() if c in TYRES for _ in range(n)]} for t, o in ordered.items()}
-    past: dict[int, list[dict]] = {t: [] for t in plans}
-    shy = {t: 0.0 if t == mine else rng.uniform(0.0, 0.6) for t in plans}  # how much the other teams hide by carrying fuel they don't need
-    days = []
-    for i in range(DAYS):
-        hidden = {t: shy[t] * (1.0, 0.8, 0.45)[i] + rng.uniform(0, 0.15) for t in plans}
-        for t, plan in plans.items():
-            if t != mine:
-                plan.append(_rival_day(i, everyone[t], teams[t], past[t], new_rules, rng))
-        day = _day(i, {t: p[i] for t, p in plans.items()}, garages, teams, drivers, hidden, fails, rng)
-        for t, plan in plans.items():
-            done: dict[int, int] = {}
-            for r in day["runs"]:
-                if r[0] == t:
-                    done[r[1]] = done.get(r[1], 0) + len(r[4])
-            past[t].append({**plan[i], "laps": done, "lost": sum(e[4] for e in day["events"] if e[1] == t)})
-        laps = {t: sum(len(r[4]) for r in day["runs"] if r[0] == t) for t in plans}
-        days.append({**day, "date": f"{game_date(first + i):%d %b}".lstrip("0"), "table": _table(day["runs"]), "laps": laps})
-    ran = {r[1] for d in days for r in d["runs"]} | {w for p in plans.values() for d in p for w in d["drivers"]}
-    result = {"version": VERSION, "season": season, "mine": mine, "days": days, "plans": plans, "ordered": ordered, "plan": plans[mine] if mine in plans else [],
-              "teams": {t: {"name": names[t].strip(), "colour": colours.get(t, "#888888"), "maker": makers.get(teams[t]["maker"], "")} for t in plans},
-              "drivers": {i: drivers[i]["name"] for i in ran}, "makers": makers,
-              "table": _table([r for d in days for r in d["runs"]]), "long": _long_runs(days),
-              "laps": {t: sum(d["laps"][t] for d in days) for t in plans}, "rewards": _rewards(days, plans, teams)}
-    return json.loads(json.dumps(result))  # as it will be after it has been stored
+    if days is None:
+        days, _, sets = _plan(con, season, everyone.get(mine, []))
+    start = {"season": season, "seed": f"{career_id(con)}-{season}", "mine": mine, "hands": hands, "new_rules": new_rules, "fails": FAILS * (FAILS_NEW_RULES if new_rules else 1), "plan": days,
+             "sets": sets or usual_sets(sum(d["focus"] == FAST for d in days)), "cars": teams, "seats": everyone, "makers": makers, "dates": [f"{game_date(first + i):%d %b}".lstrip("0") for i in range(DAYS)],
+             "teams": {t: {"name": names[t].strip(), "colour": colours.get(t, "#888888"), "maker": makers.get(teams[t]["maker"], "")} for t in everyone}}
+    return json.loads(json.dumps(start))
+
+
+def run(con: sqlite3.Connection) -> dict:
+    """The test of the season the save is in, run by the team. The same save always gives the same test."""
+    return Test(begin(con)).finish().result()
 
 
 # ---- keeping it ----
@@ -492,17 +768,28 @@ def state(con: sqlite3.Connection) -> str:
         return "plan"
     if day <= when[1]:
         return "running"
-    raced = con.execute("SELECT COUNT(*) FROM Races WHERE SeasonID = ? AND State = 2", (season,)).fetchone()[0]
-    return "due" if raced < LATEST else "none"
+    return "due" if _raced(con) < LATEST else "none"
 
 
 def phase(con: sqlite3.Connection) -> str:
-    """What's known about the other cars: nothing (before the test), the test (after), what the races showed (season), or none."""
+    """What's known about the other cars: nothing (before the test), the test (after), what the races showed (season), or none.
+    A save can't tell that a test has been run live until it's put in there, so "before" can turn out to be "after"."""
     now = state(con)
-    if now in ("plan", "running", "none"):
-        return "none" if now == "none" else "before"
-    raced = con.execute("SELECT COUNT(*) FROM Races WHERE SeasonID = ? AND State = 2", (_now(con)[1],)).fetchone()[0]
-    return "season" if raced else "after"
+    return "none" if now == "none" else "season" if _raced(con) else "after" if now == "done" else "before"
+
+
+def _raced(con: sqlite3.Connection) -> int:
+    return con.execute("SELECT COUNT(*) FROM Races WHERE SeasonID = ? AND State = 2", (_now(con)[1],)).fetchone()[0]
+
+
+def can_run(con: sqlite3.Connection) -> bool:
+    """Whether the player can still run this season's test: until the first race, or until it's in the save."""
+    return state(con) in ("plan", "running", "due") and not _raced(con)
+
+
+def too_late(con: sqlite3.Connection) -> bool:
+    """The first race is over and the test isn't in the save, so the team has to have run it."""
+    return due(con) and _raced(con) > 0
 
 
 def secret(phase: str, mode: str) -> bool:
@@ -577,7 +864,7 @@ def gains(result: dict) -> list[str]:
     lines = [f"You know {got['known'][mine]:.0%} about the parts on your car"]
     if got["expertise"][mine]:
         lines.append(f"+{got['expertise'][mine]:g} expertise for every part of your next designs")
-    if points:
+    if points / score_per_point(1, DURABILITY) >= 0.05:
         lines.append(f"The {maker} engine lasts longer: about +{points / score_per_point(1, DURABILITY):.1f} ERS and gearbox durability")
     return lines
 
@@ -585,11 +872,10 @@ def gains(result: dict) -> list[str]:
 def summary(result: dict, hush: bool = False) -> dict:
     """Everything but the laps themselves, ready to show. With `hush`, only what could be seen from outside the garages."""
     team = lambda t: {"name": result["teams"][str(t)]["name"], "colour": result["teams"][str(t)]["colour"], "yours": t == result["mine"]}
-    lap = lambda ms: "No time" if ms is None else f"{ms // 60000}:{ms % 60000 / 1000:06.3f}"
 
     def table(rows: list[dict]) -> list[dict]:
         best = rows[0]["best"] if rows else None
-        return [{**team(r["team"]), "driver": result["drivers"][str(r["driver"])], "time": lap(r["best"]), "gap": f"+{(r['best'] - best) / 1000:.3f}" if i and r["best"] else "", "tyre": r["tyre"], "laps": r["laps"]}
+        return [{**team(r["team"]), "driver": result["drivers"][str(r["driver"])], "time": lap_time(r["best"]), "gap": f"+{(r['best'] - best) / 1000:.3f}" if i and r["best"] else "", "tyre": r["tyre"], "laps": r["laps"]}
                 for i, r in enumerate(rows)]
     days = [{"date": d["date"], "table": table(d["table"]), "stops": [{"at": clock(e[0]), **team(e[1]), "driver": result["drivers"][str(e[2])], "what": e[3], "lost": e[4]} for e in d["events"]], "flags": len(d["flags"])}
             for d in result["days"]]
@@ -631,6 +917,10 @@ def _tyres_used(result: dict) -> list[dict]:
     return sorted(rows, key=lambda r: not r["yours"])
 
 
+def lap_time(ms: int | None) -> str:
+    return "No time" if ms is None else f"{ms // 60000}:{ms % 60000 / 1000:06.3f}"
+
+
 def clock(seconds: float) -> str:
     half = 0 if seconds < HALF else 1
     minutes = int(seconds - half * HALF) // 60
@@ -640,29 +930,30 @@ def clock(seconds: float) -> str:
 def replay(result: dict) -> dict:
     """What the live timing screen needs."""
     return {"season": result["season"], "mine": result["mine"], "half": HALF, "clock": CLOCK, "teams": result["teams"], "drivers": result["drivers"],
-            "days": [{k: d[k] for k in ("date", "runs", "events", "flags")} for d in result["days"]]}
+            "days": [{**{k: d[k] for k in ("date", "events", "flags")}, "runs": [r[:7] for r in d["runs"]]} for d in result["days"]]}
 
 
 def latest(con: sqlite3.Connection, kept: dict | None = None, season: int | None = None) -> dict | None:
-    """The test to show: the one asked for, else this season's if it's over, else the last one there was."""
+    """The test to show: the one asked for, else this season's if it's been run, else the last one there was."""
     current, had = _now(con)[1], seasons(con)
-    if due(con) and season in (None, current):
-        return kept if kept and kept["season"] == current else run(con)
+    if kept and kept["season"] == current and current not in had and season in (None, current):
+        return kept
     wanted = season if season in had else had[0] if had else None
     return stored(con, wanted) if wanted is not None else None
 
 
-def view(con: sqlite3.Connection, kept: dict | None = None, season: int | None = None, mode: str = "off") -> dict:
-    """The preseason page: the plan before the test, and the results after it."""
+def view(con: sqlite3.Connection, kept: dict | None = None, season: int | None = None, mode: str = "off", live: bool = False) -> dict:
+    """The preseason page: the plan before the test, and the results after it. `live` means one is going on now."""
     current, now = _now(con)[1], state(con)
     when = dates(con, current)
     mine = _drivers(con).get(con.execute("SELECT TeamID FROM Player").fetchone()[0], [])
     days, chosen, sets = _plan(con, current, mine)
     result = latest(con, kept, season)
     had = seasons(con)
-    return {"state": now, "season": current, "dates": [f"{game_date(d):%d %b %Y}".lstrip("0") for d in when] if when else [], "chosen": chosen, "days": days, "sets": sets, "usual": [usual_sets(n) for n in range(DAYS + 1)], "dry": SETS - 1,
+    fresh = bool(kept and kept["season"] == current and current not in had)  # run, but not in the save yet
+    return {"state": now, "live": live, "open": bool(mine) and can_run(con) and not fresh and not live, "again": fresh and can_run(con), "fresh": fresh, "season": current, "dates": [f"{game_date(d):%d %b %Y}".lstrip("0") for d in when] if when else [], "chosen": chosen, "days": days, "sets": sets, "usual": [usual_sets(n) for n in range(DAYS + 1)], "dry": SETS - 1,
             "power": [{"key": k, "name": v[0], "about": "" if k == NORMAL else f"{abs(v[1]):.1f}s a lap {'slower' if v[1] > 0 else 'quicker'}, breaks {'less' if v[2] < 1 else 'more'} often"} for k, v in POWER.items()], "most": MOST_HALVES if len(mine) > 1 else 2 * DAYS,
             "drivers": [{"id": d["id"], "name": d["name"], "role": "Reserve" if d["seat"] == 3 else "Driver"} for d in mine],
             "focus": [{"key": k, "name": n, "about": a} for k, (n, a) in FOCUS.items()],
-            "seasons": ([current] if now == "due" else []) + had, "result": summary(result, result["season"] == current and secret(phase(con), mode)) if result else None,
+            "seasons": ([current] if fresh else []) + had, "result": summary(result, result["season"] == current and secret(phase(con), mode)) if result else None,
             "secret": {"mode": mode, "modes": [{"key": k, "name": n} for k, n in SECRECY.items()], "on": secret(phase(con), mode)}}

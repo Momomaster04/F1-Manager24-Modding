@@ -12,12 +12,29 @@
 <p class="muted">Three days before the first race, one car per team. Each day runs from 10:00 to 14:00 and from 15:00 to 19:00.{% if test.dates %} The {{ test.season }} test runs from {{ test.dates[0] }} to {{ test.dates[1] }}.{% endif %}</p>
 {% for p in problems %}<section class="warning"><p>{{ p }}</p></section>{% endfor %}
 
-{% if test.state == "plan" and test.drivers %}
+{% if test.live %}
+<div id="live-test" class="live-test">
+  <section class="card">
+    <div class="test-head"><strong class="test-clock" data-clock>10:00</strong> <span class="muted" data-when></span><div class="test-buttons" data-buttons></div></div>
+    <div class="test-track"><i data-done></i></div>
+    <p class="test-news" data-news aria-live="polite">&nbsp;</p>
+    <div class="test-tower" data-tower></div>
+  </section>
+  <section class="card">
+    <div data-state></div>
+    <p class="warn-text" data-problem role="alert"></p>
+    <div data-orders></div>
+    <div data-got></div>
+  </section>
+</div>
+{% elif test.open and not newest %}
+<section class="card"><p>This isn't the career you played last. Load it in the game first, then run its test here.</p></section>
+{% elif test.open %}
 <section class="card">
   <h2>Your plan</h2>
-  {% if waiting %}<p><strong>Waiting: it goes in when you close the game.</strong></p>{% elif not test.chosen %}<p>This is what happens if you leave it alone.</p>{% endif %}
+  <p>Start it whenever you like, up to the first race. You send your car out and give it orders while the clock runs. This plan is for when you let the team run the car.</p>
   <p class="help">Pick one driver for the morning and one for the afternoon. The same driver twice is a full day, and nobody can do more than a day and a half. Long runs teach your team about the parts on the car now. Fast laps teach it for your next parts. Reliability makes your engine last longer, and helps every team that uses it.</p>
-  <form method="post"><input type="hidden" name="token" value="{{ token }}">
+  <form method="post" data-test-plan><input type="hidden" name="token" value="{{ token }}">
     <div class="test-days">
       {% for d in test.days %}{% set day = loop.index0 %}
       <fieldset class="test-day"><legend>Day {{ loop.index }}</legend>
@@ -34,12 +51,11 @@
       <div class="set-row">{% for c, n in (test.sets or test.usual[0]).items() %}<label><strong class="tyre-{{ c }}">{{ c }}</strong><input type="number" name="sets_{{ c }}" value="{{ n }}" min="0" max="{{ test.dry }}" step="1"></label>{% endfor %}</div>
       <p class="muted">C1 is the hardest and lasts longest. C5 is the softest and quickest. You get {{ test.dry }} dry sets, plus one set of intermediates. <strong data-count aria-live="polite"></strong></p>
     </fieldset>
-    <button class="btn primary">Save the plan</button> <span class="warn-text" data-most="{{ test.most }}" aria-live="polite"></span>
+    <button type="button" class="btn primary" data-test-go="start">Start day 1</button> <button type="button" class="btn" data-test-go="team">Let the team run it all</button>
+    <span class="warn-text" data-test-problem role="alert"></span> <span class="warn-text" data-most="{{ test.most }}" aria-live="polite"></span>
   </form>
 </section>
-{% elif test.state == "running" %}
-<section class="card"><h2>The test is on</h2><p>The results are here once day 3 is over and the game has saved.</p></section>
-{% elif test.state == "none" and not test.result %}
+{% elif not test.result %}
 <section class="card"><p>No test was recorded this season. The next one comes before the first race of {{ test.season + 1 }}, and you can plan it here from January.</p></section>
 {% endif %}
 
@@ -51,7 +67,7 @@
 {% if test.result %}{% set r = test.result %}
 {% if test.seasons | length > 1 %}<nav class="toolbar" aria-label="Season">{% for s in test.seasons %}<a class="btn {{ 'primary' if s == r.season }}" href="{{ url_for('preseason_page', slot=slot, season=s) }}">{{ s }}</a>{% endfor %}</nav>{% endif %}
 <section class="card" id="live">
-  <h2>{{ r.season }} live timing</h2>
+  <h2>Watch the {{ r.season }} test again</h2>
   <div class="test-controls">
     <button type="button" class="btn primary" data-play>Watch</button>
     {% for d in r.days %}<button type="button" class="btn" data-day="{{ loop.index0 }}">Day {{ loop.index }}</button>{% endfor %}
@@ -65,7 +81,8 @@
 <div class="two-col">
   <section class="card"><h2>What you got</h2>
     <ul>{% for g in r.gains %}<li>{{ g }}</li>{% endfor %}</ul>
-    {% if test.state == "due" and r.season == test.season %}<p><strong>It goes in when you close the game.</strong></p>{% endif %}
+    {% if test.fresh and r.season == test.season %}<p><strong>It goes in when you close the game{{ "" if test.state == "due" else " after " ~ test.dates[1] }}.</strong></p>{% endif %}
+    {% if test.again and newest %}<p><button type="button" class="btn" data-test-again>Run the test again</button></p>{% endif %}
     <h3>Your days</h3><ol>{% for d in r.plan %}<li>{{ d.focus }}, {{ d.power | lower }} engine power: {{ d.drivers | join(", then ") }}{{ " all day" if d.drivers | length == 1 }}</li>{% endfor %}</ol>
   </section>
   <section class="card" id="looks"><h2>How the cars look</h2>
@@ -97,9 +114,10 @@
 <script type="application/json" id="test-laps">{{ laps | tojson }}</script>
 <script src="{{ url_for('static', filename='preseason.js') }}"></script>
 {% endif %}
+<script src="{{ url_for('static', filename='livetest.js') }}"></script>
 <script>
 for (const note of document.querySelectorAll("[data-most]")) {
-  const form = note.closest("form"), button = form.querySelector("button"), drivers = [...form.querySelectorAll("select[name^=driver]")];
+  const form = note.closest("form"), buttons = form.querySelectorAll("button"), drivers = [...form.querySelectorAll("select[name^=driver]")];
   const check = () => {
     const over = drivers.find((s) => drivers.filter((o) => o.value === s.value).length > Number(note.dataset.most));
     note.textContent = over ? over.selectedOptions[0].textContent + " is down for more than a day and a half" : "";
@@ -111,7 +129,7 @@ for (const note of document.querySelectorAll("[data-most]")) {
     for (const i of inputs) i.readOnly = !mine;
     const left = Number(box.dataset.dry) - inputs.reduce((sum, i) => sum + Number(i.value), 0);
     box.querySelector("[data-count]").textContent = left > 0 ? left + " more to pick." : left < 0 ? -left + " too many." : "";
-    button.disabled = Boolean(over) || left !== 0;
+    for (const b of buttons) b.disabled = Boolean(over) || left !== 0;
   };
   form.addEventListener("input", check);
   form.addEventListener("change", check);

@@ -30,7 +30,7 @@
   <main>
     {% set hush = slot and info is defined and spoiler(info) %}
     {% if hush %}<section class="warning" id="spoiler"><h2>The other cars are secret</h2>
-      <p>This page shows how good every car really is. {% if info.phase == "before" %}You'll have a first idea after the preseason test.{% else %}You can go by <a href="{{ url_for('preseason_page', slot=slot) }}#looks">how they looked at the test</a> instead.{% endif %}</p>
+      <p>This page shows how good every car really is. {% if known(info) == "before" %}You'll have a first idea after the preseason test.{% else %}You can go by <a href="{{ url_for('preseason_page', slot=slot) }}#looks">how they looked at the test</a> instead.{% endif %}</p>
       <button type="button" class="btn" data-reveal>Show it anyway</button></section>{% endif %}
     <div {% if hush %}class="spoiled" inert{% endif %}>{% block content %}{% endblock %}</div>
   </main>

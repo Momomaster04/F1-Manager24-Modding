@@ -361,10 +361,11 @@
         screen = null;
         notices(parent, data.programme);
         const area = column(parent, { flexShrink: "0" });  // redrawn by itself, so the notices stay
-        if (t.state === "plan" && t.drivers.length) { testPlan(area, t); return secrecy(parent, t); }
-        if (t.result && t.state !== "running") { testResult(area, t); return secrecy(parent, t); }
+        live = null;
+        if (t.live) return liveTest(area);
+        if (t.open) { testPlan(area, t); return secrecy(parent, t); }
+        if (t.result) { testResult(area, t); return secrecy(parent, t); }
         secrecy(parent, t);
-        if (t.state === "running") return label(panel(parent, true, { flexShrink: "0" }), "The test is on. The results are here once day 3 is over and the game has saved.", { fontSize: "1.15rem" });
         label(panel(parent, true, { flexShrink: "0" }), "No test was recorded this season. You can plan the next one here from January " + (t.season + 1) + ".", { fontSize: "1.15rem" });
     }
 
@@ -390,7 +391,7 @@
         const head = row(panel(parent, true, { marginBottom: "0.8rem", flexShrink: "0" }, "0.8rem 1.2rem"), { justifyContent: "space-between" });
         const top = column(head, { minWidth: "0" }), foot = row(head, { flexShrink: "0", marginLeft: "1.5rem" });  // saving stays in view up here
         label(top, "Preseason test, " + t.dates[0] + " to " + t.dates[1], { fontSize: "1.3rem", fontWeight: "bold" });
-        label(top, "10:00 to 14:00 and 15:00 to 19:00 each day, one car per team, a day and a half at most per driver.", { color: C.dim, marginTop: "0.2rem" });
+        label(top, "Start it whenever you like. You send your car out and give it orders while the clock runs. This plan is for when you let the team run the car.", { color: C.dim, marginTop: "0.2rem", whiteSpace: "normal" });
         const days = row(parent, { alignItems: "stretch", flexShrink: "0" });
         const again = () => refreshPlan(parent, t);
         plan.forEach((d, i) => {
@@ -429,13 +430,207 @@
         const halves = [].concat.apply([], plan.map((d) => d.drivers)), over = t.drivers.filter((p) => halves.filter((h) => h === p.id).length > t.most)[0];
         if (over) { label(foot, over.name + " has more than a day and a half", { color: C.down, fontWeight: "bold" }); return; }
         if (left) { label(foot, "Pick exactly " + t.dry + " dry sets", { color: C.down, fontWeight: "bold" }); return; }
-        if (JSON.stringify([plan, sets]) !== saved || !t.chosen) press(foot, "Save the plan", { height: "2.6rem", padding: "0 2rem", fontWeight: "bold" }, { backgroundColor: C.red, color: C.cream }, () => choose({ kind: "test", season: t.season, days: plan, sets: sets }));
-        else label(foot, "Your plan is saved", { color: C.up });
+        const go = (what) => () => tellTest({ do: what, days: plan, sets: sets }, (problem) => { while (foot.firstChild) foot.removeChild(foot.firstChild); label(foot, problem, { color: C.down, fontWeight: "bold", whiteSpace: "normal" }); });
+        press(foot, "Let the team run it all", { height: "2.6rem", marginRight: "0.6rem" }, IDLE, go("team"));
+        press(foot, "Start day 1", { height: "2.6rem", padding: "0 2rem", fontWeight: "bold" }, { backgroundColor: C.red, color: C.cream }, go("start"));
     }
 
     function refreshPlan(parent, t) {
         redo(parent, () => testPlan(parent, t));
     }
+
+    // ---- the test while it's going on ----
+
+    // The panel keeps the clock and works out the laps. This asks how things stand about once a second and shows it. Each
+    // part is only drawn again when it's different, so a button never disappears from under the mouse.
+    let live = null, liveAsking = false, liveAsked = 0, liveCall = 0;
+    const orders = { driver: null, tyre: "C3", new: true, laps: 10, focus: "reliability", power: "normal", push: "normal" };
+    const FOR = { long: "teaches you about the parts on your car", fast: "helps your next car parts", reliability: "makes your engine last longer" };
+
+    function askTest(choice, done) {
+        const call = ++liveCall, x = new XMLHttpRequest();
+        liveAsking = true;
+        liveAsked = Date.now();
+        const over = (data) => { if (call === liveCall) { liveAsking = false; done(data); } };
+        x.onload = () => { let data = null; try { data = JSON.parse(x.responseText); } catch (e) { /* asked again soon */ } over(data); };
+        x.onerror = () => over(null);
+        if (choice) {
+            x.open("POST", PANEL.replace("engines.json", "live"));
+            x.setRequestHeader("Content-Type", "text/plain");
+            x.send(JSON.stringify(choice));
+        } else {
+            x.open("GET", PANEL.replace("engines.json", "live.json") + "?t=" + liveAsked);
+            x.send();
+        }
+    }
+
+    // A button. If the test starts, ends or is thrown away the whole page is different, so it's fetched again.
+    function tellTest(choice, failed) {
+        const was = live;
+        askTest(choice, (data) => {
+            if (!overlay || tab !== "PRESEASON") return;
+            if (data && data.problem) return failed ? failed(data.problem) : was && was === live && liveProblem(data.problem);
+            if (!data) return failed ? failed("Couldn't reach the F1 control panel. Check that it's running.") : was && was === live && liveProblem("Couldn't reach the F1 control panel. Check that it's running.");
+            if (!was || was !== live || data.gone) return ask(null, (all, problem) => { if (overlay) draw(all, problem); });
+            liveProblem("");
+            paintTest(data);
+        });
+    }
+
+    function liveProblem(text) {
+        if (!live) return;
+        live.problem.textContent = text;
+        live.problem.style.display = text ? "flex" : "none";
+    }
+
+    function liveTest(parent) {
+        const sides = row(parent, { alignItems: "stretch", flexShrink: "0" });
+        const left = panel(sides, false, { flex: "1.35 1 0", minWidth: "0", marginRight: "0.9rem" }, "0.7rem 1.1rem"), right = column(sides, { flex: "1 1 0", minWidth: "0" });
+        const now = {}, time = row(left, { marginBottom: "0.4rem" });
+        now.time = label(time, "", { fontSize: "2rem", fontWeight: "bold", width: "6.6rem", flexShrink: "0" });
+        now.when = label(time, "", { color: C.dim, width: "9.5rem", flexShrink: "0", whiteSpace: "nowrap" });
+        now.clock = row(time, { flex: "1 1 0", justifyContent: "flex-end" });
+        const track = box(left, { height: "0.3rem", backgroundColor: "rgba(248, 244, 240, 0.12)", marginBottom: "0.4rem", flexShrink: "0" });
+        now.done = box(track, { height: "100%", width: "0", backgroundColor: C.up });
+        now.news = row(left, { height: "1.9rem", marginBottom: "0.4rem", padding: "0 0.6rem", borderRadius: "0.25rem", flexShrink: "0", overflow: "hidden" });
+        now.list = column(left, { minHeight: "29rem" });
+        const car = panel(right, true, { marginBottom: "0.7rem" }, "0.7rem 1.1rem");
+        now.state = column(car, {});
+        now.problem = label(car, "", { display: "none", color: C.down, fontWeight: "bold", whiteSpace: "normal", margin: "0.3rem 0" });
+        now.orders = column(car, {});
+        now.got = column(panel(right, false, { flex: "1 1 auto" }, "0.7rem 1.1rem"), {});
+        live = now;
+        askTest(null, paintTest);
+    }
+
+    // A button for something that can't be taken back: it has to be pressed twice
+    function twice(parent, text, sure, style, action) {
+        let asked = false;
+        const node = press(parent, text, style, IDLE, () => {
+            if (asked) return action();
+            asked = true;
+            node.textContent = sure;
+            setTimeout(() => { asked = false; node.textContent = text; }, 3000);
+        });
+        return node;
+    }
+
+    // Draws a part again, but only if what it shows has changed
+    function part(node, shows, paint) {
+        const key = JSON.stringify(shows);
+        if (node.f1modKey === key) return;
+        node.f1modKey = key;
+        while (node.firstChild) node.removeChild(node.firstChild);
+        paint(node);
+    }
+
+    function paintTest(d) {
+        if (!live || !d) return;
+        if (!d.rows) { if (d.error) { live = null; ask(null, (all, problem) => { if (overlay) draw(all, problem); }); } return; }
+        const s = live;
+        s.time.textContent = d.clock;
+        s.when.textContent = "Day " + d.day + " of " + d.days + ", " + (d.closed ? "over" : d.half.toLowerCase());
+        s.done.style.width = (d.part * 100).toFixed(1) + "%";
+        part(s.clock, [d.playing, d.speed, d.closed, d.over], (bar) => {
+            if (d.closed) return press(bar, d.over ? "See the results" : "Start day " + (d.day + 1), { padding: "0 1.6rem", fontWeight: "bold" }, { backgroundColor: C.red, color: C.cream }, () => tellTest({ do: d.over ? "results" : "next" }));
+            press(bar, d.playing ? "Pause" : "Play", { width: "6rem", marginRight: "0.7rem", fontWeight: "bold" }, { backgroundColor: C.red, color: C.cream }, () => tellTest({ do: d.playing ? "pause" : "play" }));
+            for (const n of d.speeds) press(bar, n + "x", { padding: "0 0.6rem", marginRight: "0.25rem" }, n === d.speed ? LIT : IDLE, () => tellTest({ do: "speed", speed: n }));
+        });
+        part(s.news, [d.flag, d.news[0], !d.rows.length], (line) => {
+            const last = d.news[0];
+            line.style.backgroundColor = d.flag ? C.red : "rgba(0, 0, 0, 0)";
+            if (d.flag) label(line, "RED FLAG", { fontWeight: "bold", marginRight: "0.8rem", whiteSpace: "nowrap", flexShrink: "0" });
+            if (last) label(line, last.at + "  " + last.team + ", " + last.text, { whiteSpace: "nowrap", overflow: "hidden", color: last.yours && !d.flag ? C.up : C.cream });
+            else if (!d.flag) label(line, d.rows.length ? "No problems so far today" : "Nobody has been out yet", { color: C.dim });
+        });
+        part(s.list, d.rows, (list) => d.rows.forEach((r, i) => {
+            const line = row(list, { backgroundColor: r.yours ? C.head : C.row, height: "1.48rem", padding: "0 0.7rem", marginBottom: "0.1rem", borderLeft: "0.25rem solid " + r.colour });
+            const put = (text, style) => label(line, text, Object.assign({ fontSize: "0.98rem", whiteSpace: "nowrap", overflow: "hidden", flexShrink: "0" }, style));
+            put(String(i + 1), { width: "2rem" });
+            put(r.driver, { flex: "1 1 0", minWidth: "0", color: r.yours ? C.up : C.cream });
+            put(r.gap || r.time, { width: "6rem", justifyContent: "flex-end", fontWeight: "bold" });
+            put(r.tyre, { width: "2.4rem", justifyContent: "center", color: TYRE[r.tyre] || C.dim });
+            put(r.laps + " laps", { width: "5rem", justifyContent: "flex-end", color: C.dim });
+            put(r.out ? "On track" : "Garage", { width: "5.5rem", justifyContent: "flex-end", color: r.out ? C.up : C.dim });
+        }));
+        paintCar(s, d);
+        part(s.got, [d.gains, d.recent], (node) => {
+            label(node, "What you've got so far", { fontSize: "1.15rem", fontWeight: "bold", marginBottom: "0.2rem" });
+            for (const g of d.gains) label(node, g, { whiteSpace: "normal", marginTop: "0.15rem", fontSize: "0.98rem" });
+            if (d.recent.length) label(node, "Your last runs", { color: C.dim, margin: "0.5rem 0 0.2rem 0" });
+            for (const r of d.recent) {
+                const line = row(node, { height: "1.5rem" });
+                label(line, r.tyre, { color: TYRE[r.tyre], fontWeight: "bold", width: "2.2rem", flexShrink: "0" });
+                label(line, r.driver + ", " + r.laps + " laps", { flex: "1 1 0", minWidth: "0", whiteSpace: "nowrap", overflow: "hidden", fontSize: "0.98rem" });
+                label(line, "best " + r.best, { whiteSpace: "nowrap", flexShrink: "0", fontSize: "0.98rem", color: C.dim });
+            }
+        });
+    }
+
+    function paintCar(s, d) {
+        const c = d.car;
+        part(s.state, [c, d.hands, d.flag], (node) => {
+            const words = { over: "The day is over", track: c.part === "out" ? "On its way out" : c.part === "in" ? "Coming in" : "Lap " + c.lap + " of " + c.of, waiting: "Going out next", repair: "Being fixed until " + c.ready, garage: "In the garage" };
+            const line = row(node, { justifyContent: "space-between" });
+            label(line, "Your car: " + words[c.state].toLowerCase(), { fontSize: "1.25rem", fontWeight: "bold", whiteSpace: "nowrap" });
+            if (c.state === "track") label(line, c.tyre, { color: TYRE[c.tyre], fontWeight: "bold", fontSize: "1.25rem" });
+            let more = c.driver;
+            if (c.state === "track") more += ", " + c.focus.toLowerCase() + ". Tyres on lap " + (c.worn + 1) + " of about " + c.life + ".";
+            else if (c.state === "waiting") more += d.flag ? " goes when the red flag is over." : c.ready ? " goes when the car is ready, at " + c.ready + "." : " is getting in.";
+            else if (c.state === "garage" && c.ready) more += " is back. The car is ready at " + c.ready + ".";
+            label(node, more, { color: C.dim, whiteSpace: "normal", marginTop: "0.1rem" });
+            if (c.times && c.times.length) label(node, c.times.join("   "), { fontSize: "0.98rem", whiteSpace: "nowrap", overflow: "hidden", marginTop: "0.2rem", color: C.up });
+        });
+        if (!d.drivers.some((p) => p.id === orders.driver && p.left > 5)) orders.driver = d.drivers.slice().sort((a, b) => (b.left > 5) - (a.left > 5))[0].id;
+        const again = () => { s.orders.f1modKey = ""; paintCar(s, d); };
+        part(s.orders, [c.state, c.power, c.push, c.coming, d.hands, d.halt, d.closed, d.over, d.drivers.map((p) => Math.ceil(p.left / 5)), d.sets, orders], (node) => {
+            const line = (title) => { label(node, title, { color: C.dim, margin: "0.4rem 0 0.15rem 0", fontSize: "0.98rem" }); return row(node, {}); };
+            const pick = (at, text, lit, action, last) => press(at, text, { flex: "1 1 0", minWidth: "0", height: "1.9rem", padding: "0", fontSize: "0.98rem", marginRight: last ? "0" : "0.25rem", overflow: "hidden" }, lit ? LIT : IDLE, action);
+            const levels = (title, options, now, action) => { const at = line(title); options.forEach((o, i) => pick(at, o.name, o.key === now, () => action(o.key), i === options.length - 1)); };
+            if (d.closed) return label(node, d.over ? "All three days are done." : "Everyone goes again tomorrow.", { whiteSpace: "normal", marginTop: "0.4rem" });
+            if (!d.hands) {
+                label(node, "The team is running your car, following your plan.", { whiteSpace: "normal", margin: "0.5rem 0" });
+                press(node, "Take over", { height: "2.4rem", fontWeight: "bold" }, { backgroundColor: C.red, color: C.cream }, () => tellTest({ do: "hands", on: true }));
+            } else if (c.state === "track") {
+                levels("Engine power", d.power, c.power, (key) => tellTest({ do: "set", power: key }));
+                levels("How hard to push", d.push, c.push, (key) => tellTest({ do: "set", push: key }));
+                label(node, "Changes count from the next lap.", { color: C.dim, fontSize: "0.92rem", marginTop: "0.2rem" });
+                if (c.coming) label(node, "Told to come in", { color: C.up, fontWeight: "bold", marginTop: "0.5rem" });
+                else press(node, "Bring it in", { height: "2.4rem", marginTop: "0.5rem", fontWeight: "bold" }, { backgroundColor: C.red, color: C.cream }, () => tellTest({ do: "in" }));
+            } else if (c.state === "waiting") {
+                press(node, "Keep it in the garage", { height: "2.4rem", marginTop: "0.5rem" }, IDLE, () => tellTest({ do: "hold" }));
+            } else {
+                const who = line("Driver, and how long they can still have the car"), hours = (m) => Math.floor(m / 60) + "h" + (m % 60 >= 5 ? " " + Math.floor(m % 60 / 5) * 5 + "m" : "");
+                d.drivers.forEach((p, i) => pick(who, p.name.split(" ").pop() + (d.drivers.length > 1 ? "  " + hours(p.left) : ""), p.id === orders.driver, () => { orders.driver = p.id; again(); }, i === d.drivers.length - 1));
+                const kinds = Object.keys(d.sets), count = (k) => orders.new ? d.sets[k].new : d.sets[k].used;
+                const tyres = line("Tyres, and how many sets are left");
+                kinds.forEach((k) => pick(tyres, k + "  " + count(k), k === orders.tyre, () => { orders.tyre = k; again(); }));
+                pick(tyres, "New", orders.new, () => { orders.new = true; again(); });
+                pick(tyres, "Used", !orders.new, () => { orders.new = false; again(); }, true);
+                const best = orders.new ? d.sets[orders.tyre].life - 2 : d.sets[orders.tyre].best, far = line("Laps");
+                d.lengths.forEach((n, i) => pick(far, String(n), n === orders.laps, () => { orders.laps = n; again(); }, i === d.lengths.length - 1));
+                if (count(orders.tyre) && orders.laps > best) label(node, "These tyres only last " + best + " laps, so it comes in then.", { color: C.down, fontSize: "0.92rem", marginTop: "0.15rem" });
+                levels("Work on", d.focus, orders.focus, (key) => { orders.focus = key; again(); });
+                label(node, "Every lap " + FOR[orders.focus] + ".", { color: C.dim, fontSize: "0.92rem", marginTop: "0.15rem" });
+                levels("Engine power", d.power, orders.power, (key) => { orders.power = key; again(); });
+                levels("How hard to push", d.push, orders.push, (key) => { orders.push = key; again(); });
+                if (count(orders.tyre)) press(node, "Send it out", { height: "2.4rem", marginTop: "0.6rem", fontWeight: "bold" }, { backgroundColor: C.red, color: C.cream }, () => tellTest(Object.assign({ do: "send" }, orders)));
+                else label(node, "No " + (orders.new ? "new" : "used") + " " + orders.tyre + " sets to use", { color: C.down, fontWeight: "bold", height: "2.4rem", marginTop: "0.6rem", alignItems: "center" });
+            }
+            const foot = row(node, { marginTop: "0.5rem" }), small = { height: "1.9rem", fontSize: "0.92rem", flex: "1 1 0", minWidth: "0", padding: "0" };
+            if (d.hands) {
+                press(foot, d.halt ? "Pauses when it's back" : "Doesn't pause", Object.assign({ marginRight: "0.25rem" }, small), IDLE, () => tellTest({ do: "halt", on: !d.halt }));
+                press(foot, "Team runs the car", Object.assign({ marginRight: "0.25rem" }, small), IDLE, () => tellTest({ do: "hands", on: false }));
+            }
+            twice(foot, "Skip to 19:00", "Sure? Press again", small, () => tellTest({ do: "day" }));
+        });
+    }
+
+    setInterval(() => {
+        if (!live || !overlay || tab !== "PRESEASON" || Date.now() - liveAsked < (liveAsking ? 5000 : 700)) return;
+        const was = live;
+        askTest(null, (data) => { if (was === live) paintTest(data); });
+    }, 100);
 
     const lapTime = (ms) => ms ? Math.floor(ms / 60000) + ":" + ("0" + (ms % 60000 / 1000).toFixed(3)).slice(-6) : "No time";
     function testClock(t) {
@@ -480,7 +675,8 @@
         const got = panel(right, true, { marginBottom: "0.7rem" }, "0.8rem 1.1rem");
         label(got, t.result.season + " test: what you got", { fontSize: "1.2rem", fontWeight: "bold", marginBottom: "0.3rem" });
         for (const g of t.result.gains) label(got, g, { whiteSpace: "normal", marginTop: "0.2rem" });
-        if (t.state === "due") label(got, "It goes in when you close the game.", { color: C.up, marginTop: "0.4rem" });
+        if (t.fresh) label(got, t.state === "due" ? "It goes in when you close the game." : "It goes in when you close the game after " + t.dates[1] + ".", { color: C.up, marginTop: "0.4rem", whiteSpace: "normal" });
+        if (t.again) twice(got, "Run the test again", "Sure? This one is lost", { height: "2rem", marginTop: "0.6rem", alignSelf: "flex-start" }, () => tellTest({ do: "again" }));
         const own = t.result.tyres.filter((x) => x.yours)[0];
         if (own) {
             const sets = panel(right, false, { marginBottom: "0.7rem" }, "0.6rem 1.1rem"), kinds = row(sets, {});
@@ -894,7 +1090,7 @@
     function hide() {
         request++;
         if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
-        overlay = null;
+        overlay = live = null;
         closeScene();
         updateButtons();
         pin();

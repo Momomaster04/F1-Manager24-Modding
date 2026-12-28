@@ -602,6 +602,21 @@ main:has(.records) { max-width: 1500px; }
 .test-news { min-height: 22px; margin: 12px 0; font: 600 16px/1.3 var(--head); }
 .red-flag .test-news { background: var(--accent); color: #fff; padding: 4px 12px; margin: 8px 0; }
 .test-tower { min-height: 780px; }
+.live-test { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.live-test .test-clock { font-size: 40px; text-align: left; }
+.test-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.test-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.test-buttons .play { min-width: 92px; }
+.test-track { height: 5px; background: var(--line); margin: 14px 0 0; }
+.test-track i { display: block; height: 100%; width: 0; background: var(--bright); }
+.test-choice { margin: 0 0 10px; }
+.test-choice > span { font-size: 13px; }
+.test-choice > div { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; }
+.live-test .test-choice .btn, .test-foot .btn { padding: 5px 11px; font-size: 14px; }
+.live-test [aria-pressed="true"] { background: var(--deep); border-color: var(--bright); }
+.test-foot { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0; padding-top: 12px; border-top: 1px solid var(--line); }
+.test-times { font: 600 15px/1.4 var(--head); font-variant-numeric: tabular-nums; }
+@media (max-width: 1000px) { .live-test { grid-template-columns: 1fr; } }
 .test-row { display: grid; grid-template-columns: 34px 6px minmax(120px, 1fr) 90px 30px 80px 76px; gap: 12px; align-items: center; height: 32px; margin-bottom: 3px; background: var(--row); opacity: 0.72; }
 .test-row.out { opacity: 1; }
 .test-row.mine { background: var(--deep); opacity: 1; }
