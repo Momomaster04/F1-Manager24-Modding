@@ -94,7 +94,7 @@ def race_result(con: sqlite3.Connection, race_id: int) -> list[dict]:
         "team": teams.get(team, "?"), "colour": colours.get(team, "#888888"), "team_id": team,
         "grid": grid, "gained": grid - pos, "retired": bool(dnf), "points": points,
         "finish": _finish(dnf, laps, time - winner_time, time, winner_laps, pos),
-        "best_lap": lap_time(lap), "fastest_lap": fastest is not None and lap == fastest,
+        "best_lap": lap_time(lap), "fastest_lap": fastest is not None and lap == fastest, "laps": laps, "seconds": time,
     } for pos, driver, first, last, team, grid, laps, time, lap, points, dnf in rows]
 
 

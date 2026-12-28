@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Analysis · FIA Control{% endblock %}
+{% macro rate(n, races) %}{% if n and races %} <small class="muted">{{ (n / races * 100) | round | int }}%</small>{% endif %}{% endmacro %}
+{% macro totals(rows, heading) %}
+<div class="scroll"><table class="sortable">
+  <thead><tr><th>{{ heading }}</th><th class="num">Races</th><th class="num" aria-sort="descending">Points</th><th class="num">Wins</th><th class="num">Podiums</th><th class="num">Poles</th><th class="num">Front rows</th><th class="num">Q3</th><th class="num">Q2</th><th class="num">Fastest laps</th><th class="num">Sprint wins</th><th class="num" title="Driver of the day">Best driver</th><th class="num" title="Retirements">DNF</th></tr></thead>
+  <tbody>{% for r in rows %}
+    <tr class="{{ 'highlight' if r.team_id == data.player_team }}">
+      <td><span class="team"><i style="background: {{ r.colour }}"></i><span class="{{ 'driver' if heading == 'Driver' }}">{{ r.name }}</span></span></td>
+      <td class="num">{{ r.races }}</td><td class="num" data-v="{{ r.points }}"><strong>{{ r.points | int }}</strong></td>
+      {% for key in ('wins', 'podiums', 'poles') %}<td class="num" data-v="{{ r[key] }}">{{ r[key] }}{{ rate(r[key], r.races) if heading == 'Driver' }}</td>{% endfor %}
+      <td class="num">{{ r.front_rows }}</td>
+      {% for key in ('q3', 'q2') %}<td class="num" data-v="{{ r[key] if r.timed else -1 }}">{{ r[key] if r.timed else '–' }}</td>{% endfor %}
+      {% for key in ('fastest_laps', 'sprint_wins', 'best_drivers', 'dnfs') %}<td class="num">{{ r[key] }}</td>{% endfor %}
+    </tr>{% endfor %}
+  </tbody>
+</table></div>
+{% endmacro %}
+{% macro duel(label, score) %}
+{% set all = score[0] + score[1] or 1 %}
+<p class="tug"><strong class="{{ 'ahead' if score[0] > score[1] }}">{{ score[0] }}</strong><span><small>{{ label }}</small><i class="tug-bar"><i style="width: {{ score[0] / all * 100 }}%"></i></i></span><strong class="{{ 'ahead' if score[1] > score[0] }}">{{ score[1] }}</strong></p>
+{% endmacro %}
+{% block content %}
+<h1>Analysis</h1>
+{% if not data.races %}
+<p class="empty">Nothing to analyse until the first race is over.</p>
+{% else %}
+{% with whole = 'Whole career', every = data.everything, keep = {} %}{% include "_season.html" %}{% endwith %}
+<div class="highlights">
+  {% for l in data.leaders %}<section class="card" style="{{ l.colour | shades }}"><p class="muted">{{ l.title }}</p><p class="leader"><b>{{ l.value }}</b><strong>{{ l.names | join(', ') }}</strong></p></section>{% endfor %}
+</div>
+<section class="card">
+  <h2>Drivers</h2>
+  <p class="help">Click a heading to sort. The small percentage is how many of their races it happened in.{% if data.timed < data.races %} Q2 and Q3 are only known for {{ data.timed }} of {{ data.races }} races, because the game deletes qualifying every winter and the panel can only keep what it has seen.{% endif %} The game has no driver of the day{% if data.picked %}, so {{ data.picked }} of these are f1dbeditor's picks and the rest are the panel's own{% else %}, so the panel picks one{% endif %}: places gained, how close to the winner, and a bonus for a win or podium.</p>
+  {{ totals(data.drivers, 'Driver') }}
+</section>
+<section class="card">
+  <h2>Teams</h2>
+  <p class="help">Both cars together, so a team can have two podiums in one race.</p>
+  {{ totals(data.teams, 'Team') }}
+</section>
+<h2 id="teammates">Teammates head to head</h2>
+<div class="pair-grid">
+  {% for p in data.pairs %}
+  <a class="pair" style="{{ p.colour | shades }}" href="{{ url_for('teammates_page', slot=slot, a=p.a.id, b=p.b.id, season='all' if data.everything else data.season) }}">
+    <span class="kicker">{{ p.team }} <span class="muted">· {{ p.races }} race{{ '' if p.races == 1 else 's' }}</span></span>
+    <span class="pair-names"><span class="driver">{{ p.a.name }}</span><span class="driver">{{ p.b.name }}</span></span>
+    {{ duel('Race', p.race) }}{{ duel('Qualifying', p.qualifying) }}
+    <span class="pair-wins">{% for d in (p.a, p.b) %}<span>{{ d.wins }} win{{ '' if d.wins == 1 else 's' }} · {{ d.podiums }} podium{{ '' if d.podiums == 1 else 's' }} · {{ d.poles }} pole{{ '' if d.poles == 1 else 's' }}</span>{% endfor %}</span>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+<script src="{{ url_for('static', filename='sort.js') }}"></script>
+{% endblock %}

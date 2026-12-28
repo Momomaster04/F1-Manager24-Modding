@@ -340,7 +340,7 @@ main:has(.chart) { max-width: 1800px; }
 .chart-tip { position: absolute; top: 8px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; font-size: 12px; pointer-events: none; white-space: nowrap; }
 .tip-title { color: var(--muted); margin-bottom: 4px; }
 .tip-row { display: flex; align-items: center; color: var(--muted); }
-.tip-row strong { color: var(--text); width: 36px; font-variant-numeric: tabular-nums; }
+.tip-row strong { color: var(--text); min-width: 36px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tip-row.named span { color: var(--text); }
 
 /* People */
@@ -455,6 +455,64 @@ progress.wide::-moz-progress-bar { background: var(--bright); }
 .race-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .calendar-save { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 -22px -20px; padding: 12px 22px 14px; background: var(--panel); border-top: 1px solid var(--line); border-radius: 0 0 20px 0; }
 
+/* Two drivers side by side. --a and --b are their colours on this page */
+.duel { position: relative; display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 12px; overflow: hidden; border-radius: 0 0 24px 0; }
+.duel-side { padding: 22px 26px 24px; background: var(--team); color: var(--on-team); }
+.duel-side.a { clip-path: polygon(0 0, 100% 0, calc(100% - 46px) 100%, 0 100%); }
+.duel-side.b { margin-left: -36px; clip-path: polygon(46px 0, 100% 0, 100% 100%, 0 100%); padding-left: 74px; text-align: right; background: linear-gradient(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.16)), var(--team); }
+.duel-name { font: italic 400 clamp(22px, 3.4vw, 44px)/1.05 var(--head); margin: 8px 0 16px; }
+.duel-name b { display: block; }
+.duel-side { min-width: 0; }
+.duel-side label { font: 600 14px/1.3 var(--head); }
+.duel-side select { background: var(--bg); color: var(--text); }
+.duel-vs { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 8px 14px; background: var(--bg); color: var(--text); font: italic 700 26px/1 var(--head); clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%); }
+.pair-picker { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 22px; }
+.pair-picker a { padding: 6px 12px; background: var(--panel); border-left: 5px solid var(--team); font: 600 14px/1.3 var(--head); }
+.pair-picker a:hover { background: var(--deep); }
+.pair-picker a.active { background: var(--team); color: var(--on-team); }
+.duel-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 0 22px; }
+.duel-row { display: grid; grid-template-columns: minmax(0, 1fr) 130px minmax(0, 1fr); align-items: baseline; gap: 5px 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.duel-label { color: var(--muted); font: 600 14px/1.3 var(--head); text-align: center; }
+.duel-value { font: 600 18px/1.2 var(--head); }
+.duel-value small { color: var(--muted); font-size: 13px; font-weight: 400; }
+.duel-value + .duel-label + .duel-value { text-align: right; }
+.duel-value.ahead { font-weight: 700; font-size: 21px; }
+.duel-value:not(.ahead) { color: var(--muted); }
+.duel-bar { height: 7px; background: var(--panel-2); transform: skewX(-24deg); display: flex; }
+.duel-bar.left { grid-column: 1; justify-content: flex-end; } .duel-bar.right { grid-column: 3; }
+.duel-bar > i { background: var(--a); } .duel-bar.right > i { background: var(--b); }
+.duel-verdict { display: flex; justify-content: space-between; gap: 16px; margin: 14px 0 0; }
+.duel-verdict > :first-child { color: var(--muted); font: 600 14px/1.6 var(--head); white-space: nowrap; }
+.duel-verdict > :last-child { text-align: right; }
+.duel-verdict small { color: var(--muted); }
+.sessions button { padding: 7px 18px; border: 0; background: var(--panel-2); color: var(--muted); font: 600 15px/1.3 var(--head); clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); cursor: pointer; }
+.sessions button:hover { color: var(--text); background: var(--line); }
+.sessions button[aria-pressed="true"] { background: var(--team); color: var(--on-team); }
+
+/* Analysis and records */
+.leader { display: flex; align-items: center; gap: 14px; }
+.leader b { font: italic 700 46px/1 var(--head); color: var(--bright); }
+.highlights .leader strong { font-size: 19px; }
+.pair-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 16px; }
+.pair { display: block; padding: 16px 20px; background: var(--panel); border-left: 7px solid var(--team); border-radius: 0 0 18px 0; transition: background 0.15s; }
+.pair:hover { background: var(--deep); }
+.pair-names, .pair-wins { display: flex; justify-content: space-between; gap: 12px; margin: 10px 0; font-size: 16px; }
+.pair-names > :last-child, .pair-wins > :last-child { text-align: right; }
+.pair-wins { margin-bottom: 0; color: var(--muted); font-size: 13px; }
+.tug { display: grid; grid-template-columns: 30px 1fr 30px; align-items: center; gap: 10px; margin: 8px 0; color: var(--muted); }
+.tug strong { font: 600 18px/1 var(--head); } .tug strong.ahead { color: var(--text); font-size: 23px; } .tug strong:last-child { text-align: right; }
+.tug small { display: block; text-align: center; font-size: 12px; line-height: 1.3; }
+.tug-bar { display: block; height: 9px; background: var(--muted); transform: skewX(-24deg); overflow: hidden; }
+.tug-bar i { display: block; height: 100%; background: var(--bright); border-right: 3px solid var(--panel); }
+main:has(.records) { max-width: 1500px; }
+.records td { vertical-align: middle; white-space: nowrap; }
+.record-name { font-size: 17px; }
+.milestones { display: flex; flex-wrap: wrap; gap: 0 14px; padding-left: 19px; color: var(--muted); font-size: 12px; }
+.milestones b { color: var(--text); font-weight: 600; }
+.record { min-width: 170px; }
+.record strong { font-size: 21px; }
+.record .bar { display: block; height: 6px; margin-top: 3px; } .record .bar i { display: block; }
+
 /* Narrow screens */
 @media (max-width: 1700px) {
   .sortable .long { display: none; }
@@ -502,5 +560,10 @@ progress.wide::-moz-progress-bar { background: var(--bright); }
   .race-track { flex-basis: 40%; }
   .race-weather { padding-left: 12px; }
   .race-session { flex-wrap: wrap; }
+  .duel-side { padding: 16px; } .duel-side.a { clip-path: polygon(0 0, 100% 0, calc(100% - 24px) 100%, 0 100%); }
+  .duel-side.b { margin-left: -18px; padding-left: 34px; clip-path: polygon(24px 0, 100% 0, 100% 100%, 0 100%); }
+  .duel-vs { font-size: 16px; }
+  .duel-side select { width: 100%; }
+  .duel-row { grid-template-columns: minmax(0, 1fr) 96px minmax(0, 1fr); }
 }
 

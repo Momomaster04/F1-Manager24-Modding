@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Teammates · FIA Control{% endblock %}
+{% macro num(v, digits=1, plus=false) %}{{ '–' if v is none else ('%+.*f' if plus else '%.*f') % (digits, v) }}{% endmacro %}
+{% macro percent(v) %}{% if v %}<small>{{ (v * 100) | round(1) }}%</small>{% endif %}{% endmacro %}
+{# One line of the comparison. `better` is 'high' or 'low'; the better one gets the full bar. #}
+{% macro versus(label, x, y, better='high', x_text=none, y_text=none, x_note='', y_note='') %}
+{% set known = x is not none and y is not none %}
+{% set first = known and x != y and ((x > y) == (better == 'high')) %}{% set second = known and x != y and not first %}
+{% set most, least = [x or 0, y or 0] | max, [x or 0, y or 0] | min %}
+<div class="duel-row">
+  <span class="duel-value {{ 'ahead' if first }}">{{ x_text if x_text is not none else '–' if x is none else x }} {{ x_note }}</span>
+  <span class="duel-label">{{ label }}</span>
+  <span class="duel-value {{ 'ahead' if second }}">{{ y_text if y_text is not none else '–' if y is none else y }} {{ y_note }}</span>
+  {% for v, side in ((x, 'left'), (y, 'right')) %}<i class="duel-bar {{ side }}"><i style="width: {{ 0 if v is none else ((least / v * 100) if v else 100) if better == 'low' else ([v, 0] | max / most * 100) if most > 0 else 0 }}%"></i></i>{% endfor %}
+</div>
+{% endmacro %}
+{% macro place(v) %}{% if v %}P{{ v.place }}{% else %}–{% endif %}{% endmacro %}
+{% macro where(v) %}{% if v %}<small>{{ v.race }}{% if v.times > 1 %}, {{ v.times }} times{% endif %}</small>{% endif %}{% endmacro %}
+{% macro quicker(gap, races, unit) %}{% if gap is none %}Not known{% else %}<strong>{{ (data.a if gap < 0 else data.b).name }}</strong> by {{ '%.3f' | format(gap | abs) }} s{{ unit }} <small>on average, over {{ races }} race{{ '' if races == 1 else 's' }}</small>{% endif %}{% endmacro %}
+{% block content %}
+<h1>Teammates</h1>
+{% if not data.a %}
+<p class="empty">This compares two drivers, so it needs a finished race first.</p>
+{% else %}
+{% set a, b = data.a, data.b %}
+{% with whole = 'Whole career', every = data.everything, keep = {'a': a.id, 'b': b.id} %}{% include "_season.html" %}{% endwith %}
+<form method="get" action="{{ request.path }}" class="duel" style="--a: {{ a.line }}; --b: {{ b.line }}">
+  <input type="hidden" name="season" value="{{ 'all' if data.everything else data.season }}">
+  {% for key, d in [('a', a), ('b', b)] %}
+  <div class="duel-side {{ key }}" style="{{ d.colour | shades }}">
+    <p class="kicker">{{ d.team }}</p>
+    <p class="duel-name driver">{{ d.name }}</p>
+    <label>{{ 'First driver' if key == 'a' else 'Second driver' }}
+      <select name="{{ key }}" onchange="this.form.submit()">
+        {% for team, drivers in data.drivers | groupby('team') %}<optgroup label="{{ team }}">{% for p in drivers %}<option value="{{ p.id }}" {{ 'selected' if p.id == d.id }}>{{ p.name }}</option>{% endfor %}</optgroup>{% endfor %}
+      </select></label>
+  </div>
+  {% endfor %}
+  <span class="duel-vs" aria-hidden="true">VS</span>
+  <noscript><button class="btn">Compare</button></noscript>
+</form>
+<nav class="pair-picker" aria-label="Teammates">
+  {% for p in data.pairs %}<a href="{{ url_for('teammates_page', slot=slot, a=p.a.id, b=p.b.id, season='all' if data.everything else data.season) }}" style="{{ p.colour | shades }}" class="{{ 'active' if [p.a.id, p.b.id] | sort == [a.id, b.id] | sort }}" title="{{ p.a.name }} and {{ p.b.name }}, {{ p.team }}">{{ p.a.name.split(' ')[1:] | join(' ') or p.a.name }} / {{ p.b.name.split(' ')[1:] | join(' ') or p.b.name }}</a>{% endfor %}
+</nav>
+
+{% if not data.together %}<section class="warning"><p>These two never raced against each other {{ 'in this career' if data.everything else 'in ' ~ data.season }}, so there's no head to head.</p></section>{% endif %}
+<div class="duel-tables" style="--a: {{ a.line }}; --b: {{ b.line }}">
+<section class="card">
+  <h2>Season</h2>
+  {{ versus('Points', a.points | int, b.points | int) }}
+  {{ versus('Points a race', a.points_a_race, b.points_a_race, 'high', num(a.points_a_race), num(b.points_a_race)) }}
+  {{ versus('Wins', a.wins, b.wins, 'high', none, none, percent(a.win_rate), percent(b.win_rate)) }}
+  {{ versus('Podiums', a.podiums, b.podiums, 'high', none, none, percent(a.podium_rate), percent(b.podium_rate)) }}
+  {{ versus('Sprint wins', a.sprint_wins, b.sprint_wins) }}
+  {{ versus('Fastest laps', a.fastest_laps, b.fastest_laps) }}
+  {{ versus('Driver of the day', a.best_drivers, b.best_drivers) }}
+</section>
+<section class="card">
+  <h2>Race</h2>
+  <p class="help">Average place and places gained leave out retirements. Average pace compares lap times over the race, in races both finished.</p>
+  {{ versus('Head to head', data.head.race[0], data.head.race[1]) }}
+  {{ versus('Average finish', a.finish, b.finish, 'low', num(a.finish), num(b.finish)) }}
+  {{ versus('Average start', a.grid, b.grid, 'low', num(a.grid), num(b.grid)) }}
+  {{ versus('Places gained', a.gained, b.gained, 'high', num(a.gained, 1, true), num(b.gained, 1, true)) }}
+  {{ versus('Best race', a.best_race.place if a.best_race, b.best_race.place if b.best_race, 'low', place(a.best_race), place(b.best_race), where(a.best_race), where(b.best_race)) }}
+  {{ versus('Retirements', a.dnfs, b.dnfs, 'low') }}
+  <p class="duel-verdict"><span>Average pace</span> <span>{{ quicker(data.pace, data.pace_races, ' a lap') }}</span></p>
+</section>
+<section class="card">
+  <h2>Qualifying</h2>
+  <p class="help">The time difference is from the last part of qualifying they both set a time in.{% if data.untimed %} The game deletes qualifying every winter, and nobody kept it for {{ data.untimed }} of these races, so starting places are used there. Q2, Q3 and times leave those races out.{% endif %}</p>
+  {{ versus('Head to head', data.head.qualifying[0], data.head.qualifying[1]) }}
+  {{ versus('Average place', a.qualifying, b.qualifying, 'low', num(a.qualifying), num(b.qualifying)) }}
+  {{ versus('Best qualifying', a.best_qualifying.place if a.best_qualifying, b.best_qualifying.place if b.best_qualifying, 'low', place(a.best_qualifying), place(b.best_qualifying), where(a.best_qualifying), where(b.best_qualifying)) }}
+  {{ versus('Poles', a.poles, b.poles) }}
+  {{ versus('Front rows', a.front_rows, b.front_rows) }}
+  {{ versus('Q3 appearances', a.q3 if a.timed else none, b.q3 if b.timed else none) }}
+  {{ versus('Q2 appearances', a.q2 if a.timed else none, b.q2 if b.timed else none) }}
+  <p class="duel-verdict"><span>Average lap</span> <span>{{ quicker(data.lap, data.lap_races, '') }}</span></p>
+</section>
+</div>
+
+<section class="card" id="graphs">
+  <div class="race-head"><h2>Race by race</h2>
+    <div class="sessions" role="group" aria-label="Graph">{% for g in data.graphs %}<button type="button" data-graph="{{ g.key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ g.name }}</button>{% endfor %}</div></div>
+  {% for g in data.graphs %}
+  <div data-graph-of="{{ g.key }}" {{ 'hidden' if not loop.first }}>
+    <p class="muted">{{ g.text }}</p>
+    {% if g.chart %}<div class="chart" data-source="graph-{{ g.key }}" data-label="{{ g.name }} of {{ a.name }} and {{ b.name }}"></div>
+    <script type="application/json" id="graph-{{ g.key }}">{{ g.chart | tojson }}</script>
+    {% else %}<p class="empty">Not known: the game had deleted qualifying for these races before the panel saw them.</p>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+<script src="{{ url_for('static', filename='charts.js') }}"></script>
+<script>
+// Show one graph at a time. Each one is drawn when it's first shown.
+document.querySelectorAll("[data-graph]").forEach(button => button.addEventListener("click", () => {
+  document.querySelectorAll("[data-graph]").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+  document.querySelectorAll("[data-graph-of]").forEach(box => { box.hidden = box.dataset.graphOf !== button.dataset.graph; });
+}));
+</script>
+{% endif %}
+{% endblock %}

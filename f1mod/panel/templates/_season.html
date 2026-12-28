@@ -1,0 +1,5 @@
+{# The season picker of the statistics pages. `whole` offers every season together, `keep` is what the rest of the page has chosen. #}
+<nav class="sessions" aria-label="Season">
+  {% if whole %}<a href="{{ url_for(request.endpoint, slot=slot, season='all', **keep) }}" class="{{ 'active' if every }}">{{ whole }}</a>{% endif %}
+  {% for y in data.seasons %}<a href="{{ url_for(request.endpoint, slot=slot, season=y, **keep) }}" class="{{ 'active' if y == data.season }}">{{ y }}</a>{% endfor %}
+</nav>

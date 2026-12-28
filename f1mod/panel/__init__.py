@@ -13,6 +13,7 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, url
 from .. import carrules, cars, changelog, contracts, development, edits, facilities, future, ingame, people, programme, projects, queries, report, rnd, schedule, sponsors, supply, teams, transfers
 from .. import history as career
 from .. import home
+from .. import stats
 from .. import results as race_results
 from ..archive import Archive
 from ..diff import diff_databases
@@ -639,8 +640,30 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         def view(con):
             shelf = archive.shelf(slot) if archive else None
             kept = {s: d["history"] for s, d in shelf.seasons().items()} if shelf else {}
-            return {**career.career_history(con, season, kept), "saved_from": shelf.start() if shelf else None}
+            data = career.career_history(con, season, kept)
+            extras = stats.season_extras(con, data["chosen"]["season"], shelf) if data["chosen"] and data["chosen"]["complete"] else None
+            return {**data, "extras": extras, "saved_from": shelf.start() if shelf else None}
         return page("history.html", slot, view)
+
+    def chosen_season():
+        """(season, whether it's every season) from the address."""
+        return request.args.get("season", type=int), request.args.get("season") == "all"
+
+    @app.route("/s/<slot>/teammates")
+    def teammates_page(slot):
+        a, b = request.args.get("a", type=int), request.args.get("b", type=int)
+        season, everything = chosen_season()
+        return page("teammates.html", slot, lambda con: stats.compare(con, a, b, season, everything, archive.shelf(slot) if archive else None))
+
+    @app.route("/s/<slot>/analysis")
+    def analysis_page(slot):
+        season, everything = chosen_season()
+        return page("analysis.html", slot, lambda con: stats.analysis(con, season, everything, archive.shelf(slot) if archive else None))
+
+    @app.route("/s/<slot>/records")
+    def records_page(slot):
+        by, teams = request.args.get("by", "wins"), request.args.get("who") == "teams"
+        return page("records.html", slot, lambda con: stats.records(con, by, chosen_season()[0], teams, archive.shelf(slot) if archive else None), records=stats.RECORDS)
 
     @app.route("/s/<slot>/rnd")
     def rnd_page(slot):

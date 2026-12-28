@@ -1129,14 +1129,15 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(season["teams"][0]["engine"], "–")       # no supplier recorded that year
 
     def test_records_add_before_and_since(self):
-        drivers = {d["name"]: d for d in self.data["drivers"]}
-        self.assertEqual(self.data["drivers"][0]["name"], "Nyck de Vries")  # a title beats more wins
-        self.assertEqual((drivers["Sergio Perez"]["wins"], drivers["Sergio Perez"]["fastest_laps"]), ((9, 3), (11, 0)))
-        self.assertEqual(drivers["Nyck de Vries"]["wins"], (1, 1))  # his F2 wins aren't mixed in
-        self.assertEqual({n: d["racing"] for n, d in drivers.items()}, {"Nyck de Vries": True, "Sergio Perez": False})
-        williams = self.data["teams"][0]
-        self.assertEqual((williams["name"], williams["titles"], williams["wins"]), ("Williams", (10, 1), (116, 2)))
-        self.assertEqual(len(self.data["teams"]), 4)  # teams without records are still listed
+        from f1mod import stats
+        found = stats.records(self.con, by="titles")["rows"]
+        drivers = {d["name"]: d for d in found}
+        self.assertEqual(found[0]["name"], "Nyck de Vries")
+        self.assertEqual((drivers["Sergio Perez"]["wins"], drivers["Sergio Perez"]["fastest_laps"]), (9, 11))
+        self.assertEqual(drivers["Nyck de Vries"]["wins"], 1)  # his F2 wins aren't mixed in
+        teams = stats.records(self.con, by="titles", teams=True)["rows"]
+        self.assertEqual((teams[0]["name"], teams[0]["titles"], teams[0]["wins"]), ("Williams", 10, 116))
+        self.assertEqual(len(teams), 4)  # teams without records are still listed
 
     def test_page(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1145,6 +1146,8 @@ class HistoryTests(unittest.TestCase):
             page = client.get("/s/save12/history").get_data(as_text=True)  # a first season: nothing finished yet
             self.assertIn("no finished seasons yet", page)
             self.assertIn("All-time records", page)
+            for page in ("records", "records?by=titles&who=teams", "records?season=2025", "analysis", "analysis?season=all", "teammates", "teammates?a=nonsense&season=1"):
+                self.assertEqual(client.get(f"/s/save12/{page}").status_code, 200, page)
             self.assertEqual(client.get("/s/save12/history?season=nonsense").status_code, 200)
 
 

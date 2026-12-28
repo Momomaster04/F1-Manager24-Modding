@@ -34,6 +34,14 @@
   // Gaps are shown with a proper minus sign, and a rounded -0.0 as plain 0.0
   function scoreText(v) { return (Math.abs(v) < 0.05 ? 0 : v).toFixed(1).replace("-", "\u2212"); }
 
+  // A chart can say what its numbers are: places (P1 at the top), points or seconds. Plain scores otherwise
+  function shown(data, v, exact) {
+    if (data.unit === "place") return "P" + (Number.isInteger(v) ? v : v.toFixed(1));
+    if (data.unit === "points") return String(v);
+    if (data.unit === "seconds") return exact ? v.toFixed(3) + " s" : +v.toFixed(2) + " s";
+    return exact ? scoreText(v) : String(+v.toFixed(2)).replace("-", "\u2212");
+  }
+
   function niceStep(span) {
     const raw = span / 8, power = Math.pow(10, Math.floor(Math.log10(raw)));
     return [1, 2, 5, 10].map(m => m * power).find(s => s >= raw);
@@ -41,7 +49,7 @@
 
   function xTicks(data) {
     if (data.kind === "runs") {
-      const every = Math.ceil(data.labels.length / 7);
+      const every = Math.ceil(data.labels.length / (data.short ? 12 : 7));
       return data.labels.map((label, i) => ({ at: i, label })).filter(t => t.at % every === 0);
     }
     const ticks = [], d = dayDate(data.from);
@@ -63,22 +71,23 @@
     const narrow = width < 560;
     const right = narrow ? 16 : 235;
     // Most of the window, so small gaps between teams are easy to see
-    const HEIGHT = narrow ? 420 : Math.round(Math.min(800, Math.max(480, window.innerHeight * 0.78)));
+    const HEIGHT = data.short ? 420 : narrow ? 420 : Math.round(Math.min(800, Math.max(480, window.innerHeight * 0.78)));
     const values = data.series.flatMap(s => s.points.map(p => p[1]));
     let lo = Math.min(...values), hi = Math.max(...values);
     if (hi - lo < 1) { lo -= 1; hi += 1; }
-    const step = niceStep(hi - lo);
+    const step = data.unit === "place" || data.unit === "points" ? Math.max(1, niceStep(hi - lo)) : niceStep(hi - lo);
     // Fit the scale to the lines instead of rounding it out to the next step, which wastes height
     const pad = (hi - lo) * 0.03;
     lo -= pad;
     hi += pad;
     const X = x => LEFT + (x - data.from) / ((data.to - data.from) || 1) * (width - LEFT - right);
-    const Y = y => TOP + (hi - y) / (hi - lo) * (HEIGHT - TOP - BOTTOM);
+    // Where a lower number is better, it goes at the top
+    const Y = y => TOP + (data.low ? y - lo : hi - y) / (hi - lo) * (HEIGHT - TOP - BOTTOM);
 
     const root = svg("svg", { width, height: HEIGHT, role: "img", tabindex: 0, "aria-label": box.dataset.label }, box);
     for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
       svg("line", { x1: LEFT, x2: width - right, y1: Y(v), y2: Y(v), class: "grid" }, root);
-      svg("text", { x: LEFT - 8, y: Y(v) + 4, "text-anchor": "end", class: "tick" }, root).textContent = String(+v.toFixed(2)).replace("-", "\u2212");
+      svg("text", { x: LEFT - 8, y: Y(v) + 4, "text-anchor": "end", class: "tick" }, root).textContent = shown(data, +v.toFixed(6));
     }
     for (const t of xTicks(data)) {
       svg("text", { x: X(t.at), y: HEIGHT - 8, "text-anchor": "middle", class: "tick" }, root).textContent = t.label;
@@ -115,7 +124,7 @@
         const x = width - right;
         svg("path", { d: `M${x + 2},${e.at}L${x + 14},${e.y}H${x + 20}`, stroke: e.s.colour, class: "leader" }, root);
         svg("text", { x: x + 25, y: e.y + 4, class: e.s.main ? "end-label main" : "end-label" }, root).textContent =
-          (e.s.name.length > 19 ? e.s.name.slice(0, 18).trim() + "…" : e.s.name) + " " + scoreText(e.value);
+          (e.s.name.length > 19 ? e.s.name.slice(0, 18).trim() + "…" : e.s.name) + " " + shown(data, +e.value.toFixed(2));
       }
     }
 
@@ -134,12 +143,12 @@
       cross.setAttribute("x2", X(x));
       cross.setAttribute("visibility", "visible");
       tip.textContent = "";
-      html("div", "tip-title", data.kind === "runs" ? data.labels[x] + ", " + data.notes[x] : dateText(x), tip);
-      data.series.map(s => ({ s, v: valueAt(s.points, x) })).filter(r => r.v !== null).sort((a, b) => b.v - a.v)
+      html("div", "tip-title", data.short ? data.notes[x] : data.kind === "runs" ? data.labels[x] + ", " + data.notes[x] : dateText(x), tip);
+      data.series.map(s => ({ s, v: data.short ? (s.points.find(p => p[0] === x) || [])[1] ?? null : valueAt(s.points, x) })).filter(r => r.v !== null).sort((a, b) => data.low ? a.v - b.v : b.v - a.v)
         .forEach(({ s, v }) => {
           const row = html("div", s.main ? "tip-row named" : "tip-row", undefined, tip);
           html("i", "key", undefined, row).style.background = s.colour;
-          html("strong", "", scoreText(v), row);
+          html("strong", "", data.unit ? shown(data, v, true) : scoreText(v), row);
           html("span", "", s.name, row);
         });
       tip.hidden = false;

@@ -1,8 +1,7 @@
-"""Read-only history: past champions, final standings and all-time records.
+"""Read-only history: past champions and final standings.
 
 The game only keeps the standings of the last five seasons (the current one and four before it)
-and drops the oldest each year. All-time records are kept separately, in one table for before
-the career began and one for since.
+and drops the oldest each year.
 """
 from __future__ import annotations
 
@@ -65,57 +64,6 @@ def final_standings(con: sqlite3.Connection, season: int) -> dict:
             "you": next((t for t in constructors if t["team_id"] == mine), None)}
 
 
-# Record shown: (column in the driver tables, column in the team tables)
-RECORDS = {
-    "titles": ("TotalChampionshipWins", "TotalConstructorChampionshipWins"),
-    "wins": ("TotalWins", "TotalDriverWins"),
-    "podiums": ("TotalPodiums", "TotalDriverPodiums"),
-    "poles": ("TotalPoles", "TotalDriverPoles"),
-    "fastest_laps": ("TotalFastestLaps", "TotalDriverFastestLaps"),
-}
-
-
-def _records(con: sqlite3.Connection, table: str, id_column: str, which: int, where: str = "") -> dict[int, dict]:
-    """{id: {record: (total, since the career began)}} from a pair of Before/Since tables."""
-    columns = ", ".join(c[which] for c in RECORDS.values())
-    out: dict[int, dict] = {}
-    for period in ("BeforeGameStart", "SinceGameStart"):
-        for row_id, *values in con.execute(f"SELECT {id_column}, {columns} FROM {table}{period} {where}"):
-            row = out.setdefault(row_id, {name: (0, 0) for name in RECORDS})
-            for name, value in zip(RECORDS, values):
-                total, since = row[name]
-                row[name] = (total + (value or 0), since + ((value or 0) if period == "SinceGameStart" else 0))
-    return out
-
-
-def _best_first(rows: list[dict]) -> list[dict]:
-    return sorted(rows, key=lambda r: [-r[k][0] for k in ("titles", "wins", "podiums", "poles")] + [r["name"]])
-
-
-def driver_records(con: sqlite3.Connection) -> list[dict]:
-    """All-time F1 records of every driver in the save with a podium, or with a race seat now."""
-    names = {s: f"{_person_name(f)} {_person_name(l)}" for s, f, l in con.execute(
-        "SELECT StaffID, FirstName, LastName FROM Staff_BasicData")}
-    # Seats come from contracts, not standings: before a season starts the standings are incomplete.
-    # Staff type 0 is a driver, contract type 0 a current contract, and seats 1 and 2 are the race seats.
-    racing = {d for (d,) in con.execute(
-        "SELECT c.StaffID FROM Staff_Contracts c JOIN Staff_GameData g ON g.StaffID = c.StaffID "
-        "JOIN Teams t ON t.TeamID = c.TeamID "
-        "WHERE g.StaffType = 0 AND c.ContractType = 0 AND c.PosInTeam IN (1, 2) AND t.Formula = ?", (F1,))}
-    records = _records(con, "Staff_Driver_RaceRecord", "StaffID", 0, f"WHERE Formula = {F1}")
-    return _best_first([{"name": names[d], "racing": d in racing, **r} for d, r in records.items()
-                        if d in names and (d in racing or r["podiums"][0] or r["titles"][0])])
-
-
-def team_records(con: sqlite3.Connection) -> list[dict]:
-    """All-time records of the current F1 teams."""
-    names, colours = team_names(con), team_colours(con)
-    records = _records(con, "Teams_RaceRecord", "TeamID", 1)
-    return _best_first([{"name": names[t], "team": names[t], "team_id": t, "colour": colours.get(t, "#888888"),
-                         **records.get(t, {name: (0, 0) for name in RECORDS})}
-                        for (t,) in con.execute("SELECT TeamID FROM Teams WHERE Formula = 1")])
-
-
 def career_history(con: sqlite3.Connection, season: int | None = None, kept: dict[int, dict] | None = None) -> dict:
     """Everything on the History page. `season` picks the standings shown (the latest one by default).
 
@@ -126,6 +74,4 @@ def career_history(con: sqlite3.Connection, season: int | None = None, kept: dic
     found.update({s: final_standings(con, s) for s in past_seasons(con)})
     seasons = [found[s] for s in sorted(found, reverse=True)]
     chosen = next((s for s in seasons if s["season"] == season), seasons[0] if seasons else None)
-    return {"seasons": seasons, "chosen": chosen, "drivers": driver_records(con), "teams": team_records(con),
-            "player_team": con.execute("SELECT TeamID FROM Player").fetchone()[0],
-            "career_start": career_start(con)}
+    return {"seasons": seasons, "chosen": chosen}

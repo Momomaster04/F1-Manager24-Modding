@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Records · FIA Control{% endblock %}
+{% macro rate(key, v) %}{% if v is none %}–{% elif key == 'points' %}{{ '%.1f' % v }}{% elif key == 'podiums' and data.teams %}{{ '%.2f' % v }}{% else %}{{ '%.1f' % (v * 100) }}%{% endif %}{% endmacro %}
+{% block content %}
+{% set name, rate_name = records[data.by] %}
+{% if data.teams and data.by == 'podiums' %}{% set rate_name = 'Podiums a race' %}{% endif %}
+{% set who = 'teams' if data.teams else 'drivers' %}
+<h1>Records</h1>
+{% with whole = 'All time', every = not data.season, keep = {'by': data.by, 'who': who} %}{% include "_season.html" %}{% endwith %}
+<nav class="sessions" aria-label="Who">
+  {% for key, text in [('drivers', 'Drivers'), ('teams', 'Teams')] %}<a href="{{ url_for('records_page', slot=slot, who=key, by=data.by, season=data.season or 'all') }}" class="{{ 'active' if key == who }}">{{ text }}</a>{% endfor %}
+</nav>
+<nav class="sessions" aria-label="Record">
+  {% for key, (text, _) in records.items() if key != 'titles' or not data.season %}<a href="{{ url_for('records_page', slot=slot, who=who, by=key, season=data.season or 'all') }}" class="{{ 'active' if key == data.by }}">{{ text }}</a>{% endfor %}
+</nav>
+<section class="card">
+  <h2>{{ name }} <span class="muted">· {{ data.season or 'all time' }}</span></h2>
+  <p class="help">{% if not data.season %}Totals from before {{ data.career_start }} are the game's own starting numbers, which miss parts of 2023, so they can differ a little from real life. {% if data.by == 'best_drivers' %}Driver of the day is only known since {{ data.career_start }}. {% endif %}{% endif %}First race, first win, first podium and last win are always for the whole career. A date is left out if the game doesn't know it.</p>
+  {% if data.rows %}
+  <div class="scroll"><table class="tower records">
+    <thead><tr><th></th><th>{{ 'Team' if data.teams else 'Driver' }}</th><th>{{ name }}</th>{% if rate_name %}<th class="num">{{ rate_name }}</th>{% endif %}
+      {% for key, text in [('races', 'Races'), ('wins', 'Wins'), ('podiums', 'Podiums'), ('poles', 'Poles'), ('fastest_laps', 'Fastest laps'), ('sprint_wins', 'Sprint wins'), ('points', 'Points')] if key != data.by %}<th class="num">{{ text }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for r in data.rows %}
+      <tr class="{{ 'highlight' if r.team_id and r.team_id == data.player_team }}" style="{{ (r.colour or '#888888') | shades }}">
+        <td>{{ r.place }}</td>
+        <td><span class="team"><i style="background: {{ r.colour or 'var(--line)' }}"></i><span class="record-name {{ 'driver' if not data.teams }}">{{ r.name }}</span></span>
+          {% if r.milestones %}<span class="milestones">{% for m in r.milestones %}<span>{{ m.label }} <b>{{ m.text }}</b></span>{% endfor %}</span>{% endif %}</td>
+        <td class="record"><strong>{{ '{:,}'.format(r[data.by] | int) }}</strong><span class="bar"><i style="width: {{ r[data.by] / data.top * 100 }}%"></i></span></td>
+        {% if rate_name %}<td class="num">{{ rate(data.by, r.rates[data.by]) }}</td>{% endif %}
+        {% for key in ('races', 'wins', 'podiums', 'poles', 'fastest_laps', 'sprint_wins', 'points') if key != data.by %}<td class="num">{{ '{:,}'.format(r[key] | int) }}{% if key in ('wins', 'podiums', 'poles') and r[key] and not (data.teams and key == 'podiums') %}<small class="muted"> {{ rate(key, r.rates[key]) }}</small>{% endif %}</td>{% endfor %}
+      </tr>{% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="empty">No races yet.</p>{% endif %}
+</section>
+{% endblock %}

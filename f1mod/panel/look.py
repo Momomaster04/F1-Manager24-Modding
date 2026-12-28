@@ -8,7 +8,8 @@ ON_COLOUR = 3.2  # white is kept on a team's colour down to this: it's only used
 # (name, first page, every page in it). The first page is where the tab goes
 TABS = (
     ("Home", (("save_home", "Home"),)),
-    ("Season", (("results_page", "Results"), ("calendar_page", "Calendar"), ("report_page", "Report"), ("history_page", "History"))),
+    ("Season", (("results_page", "Results"), ("calendar_page", "Calendar"), ("teammates_page", "Teammates"), ("analysis_page", "Analysis"),
+                ("records_page", "Records"), ("history_page", "History"), ("report_page", "Engine report"))),
     ("Teams", (("teams_page", "Teams"), ("people_page", "People"), ("rnd_page", "R&D"))),
     ("Engines", (("engines", "Engines"), ("development_page", "Development"), ("programme_page", "Your engine"), ("suppliers", "Suppliers"))),
     ("Rules", (("regulations", "Regulations"), ("money", "Money"))),
