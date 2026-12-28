@@ -29,7 +29,7 @@ from __future__ import annotations
 import random
 import sqlite3
 
-from . import carrules, contracts, development, future, lineup, movers, programme, report, rules, schedule, supply, workshop
+from . import carrules, contracts, development, future, lineup, movers, preseason, programme, report, rules, schedule, supply, workshop
 from .development import DEV_STATS, DURABILITY_STATS, FULL_GAIN_BELOW, MAX_GAIN_PER_RUN, PERFORMANCE_STATS, _has_table, _setting, _stat, _to_shown, builders, ensure_tables, get_traits, makers
 from .edits import SCORE_LIMIT, STAT_NAMES, _check, _money, match_editor, score_per_point
 from .queries import game_date, team_names
@@ -96,6 +96,7 @@ DEAL, LEAVE = "deal", "leave"  # with the team's engine supplier, see contracts.
 SUPPLY, MOVE = "supply", "move"  # selling their engine (supply.py), and the FIA's say in who may join (movers.py)
 CARS, BALLOT = "cars", "ballot"  # next season's car rules and what the teams vote on, see carrules.py
 CALENDAR = "calendar"  # the order of the races, see schedule.py
+TEST = "test"  # who drives in the preseason test and what for, see preseason.py
 FUTURE = "future"  # what happens with their own engine next season, see future.py
 
 
@@ -468,7 +469,7 @@ def _name(project: dict) -> str:
 
 def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[str], list[str]]:
     """Carry out what the player chose, in order. Returns (what was done, what couldn't be and why)."""
-    if any(c["kind"] not in (PRICES, NAME, DEAL, LEAVE, CARS, BALLOT, CALENDAR) for c in choices):
+    if any(c["kind"] not in (PRICES, NAME, DEAL, LEAVE, CARS, BALLOT, CALENDAR, TEST) for c in choices):
         turn_on(con, min([c.get("day", _today(con)) for c in choices] + [_today(con)]))
     mine, done, problems, bill = player_maker(con), [], [], 0
     for c in sorted(choices, key=lambda c: c["kind"] != PRICES):  # new prices count for everything else that was waiting
@@ -533,6 +534,8 @@ def apply_choices(con: sqlite3.Connection, choices: list[dict]) -> tuple[list[st
                 done += [line for g in carrules.carry_out(con) for line in g["changes"]]
             elif c["kind"] == CALENDAR:
                 done += schedule.choose(con, c["season"], c["order"], c.get("sprints"), {(t, i): (k, d) for t, i, k, d in c.get("weather") or ()})
+            elif c["kind"] == TEST:
+                done += preseason.choose(con, c["season"], c["days"], day)
             elif c["kind"] == LEAVE:
                 left, owed = contracts.leave(con, c["season"])
                 done += left + programme.pay(con, owed, "Leaving your supplier")
@@ -607,6 +610,8 @@ def describe(con: sqlite3.Connection, choice: dict) -> str:
         return f"{choice['season']} vote: " + (" or ".join(carrules.NAMES.get(g, str(g)) for g in choice["pair"]) if choice["pair"] else "the game decides")
     if choice["kind"] == CALENDAR:
         return f"{choice['season']} calendar" + (": left to the game" if choice["order"] is None else "")
+    if choice["kind"] == TEST:
+        return f"{choice['season']} preseason test plan"
     if choice["kind"] == FUTURE:
         text = future.describe(choice["what"], choice.get("partner"), choice.get("supplier"), choice.get("years"))
         return f"{choice['season']}: {text}"
@@ -677,6 +682,8 @@ def read_choice(con: sqlite3.Connection, raw: dict, seed: int) -> dict:
         if choice["pair"] is not None and not (isinstance(choice["pair"], list) and len(choice["pair"]) == 2 and all(type(g) is int and g in carrules.groups(con) for g in choice["pair"])):
             raise ValueError("a vote needs two of the game's own changes")
         _check_rows(choice["losses"], 4)
+    elif kind == TEST:
+        choice = {"season": whole("season"), "days": preseason.read_days(con, raw.get("days"))}
     elif kind == FUTURE:
         choice = {"what": raw.get("what"), "partner": raw.get("partner"), "supplier": raw.get("supplier"), "years": raw.get("years"), "season": future.season_for(con)}
         if choice["what"] not in (future.KEEP, future.PARTNER, future.ALONE, future.CUSTOMER, future.RETURN) or choice["years"] not in (None, *contracts.YEARS):

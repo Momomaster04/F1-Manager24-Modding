@@ -53,7 +53,7 @@
 <h2>Take control</h2>
 <nav class="shortcuts" aria-label="Shortcuts">
   {% for endpoint, picture, title, text in [
-    ('calendar_page', 'calendar', 'Calendar', 'Race order, sprints and weather'), ('regulations', 'rules', 'Regulations', "Next season's car rules and the vote"),
+    ('calendar_page', 'calendar', 'Calendar', 'Race order, sprints and weather'), ('preseason_page', 'flag', 'Preseason', 'Three days of testing before race 1'), ('regulations', 'rules', 'Regulations', "Next season's car rules and the vote"),
     ('people_page', 'people', 'People', 'Drivers, staff and contracts'), ('programme_page', 'engine', 'Your engine', 'Build one, name it, sell it'),
     ('cars_page', 'flag', 'Cars', 'Edit any car or balance the grid'), ('rnd_page', 'chart', 'R&D', 'How every team has developed')] %}
   <a href="{{ url_for(endpoint, slot=slot) }}">{{ icon(picture) }}<span><strong>{{ title }}</strong>{{ text }}</span></a>

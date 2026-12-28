@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Preseason · FIA Control{% endblock %}
+{% macro team(r) %}<span class="team"><i style="background: {{ r.colour }}"></i>{{ r.name }}</span>{% endmacro %}
+{% macro times(rows) %}
+<div class="scroll"><table class="tower">
+  <thead><tr><th></th><th>Driver</th><th>Team</th><th>Best lap</th><th>Gap</th><th>Tyre</th><th>Laps</th></tr></thead>
+  <tbody>{% for r in rows %}<tr class="{{ 'highlight' if r.yours }}"><td>{{ loop.index }}</td><td class="driver">{{ r.driver }}</td><td>{{ team(r) }}</td><td><strong>{{ r.time }}</strong></td><td>{{ r.gap }}</td><td>{{ r.tyre }}</td><td>{{ r.laps }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endmacro %}
+{% block content %}
+<h1>Preseason</h1>
+<p class="muted">Three days of eight hours before the first race, one car per team.{% if test.dates %} The {{ test.season }} test runs from {{ test.dates[0] }} to {{ test.dates[1] }}.{% endif %}</p>
+{% for p in problems %}<section class="warning"><p>{{ p }}</p></section>{% endfor %}
+
+{% if test.state == "plan" and test.drivers %}
+<section class="card">
+  <h2>Your plan</h2>
+  {% if waiting %}<p><strong>Waiting: it goes in when you close the game.</strong></p>{% elif not test.chosen %}<p>This is what happens if you leave it alone.</p>{% endif %}
+  <p class="help">Pick one driver for the morning and one for the afternoon. The same driver twice is a full day. Long runs teach your team about the parts on the car now. Fast laps teach it for your next parts. Reliability makes your engine last longer, and helps every team that uses it.</p>
+  <form method="post"><input type="hidden" name="token" value="{{ token }}">
+    <div class="test-days">
+      {% for d in test.days %}{% set day = loop.index0 %}
+      <fieldset class="test-day"><legend>Day {{ loop.index }}</legend>
+        {% for half in ("Morning", "Afternoon") %}
+        <label>{{ half }}<select name="driver_{{ day }}_{{ loop.index0 }}">{% for p in test.drivers %}<option value="{{ p.id }}" {{ 'selected' if p.id == d.drivers[0 if half == "Morning" else 1] }}>{{ p.name }}{{ " (reserve)" if p.role == "Reserve" }}</option>{% endfor %}</select></label>
+        {% endfor %}
+        <label>Work on<select name="focus_{{ day }}">{% for f in test.focus %}<option value="{{ f.key }}" {{ 'selected' if f.key == d.focus }}>{{ f.name }}: {{ f.about | lower }}</option>{% endfor %}</select></label>
+      </fieldset>{% endfor %}
+    </div>
+    <button class="btn primary">Save the plan</button>
+  </form>
+</section>
+{% elif test.state == "running" %}
+<section class="card"><h2>The test is on</h2><p>The results are here once day 3 is over and the game has saved.</p></section>
+{% elif test.state == "none" and not test.result %}
+<section class="card"><p>No test was recorded this season. The next one comes before the first race of {{ test.season + 1 }}, and you can plan it here from January.</p></section>
+{% endif %}
+
+{% if test.result %}{% set r = test.result %}
+{% if test.seasons | length > 1 %}<nav class="toolbar" aria-label="Season">{% for s in test.seasons %}<a class="btn {{ 'primary' if s == r.season }}" href="{{ url_for('preseason_page', slot=slot, season=s) }}">{{ s }}</a>{% endfor %}</nav>{% endif %}
+<section class="card" id="live">
+  <h2>{{ r.season }} live timing</h2>
+  <div class="test-controls">
+    <button type="button" class="btn primary" data-play>Watch</button>
+    {% for d in r.days %}<button type="button" class="btn" data-day="{{ loop.index0 }}">Day {{ loop.index }}</button>{% endfor %}
+    <input type="range" min="0" max="28800" value="0" step="30" aria-label="Time of day" data-time>
+    <strong class="test-clock" data-clock>10:00</strong>
+    <button type="button" class="btn" data-end>Skip to the end</button>
+  </div>
+  <p class="test-news" data-news aria-live="polite">&nbsp;</p>
+  <div class="test-tower" data-tower></div>
+</section>
+<div class="two-col">
+  <section class="card"><h2>What you got</h2>
+    <ul>{% for g in r.gains %}<li>{{ g }}</li>{% endfor %}</ul>
+    {% if test.state == "due" and r.season == test.season %}<p><strong>It goes in when you close the game.</strong></p>{% endif %}
+    <h3>Your days</h3><ol>{% for d in r.plan %}<li>{{ d.focus }}: {{ d.drivers | join(", then ") }}{{ " all day" if d.drivers | length == 1 }}</li>{% endfor %}</ol>
+  </section>
+  <section class="card"><h2>Race pace</h2>
+    <p class="help">From runs of eight laps or more, as if they were all on medium tyres. Teams hide how fast they are by carrying extra fuel, so take it as a hint and not a promise.</p>
+    <table class="tower"><tbody>{% for x in r.long %}<tr class="{{ 'highlight' if x.yours }}"><td>{{ loop.index }}</td><td>{{ team(x) }}</td><td>{{ "Quickest" if loop.first else "+%.2fs a lap" | format(x.gap) }}</td></tr>{% endfor %}</tbody></table>
+  </section>
+</div>
+<section class="card"><h2>All three days</h2>{{ times(r.table) }}</section>
+{% for d in r.days %}
+<section class="card"><h2>Day {{ loop.index }} <span class="muted">{{ d.date }}</span></h2>
+  {{ times(d.table) }}
+  {% if d.stops %}<h3>Problems</h3><ul>{% for s in d.stops %}<li>{{ s.at }} {{ s.name }}, {{ s.driver }}: {{ s.what | lower }}, {{ s.lost }} minutes lost</li>{% endfor %}</ul>{% endif %}
+</section>{% endfor %}
+<section class="card"><h2>Laps</h2><div class="scroll"><table class="tower">
+  <thead><tr><th></th><th>Team</th>{% for d in r.days %}<th>Day {{ loop.index }}</th>{% endfor %}<th>Total</th></tr></thead>
+  <tbody>{% for x in r.laps %}<tr class="{{ 'highlight' if x.yours }}"><td>{{ loop.index }}</td><td>{{ team(x) }}</td>{% for n in x.each %}<td>{{ n }}</td>{% endfor %}<td><strong>{{ x.laps }}</strong></td></tr>{% endfor %}</tbody>
+</table></div></section>
+<script type="application/json" id="test-laps">{{ laps | tojson }}</script>
+<script src="{{ url_for('static', filename='preseason.js') }}"></script>
+{% endif %}
+{% endblock %}

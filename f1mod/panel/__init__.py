@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, abort, jsonify, redirect, render_template, request, url_for
 
-from .. import carrules, cars, changelog, contracts, development, edits, facilities, future, ingame, people, programme, projects, queries, report, rnd, schedule, sponsors, supply, teams, transfers
+from .. import carrules, cars, changelog, contracts, development, edits, facilities, future, ingame, people, preseason, programme, projects, queries, report, rnd, schedule, sponsors, supply, teams, transfers
 from .. import history as career
 from .. import home
 from .. import rating, stats
@@ -20,7 +20,7 @@ from ..archive import Archive
 from ..diff import diff_databases
 from ..safety import GameRunningError, bin_save, binned_saves, game_running, install_save, restore_save
 from ..savefile import Save
-from .autopilot import Choices, preview
+from .autopilot import Choices, note_test, preview
 from .look import TABS, shades, tabs
 
 NOT_CAREERS = {"player", "customisation", "scenario"}  # the game's settings files, not careers
@@ -200,6 +200,16 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         choices.meet(saves, save_dir)
         return (saves[0]["slot"], Save.load(save_dir / f"{saves[0]['slot']}.sav")) if saves else None
 
+    def test_kept(slot: str, career: str) -> dict | None:
+        """A finished test that isn't in the save yet. Only the save being played has one."""
+        saves = list_saves(save_dir, summaries)[0]
+        return note_test(choices, save_dir / f"{slot}.sav", career) if saves and saves[0]["slot"] == slot else None
+
+    def test_laps(slot: str, save: Save, season: int | None) -> dict | None:
+        with save.read() as con:
+            result = preseason.latest(con, test_kept(slot, queries.career_id(con)), season)
+        return preseason.replay(result) if result else None
+
     def ingame_reply(problem: str | None = None):
         found = played_save()
         if not found:
@@ -208,7 +218,8 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             slot, save = found
             with save.read() as con:
                 day, career = queries.game_date(con.execute("SELECT Day FROM Player_State").fetchone()[0]), queries.career_id(con)
-            data = preview(save, choices.waiting(career), also=ingame.engine_page)  # with new names and prices already in
+            test = note_test(choices, save_dir / f"{slot}.sav", career)
+            data = preview(save, choices.waiting(career), also=lambda con: {**ingame.engine_page(con), "test": preseason.view(con, test)})  # with new names and prices already in
             reply, status = {**data.pop("also"), "slot": slot, "date": f"{day:%d %b %Y}".lstrip("0"), "programme": data}, 200
             data["problems"] += [problem] if problem else choices.problems(career)
         return for_the_game(reply, status)
@@ -223,6 +234,13 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     def ingame_engines():
         """The numbers for our page inside the game."""
         return ingame_reply()
+
+    @app.route("/ingame/preseason.json")
+    def ingame_preseason():
+        """Every lap of a preseason test, for the live timing screen inside the game."""
+        found = played_save()
+        laps = test_laps(*found, request.args.get("season", type=int)) if found else None
+        return for_the_game(laps) if laps else for_the_game({"error": "There's no preseason test to show yet."}, 404)
 
     @app.post("/ingame/choose")
     def ingame_choose():
@@ -986,6 +1004,27 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         except ValueError as e:
             return not_saved(slot, e, "regulations")
         return change_engine(slot, projects.BALLOT, "The teams' vote", "regulations", season=season, pair=pair, losses=losses)
+
+    @app.route("/s/<slot>/preseason", methods=["GET", "POST"])
+    def preseason_page(slot):
+        save, info = open_save(slot)
+        if request.method == "GET":
+            waiting, kept, season = choices.waiting(info["career"]), test_kept(slot, info["career"]), request.args.get("season", type=int)
+            test = preview(save, waiting, also=lambda con: preseason.view(con, kept, season))["also"]
+            return page("preseason.html", slot, lambda con: None, test=test, laps=test_laps(slot, save, test["result"]["season"]) if test["result"] else None,
+                        waiting=any(c["kind"] == projects.TEST for c in waiting), problems=choices.problems(info["career"]))
+        form = request.form
+        try:
+            with save.read() as con:
+                season = projects._season(con)
+                raw = []
+                for i in range(preseason.DAYS):
+                    who = [form.get(f"driver_{i}_{half}", "") for half in (0, 1)]
+                    raw.append({"focus": form.get(f"focus_{i}"), "drivers": [int(w) if w.isdigit() else None for w in who]})
+                days = preseason.read_days(con, raw)
+        except ValueError as e:
+            return not_saved(slot, e, "preseason_page")
+        return change_engine(slot, projects.TEST, f"{season} preseason test", "preseason_page", season=season, days=days)
 
     @app.route("/s/<slot>/calendar", methods=["GET", "POST"])
     def calendar_page(slot):

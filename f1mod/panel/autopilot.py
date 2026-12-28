@@ -18,12 +18,13 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Callable
 
-from .. import lineup, projects
+from .. import lineup, preseason, projects
 from ..safety import GameRunningError, game_running
 from ..savefile import Save
 from ..transfers import no_race_weekend
 
 MOST_WAITING = 50
+TEST_FILE = "preseason-test.json"
 
 
 class Choices:
@@ -31,6 +32,7 @@ class Choices:
 
     def __init__(self, path: Path | str):
         self.path, self.lock = Path(path), threading.RLock()
+        self.tested: dict[str, int] = {}  # saves already looked at for a finished preseason test
         self.mid_weekend: dict[str, int] = {}  # saves made during a race weekend: left alone until the game writes them again
 
     def _load(self) -> dict:
@@ -63,7 +65,7 @@ class Choices:
 
     def add(self, career: str, choice: dict) -> None:
         """Add a choice. A new one about the same thing replaces the old one."""
-        about = {projects.START: ("target", "part"), projects.REDIRECT: ("part", "stat"), projects.RULE: ("season",), projects.ANNOUNCE: ("season",), projects.CANCEL: ("project",), projects.SUPPLY: ("team",), projects.MOVE: ("move",), projects.CARS: ("season",), projects.BALLOT: ("season",), projects.CALENDAR: ("season",)}.get(choice["kind"], ())
+        about = {projects.START: ("target", "part"), projects.REDIRECT: ("part", "stat"), projects.RULE: ("season",), projects.ANNOUNCE: ("season",), projects.CANCEL: ("project",), projects.SUPPLY: ("team",), projects.MOVE: ("move",), projects.CARS: ("season",), projects.BALLOT: ("season",), projects.CALENDAR: ("season",), projects.TEST: ("season",)}.get(choice["kind"], ())
         same = lambda c: c["kind"] == choice["kind"] and all(c[k] == choice[k] for k in about)
         with self.lock:
             data = self._load()
@@ -150,6 +152,37 @@ class Choices:
             self._save(data)
 
 
+def note_test(choices: Choices, path: Path, career: str) -> dict | None:
+    """The preseason test of the career being played, once it's over. It's run the first time it's seen and then kept in a
+    file until the game closes, so what the player saw is what goes in the save. Going back to before the test forgets it."""
+    file = choices.path.with_name(TEST_FILE)
+    with choices.lock:
+        try:
+            kept = json.loads(file.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            kept = {}
+        when = path.stat().st_mtime_ns
+        if choices.tested.get(career) == when:
+            return kept.get(career)
+        save = Save.load(path)
+        copy = Save(save.header, list(save.dbs))
+        with copy.edit() as con:
+            waiting = [c for c in choices.waiting(career) if c["kind"] == projects.TEST]
+            if waiting:
+                projects.apply_choices(con, waiting)
+            season, old = projects._season(con), kept.get(career)
+            now = preseason.state(con)
+            new = old if now == "due" and old and old["season"] == season else preseason.run(con) if now == "due" else None
+        if new != old:
+            kept = {**kept, career: new} if new else {c: r for c, r in kept.items() if c != career}
+            file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(kept, separators=(",", ":")), encoding="utf-8")
+            os.replace(tmp, file)
+        choices.tested[career] = when
+        return new
+
+
 def preview(save: Save, waiting: list[dict], also: Callable | None = None) -> dict:
     """The engine projects as they'll be once the waiting choices are in. Works on a copy. `also` can look at that copy too."""
     also = also or (lambda con: None)
@@ -172,6 +205,8 @@ def run_once(choices: Choices, save_dir: Path, backup_dir: Path, saves: list[dic
              check_game: bool = True, settle: float = 10) -> list[str]:
     """Bring saves up to date if the game is closed. `saves` is newest first. Returns the slots that changed."""
     choices.meet(saves, save_dir)
+    if saves and time.time() - saves[0]["mtime"] >= settle:
+        note_test(choices, save_dir / f"{saves[0]['slot']}.sav", saves[0]["career"])
     targets = {}
     for career in choices.careers():
         newest = next((s for s in saves if s["career"] == career), None)
@@ -190,7 +225,7 @@ def run_once(choices: Choices, save_dir: Path, backup_dir: Path, saves: list[dic
         if choices.mid_weekend.get(slot) == stat.st_mtime_ns:
             continue
         with Save.load(path).read() as con:
-            if not waiting and not projects.due(con):
+            if not waiting and not projects.due(con) and not preseason.due(con):
                 choices.mark_seen(slot, stat.st_mtime_ns)
                 continue
             try:
@@ -207,6 +242,7 @@ def run_once(choices: Choices, save_dir: Path, backup_dir: Path, saves: list[dic
                 problems.extend(failed)
                 if done:
                     groups.append({"heading": "Your choices", "changes": done})
+            groups += preseason.carry_out(con, note_test(choices, path, info["career"]) if saves[0]["slot"] == slot else None)
             return groups + projects.advance(con, secrets.randbelow(2**31))
 
         try:
