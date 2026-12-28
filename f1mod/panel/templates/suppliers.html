@@ -2,7 +2,7 @@
 {% block title %}Suppliers · FIA Control{% endblock %}
 {% block content %}
 <h1>Engine suppliers <span class="muted">· {{ data.season }}</span></h1>
-<p class="muted">Pick each team's engine. Saving changes three things together, so they always match: the supplier shown in game, who the team's remaining engine payments go to, and the engine, ERS and gearbox stats on the car.</p>
+<p class="muted help">Pick each team's engine. Saving changes three things together, so they always match: the supplier shown in game, who the team's remaining engine payments go to, and the engine, ERS and gearbox stats on the car.</p>
 
 <form method="post" id="suppliers-form">
   <input type="hidden" name="token" value="{{ token }}">
@@ -38,7 +38,7 @@
     </table>
   </section>
 
-  <section class="card save-box">
+  <section class="card save-box save-bar">
     <h2>Changes to save</h2>
     <ul id="pending"></ul>
     <p id="nothing" class="empty">Nothing to change. Every team already matches.</p>

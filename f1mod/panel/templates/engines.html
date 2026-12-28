@@ -25,12 +25,12 @@
 </section>
 {% endif %}
 
-<p class="muted">Change any engine's stats, then press Save at the bottom. Each stat has its own lowest and highest, shown next to its name: a full bar is the best an engine can have, an empty one is the worst. The works team and every customer team with that engine get the new stats.</p>
+<p class="muted help">Change any engine's stats, then press Save. Each stat has its own lowest and highest, shown next to its name: a full bar is the best an engine can have, an empty one is the worst. The works team and every customer team with that engine get the new stats.</p>
 <form method="post" id="edit-form">
 <input type="hidden" name="token" value="{{ token }}">
 <div class="engine-grid">
   {% for e in data.manufacturers %}
-  <article class="card engine">
+  <article class="card engine" style="{{ e.colour | shades }}">
     <header>
       <h2>{{ e.name }}</h2>
       <span class="muted">Works team: {{ e.works_team }}</span>

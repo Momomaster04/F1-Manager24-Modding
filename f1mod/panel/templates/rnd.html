@@ -60,7 +60,7 @@
 {% if data.chart %}
 <section class="card">
   <h2>{{ car.part_name }} {{ car.stat_name | lower | replace('drs', 'DRS') if car.stat is not none else 'development' }}, {{ car.season }}</h2>
-  <p class="muted">{% if data.gap %}How many points each team is behind the best {{ 'one' if car.part or car.stat is not none else 'car' }} on that day. The leader is at 0. A line goes up when a team catches up and down when the leader pulls away.{% else %}Score out of 100. A line steps up on the day a new design is finished.{% endif %} The thicker lines are you{% if car.compare %} and {{ car.compare.team }}{% endif %}.{% if not data.gap %} The scale is zoomed in to show the gaps, so it doesn't start at 0.{% endif %}{% if car.stat is not none and not car.part %} This is the average of the parts that have this stat.{% endif %}</p>
+  <p class="muted help">{% if data.gap %}How many points each team is behind the best {{ 'one' if car.part or car.stat is not none else 'car' }} on that day. The leader is at 0. A line goes up when a team catches up and down when the leader pulls away.{% else %}Score out of 100. A line steps up on the day a new design is finished.{% endif %} The thicker lines are you{% if car.compare %} and {{ car.compare.team }}{% endif %}.{% if not data.gap %} The scale is zoomed in to show the gaps, so it doesn't start at 0.{% endif %}{% if car.stat is not none and not car.part %} This is the average of the parts that have this stat.{% endif %}</p>
   <div class="chart" data-source="car-data" data-label="{{ car.part_name }} {{ 'gap to the leader' if data.gap else car.stat_name | lower }} of every team through {{ car.season }}. The table below has the same numbers."></div>
   <script type="application/json" id="car-data">{{ data.chart | tojson }}</script>
   <div class="scroll"><table>
@@ -137,7 +137,7 @@
     {% endif %}
   </div>
   {% if data.engine_chart %}
-  <p class="muted">{{ engine_label }} after every change since {{ e.since.strftime('%d %b %Y') }}, across all seasons. The game doesn't date engine changes, so apart from your development runs each one is shown on the day the panel first saw it. Each line is in the colour of the manufacturer's main team.</p>
+  <p class="muted help">{{ engine_label }} after every change since {{ e.since.strftime('%d %b %Y') }}, across all seasons. The game doesn't date engine changes, so apart from your development runs each one is shown on the day the panel first saw it. Each line is in the colour of the manufacturer's main team.</p>
   <div class="chart" data-source="engine-data" data-label="{{ engine_label }} of each manufacturer after every change. The table below has the current numbers and the change since the start."></div>
   <script type="application/json" id="engine-data">{{ data.engine_chart | tojson }}</script>
   {% else %}

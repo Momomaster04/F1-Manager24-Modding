@@ -41,7 +41,7 @@
       <noscript><button class="btn">Show</button></noscript>
     </form>
   </div>
-  <p class="muted">Click a heading to sort. Overall is worked out the way the game does it: cornering counts most, then braking, control and accuracy.</p>
+  <p class="muted help">Click a heading to sort. Overall is worked out the way the game does it: cornering counts most, then braking, control and accuracy.</p>
   {{ rating_table(data.drivers, 'Overall') }}
 </section>
 {% if data.a and data.b %}
@@ -93,7 +93,7 @@
       <noscript><button class="btn">Show</button></noscript>
     </form>
   </div>
-  <p class="muted">Click a heading to sort. Average is a plain average of the skills shown, so the game's own rating for a staff member may be a little different.</p>
+  <p class="muted help">Click a heading to sort. Average is a plain average of the skills shown, so the game's own rating for a staff member may be a little different.</p>
   {{ rating_table(data.staff, 'Average') }}
 </section>
 <section class="card">
@@ -120,7 +120,7 @@
 {% endmacro %}
 <section class="card">
   <h2>Ending in {{ data.season }} <span class="muted">· {{ data.ending | length }} race drivers and key staff</span></h2>
-  <p class="muted">The number in brackets is how many seasons are left, counting this one. These people are free to leave after this season unless they sign again. An arrow means they've already signed for a team next season.</p>
+  <p class="muted help">The number in brackets is how many seasons are left, counting this one. These people are free to leave after this season unless they sign again. An arrow means they've already signed for a team next season.</p>
   {% if data.ending %}{{ contract_table(data.ending) }}{% else %}<p class="empty">Nobody's contract ends this season.</p>{% endif %}
 </section>
 <section class="card">

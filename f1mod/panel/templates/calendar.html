@@ -4,12 +4,13 @@
 {% macro card(season, races, reset, reset_text, dated) %}
 <form method="post" class="calendar" data-reset='{{ reset | tojson }}'>
   <input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="season" value="{{ season }}"><input type="hidden" name="order">
+  {% set done = races | selectattr("over") | list | length %}{% if done %}<button type="button" class="btn race-all" aria-expanded="false" data-all>Show the {{ done }} finished race{{ "" if done == 1 else "s" }}</button>{% endif %}
   <ol class="race-list">
     {% for r in races %}
     <li class="{{ 'over' if r.over }}" {% if r.usual %}data-usual='{{ r.usual | tojson }}'{% endif %} {% if not r.over %}draggable="true"{% endif %} data-track="{{ r.track }}">
       <span class="race-round">{{ loop.index }}</span>
       {% if dated %}<span class="race-date">{{ r.date }}</span>{% endif %}
-      <span class="race-track">{{ r.name }} <span class="muted">{{ r.circuit }}</span></span>
+      <span class="race-code">{{ r.code }}</span><span class="race-track">{{ r.name }} <span class="muted">{{ r.circuit }}</span></span>
       {% if r.over %}<span class="muted">{{ 'Sprint · ' if r.sprint }}Finished</span>
       {% else %}{% if dated %}<button type="button" class="btn race-sky" data-weather aria-expanded="false" title="Practice, qualifying and race"></button>{% endif %}<label class="race-sprint"><input type="checkbox" name="sprint" value="{{ r.track }}" {{ 'checked' if r.sprint }}> Sprint</label>
       <span class="race-move"><button type="button" class="btn" data-by="-1" aria-label="Move {{ r.name }} earlier">▲</button><button type="button" class="btn" data-by="1" aria-label="Move {{ r.name }} later">▼</button></span>
@@ -25,10 +26,10 @@
     </li>
     {% endfor %}
   </ol>
-  <button type="submit" class="btn primary">Save the {{ season }} calendar</button>
+  <div class="calendar-save"><button type="submit" class="btn primary">Save the {{ season }} calendar</button>
   <button type="button" class="btn" data-shuffle>Shuffle</button>
   <button type="button" class="btn" data-restore>{{ reset_text }}</button>
-  {{ caller() if caller }}
+  {{ caller() if caller }}</div>
 </form>
 {% endmacro %}
 {% block content %}
@@ -55,6 +56,12 @@ for (const form of document.querySelectorAll("form.calendar")) {
   const rows = [...list.children], over = rows.length - items().length;
   const dates = rows.map((li) => (li.querySelector(".race-date") || {}).textContent);  // these belong to the place in the list
   let held = null;
+  const all = form.querySelector("[data-all]"), closed = all && all.textContent;
+  if (all) all.addEventListener("click", () => {
+    const open = list.classList.toggle("all");
+    all.textContent = open ? "Hide the finished races" : closed;
+    all.setAttribute("aria-expanded", String(open));
+  });
   const tidy = () => {
     items().forEach((li, i) => {
       li.querySelector(".race-round").textContent = over + i + 1;

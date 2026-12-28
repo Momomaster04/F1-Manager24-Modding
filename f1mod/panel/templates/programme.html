@@ -120,9 +120,9 @@
 {% endif %}
 <form method="post" id="edit-form" action="{{ url_for('programme_prices', slot=slot) }}">
 <input type="hidden" name="token" value="{{ token }}">
-<section class="card contract">
+<section class="card">
   <h2>Prices</h2>
-  <p class="muted">Change any price here. It counts from now on, in both menus in the game and in your next new career, and what's already been paid stays paid. Project prices are the same for every manufacturer, and ERS and gearbox projects cost half.</p>
+  <p class="muted help">Change any price here. It counts from now on, in both menus in the game and in your next new career, and what's already been paid stays paid. Project prices are the same for every manufacturer, and ERS and gearbox projects cost half.</p>
   {% include "_prices.html" %}
 </section>
 {% include "_savebox.html" %}

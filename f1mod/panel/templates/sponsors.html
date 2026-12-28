@@ -5,7 +5,7 @@
 {% include "_teamtabs.html" %}
 <section class="card">
   <h2>What sponsors have paid in {{ data.season }}</h2>
-  <p class="muted">Money so far this season. Up front is paid when the deals start, engagement is paid during the season, and a race bonus is paid each time a driver hits the sponsor's target. The save doesn't say which sponsor each payment came from.</p>
+  <p class="muted help">Money so far this season. Up front is paid when the deals start, engagement is paid during the season, and a race bonus is paid each time a driver hits the sponsor's target. The save doesn't say which sponsor each payment came from.</p>
   <div class="scroll"><table class="sortable">
     <thead><tr><th>Team</th><th class="num" aria-sort="descending">Total</th><th class="num">Up front</th><th class="num">Engagement</th><th class="num">Race bonuses</th><th class="num">Targets hit{% if data.targets %} (of {{ data.targets }}){% endif %}</th></tr></thead>
     <tbody>
@@ -22,7 +22,7 @@
 </section>
 <section class="card">
   <h2>Who sponsors who</h2>
-  <p class="muted">Every team has one title sponsor and up to five others. Engagement points are how much promotion the team has done for its title sponsor this season.</p>
+  <p class="muted help">Every team has one title sponsor and up to five others. Engagement points are how much promotion the team has done for its title sponsor this season.</p>
   <div class="scroll"><table class="sortable">
     <thead><tr><th>Team</th><th>Title sponsor</th><th class="num">Engagement points</th><th>Other sponsors</th></tr></thead>
     <tbody>

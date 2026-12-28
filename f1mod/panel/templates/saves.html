@@ -7,8 +7,8 @@
 {% if saves %}
 <div class="save-list">
   {% for s in saves %}
-  <div class="save-slot">
-  <a class="save-card" href="{{ url_for('engines', slot=s.slot) }}">
+  <div class="save-slot" style="{{ s.colour | shades }}">
+  <a class="save-card" href="{{ url_for('save_home', slot=s.slot) }}">
     <div class="save-card-top">
       <strong>{{ s.slot }}</strong>
       {% if labels.get(s.slot) %}<span class="tag">{{ labels[s.slot] }}</span>{% endif %}

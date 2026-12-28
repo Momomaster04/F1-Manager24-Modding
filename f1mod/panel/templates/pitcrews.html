@@ -7,7 +7,7 @@
 <input type="hidden" name="token" value="{{ token }}">
 <section class="card">
   <h2>Pit crews</h2>
-  <p class="muted">Every skill is out of 100, and you can change any of them here. The game's Development tab shows where each skill should be after this month's training, so it can be a point or so different. Fatigue is view only, because the game moves it with training and races.</p>
+  <p class="muted help">Every skill is out of 100, and you can change any of them here. The game's Development tab shows where each skill should be after this month's training, so it can be a point or so different. Fatigue is view only, because the game moves it with training and races.</p>
   <div class="scroll"><table class="sortable pit">
     <thead><tr><th>Team</th><th class="num" aria-sort="descending">Average</th>{% for label in data.skills.values() %}<th class="num">{{ label }}</th>{% endfor %}<th class="num">Fatigue</th></tr></thead>
     <tbody>

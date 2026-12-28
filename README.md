@@ -12,7 +12,7 @@ The game can't run new logic, so the tool works on the save file between session
 - Editing engine stats. Raising Renault's power rating from 80 to 90 showed up as 90 in game.
 - A map of the save's engine and supplier tables: [docs/db-map.md](docs/db-map.md)
 - A safe pipeline: automatic backups, a refusal to write while the game runs, and a table-by-table change report for every edit
-- A local control panel in the browser showing engines, regulations and money for any career save
+- A local control panel in the browser showing engines, regulations and money for any career save, styled like F1's TV graphics in your team's colour. Each save has a home page with the standings, the next race and its weather, and your engine
 - Engine supplier changes from the panel with one-click save. The supplier record, the engine payments and the car's engine, ERS and gearbox stats change together, so they never disagree. The game closed check, a backup and a change report are automatic.
 
 - The real 2026 engine makers in every new career that starts in 2024: Red Bull make their own engine with Ford, Honda move to Aston Martin and Audi arrive with Sauber. Honda and Audi start a year later than the rest, so they usually begin behind, but they run their own projects under the same rules and can catch up

@@ -182,9 +182,10 @@ def carry_out(con: sqlite3.Connection) -> list[dict]:
 def view(con: sqlite3.Connection) -> dict:
     """This season's calendar, what it was before the player changed it, and the plan for next season."""
     season, called = _current(con), names(con)
+    raw = dict(con.execute("SELECT TrackID, Name FROM Races_Tracks"))
     circuits = {t: re.sub(r"(?<=[a-z])(?=[A-Z])", " ", n) for t, n in con.execute("SELECT TrackID, Name FROM Races_Tracks")}
     races = _races(con, season)
-    show = lambda t, s: {"track": t, "name": called[t], "circuit": circuits[t] if circuits[t] != called[t] else "", "sprint": s}
+    show = lambda t, s: {"track": t, "name": called[t], "code": TRACKS.get(raw[t], (None, raw[t][:3].upper()))[1], "circuit": circuits[t] if circuits[t] != called[t] else "", "sprint": s}
     skies, first = _weather(con, season), _weather_before(con, season)
     sky = lambda found, t: [{"kind": k, "degrees": d} for k, d in (found[t, i] for i in range(len(SESSIONS)))] if (t, 0) in found else None
     usual = {t: {"rain": rain, "low": round(low), "high": round(high)} for t, rain, low, high in con.execute(

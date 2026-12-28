@@ -7,7 +7,7 @@
 {% elif not data.edits %}
 <section class="card"><p class="empty">Nothing yet. Edits show up here from now on.</p></section>
 {% else %}
-<p class="muted">Undo puts back only what that edit changed, and a copy of the save is kept first. Close the game before you press it. If the game, or a later edit, has changed the same thing again, there's nothing safe to put back, so the button isn't there.</p>
+<p class="muted help">Undo puts back only what that edit changed, and a copy of the save is kept first. Close the game before you press it. If the game, or a later edit, has changed the same thing again, there's nothing safe to put back, so the button isn't there.</p>
 {% for e in data.edits %}
 <section class="card edit">
   <div class="race-head">

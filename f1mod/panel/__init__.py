@@ -12,12 +12,14 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, url
 
 from .. import carrules, cars, changelog, contracts, development, edits, facilities, future, ingame, people, programme, projects, queries, report, rnd, schedule, sponsors, supply, teams, transfers
 from .. import history as career
+from .. import home
 from .. import results as race_results
 from ..archive import Archive
 from ..diff import diff_databases
 from ..safety import GameRunningError, bin_save, binned_saves, game_running, install_save, restore_save
 from ..savefile import Save
 from .autopilot import Choices, preview
+from .look import TABS, shades, tabs
 
 NOT_CAREERS = {"player", "customisation", "scenario"}  # the game's settings files, not careers
 REPORT_LIMIT = 200_000  # bytes, for a report from our page inside the game
@@ -51,6 +53,7 @@ def list_saves(save_dir: Path, cache: dict) -> tuple[list[dict], list[dict]]:
             try:
                 with Save.load(path).read() as con:
                     cache[key] = queries.summary(con)
+                    cache[key]["colour"] = queries.team_colours(con).get(cache[key]["team_id"])
             except Exception as e:
                 cache[key] = str(e) or type(e).__name__
         if isinstance(cache[key], dict):
@@ -102,6 +105,8 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     form_token = secrets.token_urlsafe(16)  # stops other web pages from submitting changes
     app = Flask(__name__)
     app.jinja_env.filters["money"] = queries.money
+    app.jinja_env.filters["shades"] = shades
+    app.jinja_env.globals.update(tabs=TABS, open_tab=tabs)
     app.jinja_env.filters["pct"] = lambda v: f"{v * 100:.1f}%"
     # Exact values for form boxes: millions (508.728294) and percentages (13.0)
     app.jinja_env.filters["millions"] = lambda v: f"{v / 1_000_000:.6f}".rstrip("0").rstrip(".")
@@ -382,7 +387,8 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
 
     @app.route("/s/<slot>/")
     def save_home(slot):
-        return redirect(url_for("engines", slot=slot))
+        kept = archive.shelf(slot) if archive else None
+        return page("home.html", slot, lambda con: home.view(con, kept), stat_fields=ENGINE_FIELDS, ranges=edits.STAT_SCALE)
 
     @app.route("/s/<slot>/engines", methods=["GET", "POST"])
     def engines(slot):

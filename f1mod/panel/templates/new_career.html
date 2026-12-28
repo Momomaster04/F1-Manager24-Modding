@@ -14,7 +14,7 @@
     <select name="years">{% for o in data.deal.options %}<option value="{{ o.years }}" {{ 'selected' if o.years == (data.deal.years or data.deal.usual) }}>{{ o.years }} seasons, until the end of {{ o.until }}</option>{% endfor %}</select></label>
   <label class="field" style="max-width: 640px"><span>Name <small class="muted">leave empty to use your team's name</small></span><input type="text" name="name" maxlength="20" value="{{ data.name }}"></label>
 </section>
-<section class="card contract">
+<section class="card">
   <h2>Prices</h2>
   <p class="muted">For new careers only. A career you've already started has its own prices on its Your engine page.</p>
   {% include "_prices.html" %}

@@ -1,4 +1,6 @@
+<div class="prices">
 {% for p in data.prices %}
 <label class="field"><span>{{ p.label }} {% if p.value != p.default %}<small class="muted">normally {{ '$' if p.unit == '$' }}{{ p.default | millions if p.unit == '$' else p.default }}{{ 'M' if p.unit == '$' else '%' }}</small>{% endif %}</span>
   <span>{% if p.unit == '$' %}$<input type="number" step="any" min="0" max="500" required name="price-{{ p.key }}" value="{{ p.value | millions }}" data-label="{{ p.label }}" data-unit="M"> M{% else %}<input type="number" step="1" min="0" max="100" required name="price-{{ p.key }}" value="{{ p.value }}" data-label="{{ p.label }}" data-unit="%"> %{% endif %}</span></label>
 {% endfor %}
+</div>

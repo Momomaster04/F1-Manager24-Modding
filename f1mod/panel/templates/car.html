@@ -10,7 +10,7 @@
     <p class="muted">Whole car <strong class="big-number" id="total"></strong> out of 100</p>
     <div class="toolbar"><button type="button" class="btn" data-all="1">Everything +1</button><button type="button" class="btn" data-all="-1">Everything −1</button></div>
   </div>
-  <p class="muted">Every stat is a score out of 100, and the small text is the real unit if it has one. A part's stats belong to its design, so every copy the team has built changes too. Edits last until the team designs a new version of that part.{% if data.split %} The two cars have different versions of some parts, so those have a column each.{% endif %}</p>
+  <p class="muted help">Every stat is a score out of 100, and the small text is the real unit if it has one. A part's stats belong to its design, so every copy the team has built changes too. Edits last until the team designs a new version of that part.{% if data.split %} The two cars have different versions of some parts, so those have a column each.{% endif %}</p>
   <div class="scroll"><table class="carparts">
     <thead><tr><th>Stat</th>{% for c in data.columns %}<th class="num">{{ c.name }}{% if c.cars %}<br><small>{{ c.cars }}</small>{% endif %}</th>{% endfor %}</tr></thead>
     <tbody>

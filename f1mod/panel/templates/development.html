@@ -18,7 +18,7 @@
 {% endmacro %}
 {% block content %}
 <h1>Engine development</h1>
-<p class="muted">
+<p class="muted help">
   Every manufacturer develops its own engine, driven by its traits and some luck.
   The works team races with each upgrade straight away; customer teams get it at the next run.
 </p>
@@ -118,7 +118,7 @@
 
 {% if not p.automatic %}
 <h2 id="eras">Regulation eras</h2>
-<p class="muted">You're the FIA: choose the engine rules for each season. An era lasts until the next one you set.
+<p class="muted help">You're the FIA: choose the engine rules for each season. An era lasts until the next one you set.
   {% for key, (name, help) in eras.items() %}<strong>{{ name }}</strong>: {{ help | lower }}{{ '. ' if not loop.last else '.' }}{% endfor %}</p>
 <div class="two-col">
   <table class="data">
@@ -206,7 +206,7 @@ document.querySelectorAll("select[name^='era-']").forEach(select => {
 {% endif %}
 
 <h2>Manufacturer traits</h2>
-<p class="muted">1–10. {% for t in trait_names %}<strong>{{ trait_labels[t] }}</strong>: {{ trait_help[t] | lower }}{{ '. ' if not loop.last else '.' }}{% endfor %}</p>
+<p class="muted help">1–10. {% for t in trait_names %}<strong>{{ trait_labels[t] }}</strong>: {{ trait_help[t] | lower }}{{ '. ' if not loop.last else '.' }}{% endfor %}</p>
 <table class="data">
   <thead><tr><th>Manufacturer</th>{% for t in trait_names %}<th>{{ trait_labels[t] }}</th>{% endfor %}</tr></thead>
   <tbody>

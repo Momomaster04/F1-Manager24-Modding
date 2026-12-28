@@ -17,7 +17,7 @@
       <tr>
         <td><a class="link" href="?season={{ y.season }}#season">{{ y.season }}</a></td>
         {% if y.drivers %}
-        <td><strong>{{ y.drivers[0].driver }}</strong> <span class="muted">{{ y.drivers[0].points | int }} pts</span></td>
+        <td><strong class="driver">{{ y.drivers[0].driver }}</strong> <span class="muted">{{ y.drivers[0].points | int }} pts</span></td>
         <td>{{ team_cell(y.drivers[0]) }}</td>
         <td>{% if y.drivers | length > 1 %}{{ y.drivers[1].driver }} <span class="muted">{{ (y.drivers[1].points - y.drivers[0].points) | int }}</span>{% endif %}</td>
         {% else %}<td>–</td><td>–</td><td>–</td>{% endif %}
@@ -47,18 +47,18 @@
   <p class="muted">This was before your career. The game's race results for real seasons have gaps, so wins and podiums aren't counted. The points are the full season's.</p>
   {% endif %}
   <div class="two-col standings season-tables">
-    <div class="scroll"><table>
+    <div class="scroll"><table class="tower">
       <thead><tr><th></th><th>Driver</th><th>Team</th><th class="num">Wins</th><th class="num">Podiums</th><th class="num">Points</th></tr></thead>
       <tbody>
         {% for d in s.drivers %}
         <tr class="{{ 'highlight' if s.player_team and d.team_id == s.player_team }}">
-          <td>{{ d.position }}</td><td>{{ d.driver }}</td><td>{{ team_cell(d) }}</td>
+          <td>{{ d.position }}</td><td class="driver">{{ d.driver }}</td><td>{{ team_cell(d) }}</td>
           <td class="num">{{ count(d.wins) }}</td><td class="num">{{ count(d.podiums) }}</td><td class="num"><strong>{{ d.points | int }}</strong></td>
         </tr>
         {% endfor %}
       </tbody>
     </table></div>
-    <div class="scroll"><table>
+    <div class="scroll"><table class="tower">
       <thead><tr><th></th><th>Team</th><th>Engine</th><th class="num">Wins</th><th class="num">Points</th></tr></thead>
       <tbody>
         {% for t in s.teams %}
@@ -77,7 +77,7 @@
 
 <section class="card">
   <h2>All-time records</h2>
-  <p class="muted">Career totals, with <span class="gain">(+)</span> showing what was added since your career began in {{ data.career_start }}.
+  <p class="muted help">Career totals, with <span class="gain">(+)</span> showing what was added since your career began in {{ data.career_start }}.
     Totals from before then are the game's own starting numbers, so they can differ a little from real life.</p>
   <h3>Teams</h3>
   <div class="scroll"><table>
@@ -95,7 +95,7 @@
     <thead><tr><th>Driver</th><th class="num">Titles</th><th class="num">Wins</th><th class="num">Podiums</th><th class="num">Poles</th><th class="num">Fastest laps</th></tr></thead>
     <tbody>
       {% for d in data.drivers %}
-      <tr><td>{{ d.name }}{% if not d.racing %} <span class="muted">(not racing)</span>{% endif %}</td>
+      <tr><td><span class="driver">{{ d.name }}</span>{% if not d.racing %} <span class="muted">(not racing)</span>{% endif %}</td>
         {% for k in ('titles', 'wins', 'podiums', 'poles', 'fastest_laps') %}<td class="num">{{ record(d[k]) }}</td>{% endfor %}</tr>
       {% endfor %}
     </tbody>

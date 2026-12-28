@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{{ info.team }} · FIA Control{% endblock %}
+{% set sky = {1: "☀️", 2: "⛅", 4: "☁️", 8: "🌦️", 16: "🌧️", 32: "⛈️"} %}
+{% macro icon(name) %}<svg viewBox="0 0 24 24" aria-hidden="true">{{ {
+  'calendar': '<path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/>', 'flag': '<path d="M5 21V4h14l-3 4.5 3 4.5H5"/>', 'people': '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-4 2.5-6 6-6s6 2 6 6M16 5a3.5 3.5 0 0 1 0 6M18 14.5c2 .8 3 2.7 3 5.5"/>',
+  'rules': '<path d="M12 4v16M7 20h10M5 7h14M5 7l-2.5 6h5zM19 7l-2.5 6h5z"/>', 'engine': '<path d="M7 9h7l3 3h2v-2h2v8h-2v-2h-2l-2 3H7l-2-2v-3H3v-3h2zM8 9V6h5v3"/>', 'chart': '<path d="M4 4v16h16M7 15l4-5 3 3 5-7"/>'}[name] | safe }}</svg>{% endmacro %}
+{% macro row(r, name, driver) %}
+<li class="{{ 'mine' if r.team_id == data.team_id }}" style="{{ r.colour | shades }}"><b class="pos">{{ r.position if data.raced else "–" }}</b><i></i><span class="{{ 'driver' if driver }}">{{ name }}</span><strong>{{ r.points | int }}</strong></li>
+{% endmacro %}
+{% block content %}
+<section class="hero">
+  <div class="hero-team">
+    <p class="kicker">{{ data.season }} season · {{ data.raced }} of {{ data.races | length }} races</p>
+    <h1>{{ info.team }}</h1>
+    {% if not data.raced %}<p class="hero-line">The season hasn't started yet</p>{% elif data.mine %}<p class="hero-line"><strong>P{{ data.mine.position }}</strong> in the championship with <strong>{{ data.mine.points | int }}</strong> points{% if data.above %}, {{ data.gap | int }} behind {{ data.above.team }}{% endif %}</p>{% endif %}
+  </div>
+  <div class="hero-next">
+    {% if data.next %}
+    <p class="kicker">Next race · {{ data.next.date.strftime('%d %b') }}</p>
+    <p class="hero-race">{{ data.next.name }}</p>
+    <p>Round {{ data.next.round }} of {{ data.races | length }}</p>
+    {% if data.next.weather %}<ul class="hero-sky">{% for w in data.next.weather if w.kind in sky %}<li><span aria-hidden="true">{{ sky[w.kind] }}</span> {{ w.degrees }}°C<small>{{ w.session }}</small></li>{% endfor %}</ul>{% endif %}
+    {% else %}<p class="kicker">{{ data.season }}</p><p class="hero-race">Season over</p>{% endif %}
+  </div>
+  <ol class="laps" aria-label="Races this season">{% for r in data.races %}<li class="{{ 'done' if r.finished else 'next' if data.next and r.id == data.next.id }}" title="{{ r.round }}. {{ r.name }}, {{ r.date.strftime('%d %b') }}">{{ r.code }}</li>{% endfor %}</ol>
+</section>
+
+<div class="home-grid">
+  <section class="card">
+    <div class="race-head"><h2>Drivers</h2><a class="link" href="{{ url_for('results_page', slot=slot) }}">Full results</a></div>
+    <ol class="tower-list">{% for d in data.drivers %}{{ row(d, d.driver, true) }}{% endfor %}</ol>
+  </section>
+  <section class="card">
+    <div class="race-head"><h2>Constructors</h2><a class="link" href="{{ url_for('results_page', slot=slot) }}">Full results</a></div>
+    <ol class="tower-list">{% for t in data.teams %}{{ row(t, t.team, false) }}{% endfor %}</ol>
+  </section>
+  <div class="home-side">
+    {% if data.podium %}
+    <section class="card">
+      <h2>Last podium: {{ data.last.name }}</h2>
+      <ol class="podium">{% for r in data.podium %}<li class="p{{ r.position }}" style="{{ r.colour | shades }}"><span class="driver">{{ r.driver }}</span><b>{{ r.position }}</b></li>{% endfor %}</ol>
+    </section>
+    {% endif %}
+    <section class="card">
+      <div class="race-head"><h2>Engine: {{ data.engine.name if data.engine else data.engine_name or 'not known' }}</h2><a class="link" href="{{ url_for('engines', slot=slot) }}">All engines</a></div>
+      {% if data.engine %}{% for key, (part, stat), text in stat_fields %}{% set low, high = ranges[(part, stat)] %}{% if data.engine[key] is not none %}
+      <div class="stat"><span>{{ text }}</span><div class="bar"><div style="width: {{ [0, [100, (data.engine[key] - low) / (high - low) * 100] | min] | max }}%"></div></div><strong>{{ '%g' % (data.engine[key] | round(1)) }}</strong></div>
+      {% endif %}{% endfor %}{% else %}<p class="muted">Its stats came from another tool, so they aren't one of the game's four engines.</p>{% endif %}
+    </section>
+  </div>
+</div>
+
+<h2>Take control</h2>
+<nav class="shortcuts" aria-label="Shortcuts">
+  {% for endpoint, picture, title, text in [
+    ('calendar_page', 'calendar', 'Calendar', 'Race order, sprints and weather'), ('regulations', 'rules', 'Regulations', "Next season's car rules and the vote"),
+    ('people_page', 'people', 'People', 'Drivers, staff and contracts'), ('programme_page', 'engine', 'Your engine', 'Build one, name it, sell it'),
+    ('cars_page', 'flag', 'Cars', 'Edit any car or balance the grid'), ('rnd_page', 'chart', 'R&D', 'How every team has developed')] %}
+  <a href="{{ url_for(endpoint, slot=slot) }}">{{ icon(picture) }}<span><strong>{{ title }}</strong>{{ text }}</span></a>
+  {% endfor %}
+</nav>
+{% endblock %}

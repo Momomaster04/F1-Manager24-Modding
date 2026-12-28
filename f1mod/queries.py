@@ -195,6 +195,9 @@ def engines(con: sqlite3.Connection) -> dict:
 
     colours = team_colours(con)
     works = {m["works_team"]: m["id"] for m in makers}
+    by_name = {name: t for t, name in names.items()}
+    for m in makers:
+        m["colour"] = colours.get(by_name.get(m["works_team"]), "#888888")
     mismatches, teams = [], []
     for team_id in f1_teams(con):
         row = con.execute("SELECT DesignID FROM Parts_Designs WHERE TeamID = ? AND PartType = ? "

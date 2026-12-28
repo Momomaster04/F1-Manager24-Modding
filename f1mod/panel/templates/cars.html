@@ -7,7 +7,7 @@
 {% if data.by_part %}
 <section class="card">
   <div class="race-head"><h2>What's on the cars now</h2><a class="btn" href="{{ url_for('balance_page', slot=slot) }}">Balance the grid</a></div>
-  <p class="muted">Each part's score is the average of its performance stats, out of 100. It's our own summary, so it shows where a car is strong, not exact lap time. The greener the box, the better it is next to the other teams. A small mark means the two cars have different versions, and the number is their average.</p>
+  <p class="muted help">Each part's score is the average of its performance stats, out of 100. It's our own summary, so it shows where a car is strong, not exact lap time. The greener the box, the better it is next to the other teams. A small mark means the two cars have different versions, and the number is their average.</p>
   <div class="scroll"><table class="sortable facilities">
     <thead><tr><th>Team</th><th class="num" aria-sort="descending">Whole car</th>{% for name in data.parts.values() %}<th class="num {{ 'group-start' if loop.first }}">{{ name }}</th>{% endfor %}</tr></thead>
     <tbody>

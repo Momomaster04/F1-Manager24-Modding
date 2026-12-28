@@ -26,7 +26,7 @@
 {% endif %}
 <section class="card">
   <h2>Every engine</h2>
-  <div class="scroll"><table>
+  <div class="scroll"><table class="tower">
     <thead><tr><th></th><th>Engine</th><th class="num">Start</th><th class="num">{{ 'End' if data.over else 'Now' }}</th><th class="num">Change</th><th class="num">Places</th><th class="num">Projects</th><th class="num">Failures</th><th class="num">Spent</th><th class="num">Points</th><th class="num">Wins</th><th>Raced by</th></tr></thead>
     <tbody>
       {% for m in data.makers %}{% set moved = m['from'] - m.place %}

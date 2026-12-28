@@ -6,25 +6,14 @@
   <title>{% block title %}FIA Control Panel{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body>
+<body style="{{ (info.colour if slot else none) | shades }}">
   <header class="topbar">
     <a class="brand" aria-label="FIA Control, choose a save" href="{{ url_for('index') }}"><span class="brand-mark"></span><span class="brand-name">FIA Control</span></a>
     {% if slot %}
-    <nav class="tabs">
-      <a href="{{ url_for('results_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'results_page' }}">Results</a>
-      <a href="{{ url_for('history_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'history_page' }}">History</a>
-      <a href="{{ url_for('rnd_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'rnd_page' }}">R&amp;D</a>
-      <a href="{{ url_for('people_page', slot=slot) }}" class="{{ 'active' if request.endpoint in ('people_page', 'person_page', 'contract_page', 'swap_page', 'sign_page') or (request.endpoint == 'saved' and result.back in ('person_page', 'contract_page', 'swap_page', 'sign_page')) }}">People</a>
-      <a href="{{ url_for('teams_page', slot=slot) }}" class="{{ 'active' if request.endpoint in ('teams_page', 'facilities_page', 'pit_crews_page', 'board_page', 'sponsors_page', 'cars_page', 'car_page', 'balance_page') or (request.endpoint == 'saved' and result.back in ('facilities_page', 'pit_crews_page', 'board_page', 'car_page', 'balance_page')) }}">Teams</a>
-      <a href="{{ url_for('engines', slot=slot) }}" class="{{ 'active' if request.endpoint == 'engines' or (request.endpoint == 'saved' and result.back == 'engines') }}">Engines</a>
-      <a href="{{ url_for('development_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'development_page' or (request.endpoint == 'saved' and result.back == 'development_page') }}">Development</a>
-      <a href="{{ url_for('programme_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'programme_page' or (request.endpoint == 'saved' and result.back == 'programme_page') }}">Your engine</a>
-      <a href="{{ url_for('report_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'report_page' }}">Report</a>
-      <a href="{{ url_for('suppliers', slot=slot) }}" class="{{ 'active' if request.endpoint == 'suppliers' or (request.endpoint == 'saved' and result.back == 'suppliers') }}">Suppliers</a>
-      <a href="{{ url_for('regulations', slot=slot) }}" class="{{ 'active' if request.endpoint == 'regulations' or (request.endpoint == 'saved' and result.back == 'regulations') }}">Regulations</a>
-      <a href="{{ url_for('calendar_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'calendar_page' or (request.endpoint == 'saved' and result.back == 'calendar_page') }}">Calendar</a>
-      <a href="{{ url_for('money', slot=slot) }}" class="{{ 'active' if request.endpoint == 'money' or (request.endpoint == 'saved' and result.back == 'money') }}">Money</a>
-      <a href="{{ url_for('changes_page', slot=slot) }}" class="{{ 'active' if request.endpoint == 'changes_page' or (request.endpoint == 'saved' and result.back == 'changes_page') }}">Changes</a>
+    {% set tab, here = open_tab(request.endpoint, result.back if result else none) %}
+    <nav class="tabs" aria-label="Sections">
+      {% for name, pages in tabs %}<a href="{{ url_for(pages[0][0], slot=slot) }}" class="{{ 'active' if name == tab }}" {% if name == tab %}aria-current="true"{% endif %}><span>{{ name }}</span></a>
+      {% endfor %}
     </nav>
     <a class="save-chip" href="{{ url_for('index') }}" title="Change save">
       <strong>{{ slot }}</strong>{% if label %}<span class="tag">{{ label }}</span>{% endif %}
@@ -32,8 +21,15 @@
     </a>
     {% endif %}
   </header>
+  {% if slot %}{% for name, pages in tabs if name == tab and pages | length > 1 %}
+  <nav class="subtabs" aria-label="{{ name }}">
+    {% for endpoint, title in pages %}<a href="{{ url_for(endpoint, slot=slot) }}" class="{{ 'active' if endpoint == here }}" {% if endpoint == here %}aria-current="page"{% endif %}>{{ title }}</a>
+    {% endfor %}
+  </nav>
+  {% endfor %}{% endif %}
   <main>
     {% block content %}{% endblock %}
   </main>
+  <script src="{{ url_for('static', filename='ui.js') }}"></script>
 </body>
 </html>

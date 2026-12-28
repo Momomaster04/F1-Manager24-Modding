@@ -24,12 +24,12 @@
 <div class="two-col standings">
   <section class="card">
     <h2>Drivers' championship</h2>
-    <div class="scroll"><table>
+    <div class="scroll"><table class="tower">
       <thead><tr><th></th><th>Driver</th><th>Team</th><th class="num">Wins</th><th class="num">Podiums</th><th class="num">Points</th></tr></thead>
       <tbody>
         {% for d in data.drivers %}
         <tr class="{{ 'highlight' if d.team_id == data.player_team }}">
-          <td>{{ d.position }}</td><td>{{ d.driver }}</td><td>{{ team_cell(d) }}</td>
+          <td>{{ d.position }}</td><td class="driver">{{ d.driver }}</td><td>{{ team_cell(d) }}</td>
           <td class="num">{{ d.wins or '' }}</td><td class="num">{{ d.podiums or '' }}</td><td class="num"><strong>{{ d.points | int }}</strong></td>
         </tr>
         {% endfor %}
@@ -38,7 +38,7 @@
   </section>
   <section class="card">
     <h2>Constructors' championship</h2>
-    <div class="scroll"><table>
+    <div class="scroll"><table class="tower">
       <thead><tr><th></th><th>Team</th><th class="num">Wins</th><th class="num">Podiums</th><th class="num">Points</th></tr></thead>
       <tbody>
         {% for t in data.teams %}
@@ -77,12 +77,12 @@
   <p class="muted">The game had already deleted this weekend's practice and qualifying. The Grid column shows where everyone started the race.</p>
   {% endif %}
   {% if data.session == 'race' %}
-  <div class="scroll"><table>
+  <div class="scroll"><table class="tower">
     <thead><tr><th></th><th>Driver</th><th>Team</th><th class="num">Grid</th><th class="num">Gained</th><th>Finish</th><th>Best lap</th><th class="num">Points</th></tr></thead>
     <tbody>
       {% for r in data.rows %}
       <tr class="{{ 'highlight' if r.team_id == data.player_team }}">
-        <td>{{ 'Ret' if r.retired else r.position }}</td><td>{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
+        <td>{{ 'Ret' if r.retired else r.position }}</td><td class="driver">{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
         <td class="num">{{ r.grid }}</td>
         <td class="num">{% if r.retired or not r.gained %}–{% else %}<span class="{{ 'gain' if r.gained > 0 else 'neg-text' }}">{{ '%+d' % r.gained }}</span>{% endif %}</td>
         <td>{{ r.finish }}</td>
@@ -93,24 +93,24 @@
     </tbody>
   </table></div>
   {% elif data.session == 'sprint' %}
-  <div class="scroll"><table>
+  <div class="scroll"><table class="tower">
     <thead><tr><th></th><th>Driver</th><th>Team</th><th>Finish</th><th class="num">Points</th></tr></thead>
     <tbody>
       {% for r in data.rows %}
       <tr class="{{ 'highlight' if r.team_id == data.player_team }}">
-        <td>{{ 'Ret' if r.retired else r.position }}</td><td>{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
+        <td>{{ 'Ret' if r.retired else r.position }}</td><td class="driver">{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
         <td>{{ r.finish }}</td><td class="num">{{ (r.points | int) or '' }}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table></div>
   {% elif data.session in ('qualifying', 'sprint_qualifying') %}
-  <div class="scroll"><table>
+  <div class="scroll"><table class="tower">
     <thead><tr><th></th><th>Driver</th><th>Team</th><th>Q1</th><th>Q2</th><th>Q3</th><th class="num">Laps</th></tr></thead>
     <tbody>
       {% for r in data.rows %}
       <tr class="{{ 'highlight' if r.team_id == data.player_team }}">
-        <td>{{ r.position }}</td><td>{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
+        <td>{{ r.position }}</td><td class="driver">{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
         {% for t in r.times %}<td class="lap">{% if t and t == data.fastest[loop.index0] %}<strong class="fastest" title="Fastest in Q{{ loop.index }}">{{ t }}</strong>{% elif t and (loop.last or not r.times[loop.index]) %}<strong>{{ t }}</strong>{% else %}{{ t }}{% endif %}</td>{% endfor %}
         <td class="num">{{ r.laps }}</td>
       </tr>
@@ -119,12 +119,12 @@
   </table></div>
   <p class="muted"><strong class="fastest">Purple</strong> is the fastest time in Q1, Q2 and Q3. The order is before any grid penalties, so the race grid can be different.</p>
   {% else %}
-  <div class="scroll"><table>
+  <div class="scroll"><table class="tower">
     <thead><tr><th></th><th>Driver</th><th>Team</th><th>Best lap</th><th>Gap</th><th>Tyre</th><th class="num">Laps</th></tr></thead>
     <tbody>
       {% for r in data.rows %}
       <tr class="{{ 'highlight' if r.team_id == data.player_team }}">
-        <td>{{ r.position }}</td><td>{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
+        <td>{{ r.position }}</td><td class="driver">{{ r.driver }}</td><td>{{ team_cell(r) }}</td>
         <td class="lap">{% if r.time and r.time == data.fastest[0] %}<strong class="fastest" title="Fastest lap of the session">{{ r.time }}</strong>{% else %}{{ r.time or 'No time' }}{% endif %}</td><td class="lap">{{ r.gap }}</td>
         <td>{% if r.tyre %}<i class="tyre {{ r.tyre | lower }}"></i>{{ r.tyre }}{% endif %}</td><td class="num">{{ r.laps }}</td>
       </tr>
@@ -136,7 +136,7 @@
 
 <section class="card">
   <h2>Season grid</h2>
-  <p class="muted">Finishing position in each race. Ret = retired. A small number is a points finish in that weekend's sprint.{% if data.pole_points %} Points include one for each pole position.{% endif %}</p>
+  <p class="muted help">Finishing position in each race. Ret = retired. A small number is a points finish in that weekend's sprint.{% if data.pole_points %} Points include one for each pole position.{% endif %}</p>
   <div class="scroll"><table class="season-grid">
     <thead><tr><th>Driver</th>
       {% for r in data.races %}<th><a href="?season={{ data.season }}&amp;race={{ r.id }}#race" title="{{ r.name }}">{{ r.code }}</a></th>{% endfor %}
@@ -144,7 +144,7 @@
     <tbody>
       {% for d in data.drivers %}
       <tr class="{{ 'highlight' if d.team_id == data.player_team }}">
-        <td><span class="team"><i style="background: {{ d.colour }}"></i>{{ d.driver }}</span></td>
+        <td><span class="team"><i style="background: {{ d.colour }}"></i><span class="driver">{{ d.driver }}</span></span></td>
         {% for c in d.cells %}
         {% if c %}
         <td class="{{ 'ret' if c.retired else 'p%d' % c.position if c.position <= 3 else 'scored' if c.points else '' }}">{{ 'Ret' if c.retired else c.position }}{% if c.sprint %}<sup>{{ c.sprint }}</sup>{% endif %}</td>

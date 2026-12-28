@@ -11,7 +11,7 @@
       <select name="closer" id="closer" data-label="Bring the grid closer">{% for k in data.steps %}<option value="{{ k }}" {{ 'selected' if k == 0 }}>{% if k %}{{ k }}%{% else %}No{% endif %}</option>{% endfor %}</select></label>
     <label class="check"><input type="checkbox" name="lasting" value="1" checked> Make it last: also change what each team has learned, so its next upgrades this season build on this</label>
   </div>
-  <p class="muted">Closer moves every stat of every car towards the grid's average: 50% halves the gaps, and 100% makes all the cars equal. A boost or penalty is then added to all of that team's stats. Engines, drivers and durability aren't touched.</p>
+  <p class="muted help">Closer moves every stat of every car towards the grid's average: 50% halves the gaps, and 100% makes all the cars equal. A boost or penalty is then added to all of that team's stats. Engines, drivers and durability aren't touched.</p>
   <p>From best to worst: <strong id="gap-now"></strong> now, <strong id="gap-after"></strong> after</p>
   <div class="scroll"><table class="balance">
     <thead><tr><th>Team</th><th class="num">Car now</th><th class="num">Boost or penalty</th><th class="num">Car after</th><th class="num">Change</th><th class="num">Place</th></tr></thead>
