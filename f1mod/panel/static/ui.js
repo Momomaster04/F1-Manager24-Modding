@@ -9,6 +9,14 @@
     el.replaceChildren(name.slice(0, space + 1), last);
   }
 
+  const reveal = document.querySelector("[data-reveal]");
+  if (reveal) reveal.addEventListener("click", () => {
+    const page = document.querySelector(".spoiled");
+    page.classList.remove("spoiled");
+    page.removeAttribute("inert");
+    document.getElementById("spoiler").remove();
+  });
+
   document.querySelectorAll("p.help").forEach((text, i) => {
     let before = text.previousElementSibling;
     while (before && !before.matches("h1, h2, h3, .race-head")) before = before.previousElementSibling;

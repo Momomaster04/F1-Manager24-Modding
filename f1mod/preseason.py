@@ -15,6 +15,9 @@ more often. Test engines are separate: nothing here wears out or counts towards 
 
 The other teams have the same choices as the player. They decide day by day, looking at how the last day went. Nobody drives more than a day and a half.
 
+Until the first race, how good the other cars really are can be kept secret. All there is to go on then is what everyone
+could see at the test, and a team running little power or a lot of fuel looks slower than it is.
+
 The player picks who drives each half of a day and what the day is for. When the test is over it is run once, kept in
 the save, and every team is paid for what it did:
   long runs    the parts on the car become better known (the game's own part knowledge)
@@ -48,6 +51,8 @@ WORN_OUT = 0.15  # more seconds per lap once a set is past its life
 # name, seconds slower, how many times as likely to break, how much is learned about how long it lasts
 POWER = {"lowest": ("Lowest", 0.9, 0.4, 0.7), "low": ("Low", 0.4, 0.65, 0.85), "normal": ("Normal", 0.0, 1.0, 1.0), "high": ("High", -0.2, 1.6, 1.15), "highest": ("Highest", -0.4, 2.6, 1.3)}
 NORMAL = "normal"
+SECRECY = {"race": "Until race 1 is over", "season": "All season", "off": "Never"}  # how long the other cars stay secret
+CLOSE, BEHIND = 0.4, 1.0  # seconds a lap off the best at the test to look like a front runner, or like the midfield
 SETS, WET = 35, "Intermediate"  # for each car over the whole test. One of them is a set of intermediates
 LAP = 90.2  # a good lap of Bahrain for an average team on the softest tyre
 FUEL = 0.032  # seconds per lap of fuel on board
@@ -491,6 +496,20 @@ def state(con: sqlite3.Connection) -> str:
     return "due" if raced < LATEST else "none"
 
 
+def phase(con: sqlite3.Connection) -> str:
+    """What's known about the other cars: nothing (before the test), the test (after), what the races showed (season), or none."""
+    now = state(con)
+    if now in ("plan", "running", "none"):
+        return "none" if now == "none" else "before"
+    raced = con.execute("SELECT COUNT(*) FROM Races WHERE SeasonID = ? AND State = 2", (_now(con)[1],)).fetchone()[0]
+    return "season" if raced else "after"
+
+
+def secret(phase: str, mode: str) -> bool:
+    """Whether the other cars are secret now, for what the player chose."""
+    return mode != "off" and (phase in ("before", "after") or mode == "season" and phase == "season")
+
+
 def due(con: sqlite3.Connection) -> bool:
     return state(con) == "due"
 
@@ -563,8 +582,8 @@ def gains(result: dict) -> list[str]:
     return lines
 
 
-def summary(result: dict) -> dict:
-    """Everything but the laps themselves, ready to show."""
+def summary(result: dict, hush: bool = False) -> dict:
+    """Everything but the laps themselves, ready to show. With `hush`, only what could be seen from outside the garages."""
     team = lambda t: {"name": result["teams"][str(t)]["name"], "colour": result["teams"][str(t)]["colour"], "yours": t == result["mine"]}
     lap = lambda ms: "No time" if ms is None else f"{ms // 60000}:{ms % 60000 / 1000:06.3f}"
 
@@ -574,12 +593,33 @@ def summary(result: dict) -> dict:
                 for i, r in enumerate(rows)]
     days = [{"date": d["date"], "table": table(d["table"]), "stops": [{"at": clock(e[0]), **team(e[1]), "driver": result["drivers"][str(e[2])], "what": e[3], "lost": e[4]} for e in d["events"]], "flags": len(d["flags"])}
             for d in result["days"]]
-    quickest = result["long"][0]["pace"] if result["long"] else 0
     most = sorted(result["laps"].items(), key=lambda x: -x[1])
     who = lambda d: [result["drivers"].get(str(w), "?") for w in dict.fromkeys(d["drivers"])]
-    return {"season": result["season"], "days": days, "tyres": _tyres_used(result), "teams": [{**team(int(t)), "days": [{"focus": FOCUS[d["focus"]][0], "power": POWER[d.get("power", NORMAL)][0], "drivers": who(d), "why": d.get("why", "")} for d in plan]} for t, plan in result["plans"].items()], "table": table(result["table"]), "long": [{**team(r["team"]), "gap": round(r["pace"] - quickest, 2), "runs": r["runs"]} for r in result["long"]],
+    return {"season": result["season"], "days": days, "tyres": _tyres_used(result), "teams": [{**team(int(t)), "days": [{"focus": FOCUS[d["focus"]][0], "power": "" if hush and int(t) != result["mine"] else POWER[d.get("power", NORMAL)][0], "drivers": who(d), "why": "" if hush else d.get("why", "")} for d in plan]} for t, plan in result["plans"].items()], "table": table(result["table"]), "looks": [{**team(r.pop("team")), **r} for r in _looks(result)],
             "laps": [{**team(int(t)), "laps": n, "each": [d["laps"][t] for d in result["days"]]} for t, n in most], "gains": gains(result),
             "plan": [{"focus": FOCUS[d["focus"]][0], "power": POWER[d.get("power", NORMAL)][0], "drivers": who(d)} for d in result["plan"]]}
+
+
+def _looks(result: dict) -> list[dict]:
+    """How good every car looked at the test, best first: race pace from its longest runs, and its fastest lap."""
+    best: dict[int, float] = {}
+    for r in result["table"]:
+        if r["best"]:
+            best[r["team"]] = min(best.get(r["team"], 1e9), r["best"] / 1000)
+    pace = {r["team"]: r["pace"] for r in result["long"]}
+    quick, steady = min(best.values(), default=0), min(pace.values(), default=0)
+    rows = []
+    for t in map(int, result["teams"]):
+        lap, race = best[t] - quick if t in best else None, pace[t] - steady if t in pace else None
+        known = [(w, g) for w, g in ((0.4, lap), (0.6, race)) if g is not None]  # points are won in races, so that counts more
+        rows.append({"team": t, "lap": None if lap is None else round(lap, 2), "race": None if race is None else round(race, 2), "off": sum(w * g for w, g in known) / sum(w for w, _ in known) if known else 1e9,
+                     "laps": result["laps"][str(t)], "lost": sum(e[4] for d in result["days"] for e in d["events"] if e[1] == t)})
+    rows.sort(key=lambda r: r["off"])
+    first = rows[0]["off"] if rows else 0
+    for r in rows:
+        off = r.pop("off") - first
+        r["place"] = "Front runner" if off < CLOSE else "Midfield" if off < BEHIND else "Back of the grid"
+    return rows
 
 
 def _tyres_used(result: dict) -> list[dict]:
@@ -612,7 +652,7 @@ def latest(con: sqlite3.Connection, kept: dict | None = None, season: int | None
     return stored(con, wanted) if wanted is not None else None
 
 
-def view(con: sqlite3.Connection, kept: dict | None = None, season: int | None = None) -> dict:
+def view(con: sqlite3.Connection, kept: dict | None = None, season: int | None = None, mode: str = "off") -> dict:
     """The preseason page: the plan before the test, and the results after it."""
     current, now = _now(con)[1], state(con)
     when = dates(con, current)
@@ -624,4 +664,5 @@ def view(con: sqlite3.Connection, kept: dict | None = None, season: int | None =
             "power": [{"key": k, "name": v[0], "about": "" if k == NORMAL else f"{abs(v[1]):.1f}s a lap {'slower' if v[1] > 0 else 'quicker'}, breaks {'less' if v[2] < 1 else 'more'} often"} for k, v in POWER.items()], "most": MOST_HALVES if len(mine) > 1 else 2 * DAYS,
             "drivers": [{"id": d["id"], "name": d["name"], "role": "Reserve" if d["seat"] == 3 else "Driver"} for d in mine],
             "focus": [{"key": k, "name": n, "about": a} for k, (n, a) in FOCUS.items()],
-            "seasons": ([current] if now == "due" else []) + had, "result": summary(result) if result else None}
+            "seasons": ([current] if now == "due" else []) + had, "result": summary(result, result["season"] == current and secret(phase(con), mode)) if result else None,
+            "secret": {"mode": mode, "modes": [{"key": k, "name": n} for k, n in SECRECY.items()], "on": secret(phase(con), mode)}}

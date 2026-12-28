@@ -55,6 +55,7 @@ def list_saves(save_dir: Path, cache: dict) -> tuple[list[dict], list[dict]]:
             try:
                 with Save.load(path).read() as con:
                     cache[key] = queries.summary(con)
+                    cache[key]["phase"] = preseason.phase(con)
                     cache[key]["colour"] = queries.team_colours(con).get(cache[key]["team_id"])
             except Exception as e:
                 cache[key] = str(e) or type(e).__name__
@@ -108,7 +109,13 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
     app = Flask(__name__)
     app.jinja_env.filters["money"] = queries.money
     app.jinja_env.filters["shades"] = shades
-    app.jinja_env.globals.update(tabs=TABS, open_tab=tabs)
+    def spoiler(info: dict) -> bool:
+        """Whether the page being opened would give away how good the other cars are."""
+        if request.endpoint not in ("cars_page", "balance_page", "car_page", "rnd_page") or not preseason.secret(info["phase"], choices.secrecy(info["career"])):
+            return False
+        return request.endpoint != "car_page" or (request.view_args or {}).get("team_id") != info["team_id"]
+
+    app.jinja_env.globals.update(tabs=TABS, open_tab=tabs, spoiler=spoiler)
     app.jinja_env.filters["pct"] = lambda v: f"{v * 100:.1f}%"
     # Exact values for form boxes: millions (508.728294) and percentages (13.0)
     app.jinja_env.filters["millions"] = lambda v: f"{v / 1_000_000:.6f}".rstrip("0").rstrip(".")
@@ -219,7 +226,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             with save.read() as con:
                 day, career = queries.game_date(con.execute("SELECT Day FROM Player_State").fetchone()[0]), queries.career_id(con)
             test = note_test(choices, save_dir / f"{slot}.sav", career)
-            data = preview(save, choices.waiting(career), also=lambda con: {**ingame.engine_page(con), "test": preseason.view(con, test)})  # with new names and prices already in
+            data = preview(save, choices.waiting(career), also=lambda con: {**ingame.engine_page(con), "test": preseason.view(con, test, mode=choices.secrecy(career))})  # with new names and prices already in
             reply, status = {**data.pop("also"), "slot": slot, "date": f"{day:%d %b %Y}".lstrip("0"), "programme": data}, 200
             data["problems"] += [problem] if problem else choices.problems(career)
         return for_the_game(reply, status)
@@ -242,6 +249,15 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         laps = test_laps(*found, request.args.get("season", type=int)) if found else None
         return for_the_game(laps) if laps else for_the_game({"error": "There's no preseason test to show yet."}, 404)
 
+    @app.route("/ingame/secret.json")
+    def ingame_secret():
+        """Whether the game's own Car Analysis screen may show the other cars. Asked often, so no save is opened for it."""
+        saves = list_saves(save_dir, summaries)[0]
+        if not saves:
+            return for_the_game({"hide": False})
+        s = saves[0]
+        return for_the_game({"hide": preseason.secret(s["phase"], choices.secrecy(s["career"])), "phase": s["phase"], "team": s["team"].strip()})
+
     @app.post("/ingame/choose")
     def ingame_choose():
         """Something chosen on our page inside the game. It waits until the game is closed."""
@@ -252,6 +268,9 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         with found[1].read() as con:
             career = queries.career_id(con)
             try:
+                if raw.get("kind") == "secret":  # not something for the save
+                    choices.set_secrecy(career, str(raw.get("mode")))
+                    return ingame_reply()
                 choice = None if raw.get("kind") == "forget" else projects.read_choice(con, raw, secrets.randbelow(2**31))
             except ValueError as e:
                 return ingame_reply(str(e))
@@ -367,7 +386,7 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
         """How the game's bottom bar is built, from our page in the game. Kept in one small file, to fix problems with."""
         from_the_game(REPORT_LIMIT)
         backup_dir.parent.mkdir(parents=True, exist_ok=True)
-        (backup_dir.parent / "ingame-report.txt").write_text(f"origin: {request.headers.get('Origin', '')}\n{request.get_data(as_text=True)}", encoding="utf-8")
+        (backup_dir.parent / ("ingame-analysis.txt" if request.args.get("about") == "analysis" else "ingame-report.txt")).write_text(f"origin: {request.headers.get('Origin', '')}\n{request.get_data(as_text=True)}", encoding="utf-8")
         return "", 204
 
     @app.post("/ingame/screen")
@@ -1005,12 +1024,23 @@ def create_app(save_dir: Path | str, labels: dict[str, str] | None = None,
             return not_saved(slot, e, "regulations")
         return change_engine(slot, projects.BALLOT, "The teams' vote", "regulations", season=season, pair=pair, losses=losses)
 
+    @app.post("/s/<slot>/preseason/secret")
+    def secrecy_saved(slot):
+        if request.form.get("token") != form_token:
+            abort(403)
+        _, info = open_save(slot)
+        try:
+            choices.set_secrecy(info["career"], request.form.get("mode", ""))
+        except ValueError:
+            abort(400)
+        return redirect(url_for("preseason_page", slot=slot))
+
     @app.route("/s/<slot>/preseason", methods=["GET", "POST"])
     def preseason_page(slot):
         save, info = open_save(slot)
         if request.method == "GET":
             waiting, kept, season = choices.waiting(info["career"]), test_kept(slot, info["career"]), request.args.get("season", type=int)
-            test = preview(save, waiting, also=lambda con: preseason.view(con, kept, season))["also"]
+            test = preview(save, waiting, also=lambda con: preseason.view(con, kept, season, choices.secrecy(info["career"])))["also"]
             return page("preseason.html", slot, lambda con: None, test=test, laps=test_laps(slot, save, test["result"]["season"]) if test["result"] else None,
                         waiting=any(c["kind"] == projects.TEST for c in waiting), problems=choices.problems(info["career"]))
         form = request.form

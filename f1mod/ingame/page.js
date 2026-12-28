@@ -361,10 +361,19 @@
         screen = null;
         notices(parent, data.programme);
         const area = column(parent, { flexShrink: "0" });  // redrawn by itself, so the notices stay
-        if (t.state === "plan" && t.drivers.length) return testPlan(area, t);
+        if (t.state === "plan" && t.drivers.length) { testPlan(area, t); return secrecy(parent, t); }
+        if (t.result && t.state !== "running") { testResult(area, t); return secrecy(parent, t); }
+        secrecy(parent, t);
         if (t.state === "running") return label(panel(parent, true, { flexShrink: "0" }), "The test is on. The results are here once day 3 is over and the game has saved.", { fontSize: "1.15rem" });
-        if (!t.result) return label(panel(parent, true, { flexShrink: "0" }), "No test was recorded this season. You can plan the next one here from January " + (t.season + 1) + ".", { fontSize: "1.15rem" });
-        testResult(area, t);
+        label(panel(parent, true, { flexShrink: "0" }), "No test was recorded this season. You can plan the next one here from January " + (t.season + 1) + ".", { fontSize: "1.15rem" });
+    }
+
+    // How long the other cars stay secret on the game's Car Analysis screen
+    function secrecy(parent, t) {
+        const line = row(panel(parent, false, { marginTop: "0.8rem", marginBottom: "0.8rem", flexShrink: "0" }, "0.6rem 1.1rem"));
+        label(line, "The other teams' cars", { fontWeight: "bold", marginRight: "1.2rem" });
+        const names = { race: "Secret until race 1 is over", season: "Secret all season", off: "Always show them" };
+        for (const m of t.secret.modes) press(line, names[m.key], { height: "2rem", marginRight: "0.3rem" }, m.key === t.secret.mode ? LIT : IDLE, () => { secretAt = 0; choose({ kind: "secret", mode: m.key }); });
     }
 
     // Draws part of the page again without moving the list
@@ -480,13 +489,19 @@
             label(sets, "New sets, morning and afternoon: " + own.new.map((d, i) => "day " + (i + 1) + ": " + d[0] + " and " + d[1]).join(", ") + ". Not used: " + own.left + ".", { color: C.dim, fontSize: "0.98rem", marginTop: "0.2rem", whiteSpace: "normal" });
         }
         const pace = panel(right, false, { flex: "1 1 auto" }, "0.8rem 1.1rem");
-        label(pace, "Race pace", { fontSize: "1.2rem", fontWeight: "bold" });
-        label(pace, "From long runs. Teams hide how fast they are, so it's only a hint.", { color: C.dim, margin: "0.1rem 0 0.4rem 0", whiteSpace: "normal" });
-        t.result.long.forEach((r, i) => {
+        label(pace, "How the cars look", { fontSize: "1.2rem", fontWeight: "bold" });
+        label(pace, "Only from the test. Teams can hide how fast they are.", { color: C.dim, margin: "0.1rem 0 0.4rem 0", whiteSpace: "normal" });
+        const gap = (n) => n === null ? "\u2013" : n ? "+" + n.toFixed(2) + "s" : "Best", narrow = { width: "4.6rem", flexShrink: "0", justifyContent: "flex-end", fontSize: "0.98rem" };
+        const names = row(pace, { height: "1.5rem", padding: "0 0.7rem" });
+        label(names, "", { flex: "1 1 0" });
+        for (const n of ["Race", "One lap"]) label(names, n, Object.assign({}, narrow, { color: C.dim }));
+        t.result.looks.forEach((r, i) => {
             const line = row(pace, { backgroundColor: C.row, height: "1.75rem", padding: "0 0.7rem", marginBottom: "0.15rem", borderLeft: "0.25rem solid " + r.colour });
-            label(line, String(i + 1), { width: "2rem" });
-            label(line, r.name, { flex: "1 1 0", whiteSpace: "nowrap", overflow: "hidden", color: r.yours ? C.up : C.cream });
-            label(line, i ? "+" + r.gap.toFixed(2) + "s a lap" : "Quickest", { color: C.dim });
+            label(line, String(i + 1), { width: "2rem", flexShrink: "0" });
+            label(line, r.name, { flex: "1 1 0", minWidth: "0", whiteSpace: "nowrap", overflow: "hidden", color: r.yours ? C.up : C.cream });
+            label(line, r.place, { color: C.dim, fontSize: "0.98rem", whiteSpace: "nowrap", flexShrink: "0" });
+            label(line, gap(r.race), narrow);
+            label(line, gap(r.lap), narrow);
         });
         const did = panel(parent, false, { flexShrink: "0", marginTop: "0.8rem" }, "0.8rem 1.1rem");
         label(did, "What every team did", { fontSize: "1.2rem", fontWeight: "bold", marginBottom: "0.4rem" });
@@ -495,7 +510,7 @@
             label(line, x.name, { width: "15rem", flexShrink: "0", whiteSpace: "nowrap", overflow: "hidden", color: x.yours ? C.up : C.cream });
             for (const d of x.days) {
                 const cell = column(line, { flex: "1 1 0", minWidth: "0", marginRight: "0.8rem" });
-                label(cell, d.focus + ", " + d.power.toLowerCase() + " power: " + d.drivers.join(", then ") + (d.drivers.length === 1 ? " all day" : ""), { fontSize: "0.98rem", whiteSpace: "nowrap", overflow: "hidden" });
+                label(cell, d.focus + (d.power ? ", " + d.power.toLowerCase() + " power" : "") + ": " + d.drivers.join(", then ") + (d.drivers.length === 1 ? " all day" : ""), { fontSize: "0.98rem", whiteSpace: "nowrap", overflow: "hidden" });
                 if (d.why) label(cell, d.why, { fontSize: "0.9rem", color: C.dim, whiteSpace: "nowrap", overflow: "hidden" });
             }
         }
@@ -997,6 +1012,111 @@
         backdrop = null;
     }
 
+    // ---- the other cars on the game's Car Analysis screen ----
+
+    // The game's screen compares two cars. While the others are secret, their column is made see-through and ours keeps
+    // its numbers, without the colour that says which car is better. If the screen isn't built as expected, all of it is covered.
+    let secret = null, secretAt = 0, faded = [], sign = null, cover = null, told = false, looks = 0;
+
+    function askSecret() {
+        if (Date.now() - secretAt < 5000) return;
+        secretAt = Date.now();
+        const x = new XMLHttpRequest();
+        x.onload = () => { try { secret = JSON.parse(x.responseText); } catch (e) { /* asked again soon */ } };
+        x.open("GET", PANEL.replace("engines.json", "secret.json") + "?t=" + secretAt);
+        x.send();
+    }
+
+    const words = (node) => String(node.textContent || "").replace(/\s+/g, " ").trim();
+    const hasBoxes = (node) => Array.prototype.some.call(node.childNodes, (n) => n.nodeType === 1);
+    const ours = (node) => { for (let n = node; n && n.getAttribute; n = n.parentNode) if (n.getAttribute("data-f1mod")) return true; return false; };
+
+    function onAnalysis() {
+        const crumbs = document.querySelectorAll("[class*='Breadcrumb_root']");
+        for (const node of crumbs) if (/car analysis/i.test(words(node)) && seen(rect(node))) return true;
+        if (crumbs.length || looks++ % 10) return false;
+        for (const node of document.querySelectorAll("div, span")) if (!hasBoxes(node) && /^car analysis$/i.test(words(node)) && rect(node).top < window.innerHeight * 0.12 && seen(rect(node))) return true;
+        return false;
+    }
+
+    function fade(node, name, value) {
+        if (node.style[name] === value) return;
+        if (!faded.some((f) => f[0] === node && f[1] === name)) faded.push([node, name, node.style[name]]);
+        node.style[name] = value;
+    }
+    function unfade(only) {
+        faded = faded.filter(([node, name, was]) => {
+            if (only && node !== only) return true;
+            put(node, name, was);
+            return false;
+        });
+    }
+
+    // Is this column the player's own car? "ALPINE CAR 1" for a team called Alpine
+    function myColumn(text) {
+        const plain = (s) => s.toLowerCase().replace(/ car \d+$/, "").trim(), a = plain(text), b = plain(secret.team || "");
+        return a.length > 2 && b.length > 2 && (a.indexOf(b) === 0 || b.indexOf(a) === 0);
+    }
+
+    // Hides what has to be hidden. Returns whether the screen made sense.
+    function hideRivals() {
+        const half = window.innerWidth * 0.5, texts = [];
+        for (const node of document.querySelectorAll("div, span, p")) {
+            if (hasBoxes(node) || !words(node) || ours(node)) continue;
+            const r = rect(node);
+            if (seen(r) && r.left >= half) texts.push([node, r, words(node)]);
+        }
+        const heads = texts.filter((t) => / car \d+$/i.test(t[2]) || /^grid average$/i.test(t[2]));
+        const pair = heads.filter((h) => heads.some((o) => o !== h && Math.abs(o[1].top - h[1].top) < 6)).sort((a, b) => a[1].left - b[1].left);
+        if (pair.length < 2) return false;
+        const middle = (r) => r.left + r.width / 2, wide = Math.abs(middle(pair[1][1]) - middle(pair[0][1])), under = pair[0][1].bottom - 2;
+        const display = texts.filter((t) => /^display/i.test(t[2]))[0], shown = display && texts.filter((t) => t !== display && Math.abs(t[1].top - display[1].top) < 12).map((t) => t[2]).join(" ");
+        const places = !!shown && !/value/i.test(shown);  // places on the grid say as much about the others
+        let cells = 0;
+        for (const [node, r] of texts) {
+            const column = r.top > under && pair.filter((p) => Math.abs(middle(p[1]) - middle(r)) < wide / 2)[0];
+            if (!column) continue;
+            cells++;
+            if (!places && myColumn(column[2])) {
+                if (node.style.opacity === "0") unfade(node);
+                fade(node, "color", C.cream);
+            } else fade(node, "opacity", "0");
+        }
+        return cells > 0;
+    }
+
+    function guard() {
+        askSecret();
+        const on = !!(secret && secret.hide && !overlay && onAnalysis());
+        if (!on) {
+            if (faded.length) unfade();
+            for (const node of [sign, cover]) if (node && node.parentNode) node.parentNode.removeChild(node);
+            sign = cover = null;
+            return;
+        }
+        const clear = hideRivals();
+        if (!clear && !cover) {
+            cover = box(document.body, { position: "absolute", left: "50%", top: "11.5%", width: "48%", height: "79%", zIndex: "99990", backgroundColor: C.panel, borderRadius: "0.5rem", pointerEvents: "auto" });
+            cover.setAttribute("data-f1mod", "cover");
+        } else if (clear && cover) { cover.parentNode.removeChild(cover); cover = null; }
+        if (!sign) {
+            sign = row(document.body, { position: "absolute", left: "50.6%", top: "3.2%", width: "46.8%", height: "4rem", zIndex: "99991", backgroundColor: C.panel, borderRadius: "0.45rem", borderLeft: "0.3rem solid " + C.red,
+                padding: "0 1rem", justifyContent: "space-between", fontFamily: "ParagraphFont, sans-serif", pointerEvents: "auto" });
+            sign.setAttribute("data-f1mod", "sign");
+            label(sign, secret.phase === "before" ? "The other cars are secret until the preseason test." : "The other cars are secret. Go by how they looked at the test.", { fontSize: "1.1rem" });
+            press(sign, secret.phase === "before" ? "Plan the test" : "See the test", { marginLeft: "1rem" }, LIT, () => { tab = "PRESEASON"; show(); });
+        }
+        if (!told) {  // how the screen is built, kept on this PC, so a problem can be fixed without guessing
+            told = true;
+            setTimeout(() => {
+                const x = new XMLHttpRequest();
+                x.open("POST", PANEL.replace("engines.json", "report") + "?about=analysis");
+                x.setRequestHeader("Content-Type", "text/plain");
+                x.send(JSON.stringify({ understood: clear, html: String(document.body.innerHTML).slice(0, 180000) }));
+            }, 1500);
+        }
+    }
+
     // ---- the tab in the game's bottom bar ----
 
     const inPage = (node) => !!(node && document.body.contains(node));
@@ -1178,5 +1298,6 @@
         if (overlay && navBar && navBar.contains(e.target) && !navTab.contains(e.target)) hide();
     }, true);
     window.addEventListener("scroll", pin, true);
+    setInterval(() => { try { if (document.body) guard(); } catch (e) { /* the menu is being rebuilt: try again next time */ } }, 100);
     setInterval(() => { try { tick(); } catch (e) { problem = String(e); /* the menu is being rebuilt: try again next time */ } }, 1000);
 })();

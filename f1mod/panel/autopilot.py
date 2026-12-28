@@ -43,7 +43,7 @@ class Choices:
         except ValueError:  # damaged: keep it to look at, and start again
             os.replace(self.path, self.path.with_suffix(".damaged"))
             data = {}
-        return {"careers": {}, "problems": {}, "seen": {}, "met": [], **data, "new": {"prices": {}, "name": "", "plan": None, "years": None, **data.get("new", {})}}
+        return {"careers": {}, "problems": {}, "seen": {}, "met": [], "secret": {}, **data, "new": {"prices": {}, "name": "", "plan": None, "years": None, **data.get("new", {})}}
 
     def _save(self, data: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -143,6 +143,19 @@ class Choices:
     def seen(self, slot: str) -> int | None:
         with self.lock:
             return self._load()["seen"].get(slot)
+
+    def secrecy(self, career: str) -> str:
+        """How long the other cars stay secret in this career. It's only about what's shown, so it never goes in the save."""
+        with self.lock:
+            return self._load()["secret"].get(career, "race")
+
+    def set_secrecy(self, career: str, mode: str) -> None:
+        if mode not in preseason.SECRECY:
+            raise ValueError("that isn't how long the other cars can stay secret")
+        with self.lock:
+            data = self._load()
+            data["secret"][career] = mode
+            self._save(data)
 
     def mark_seen(self, slot: str, mtime_ns: int) -> None:
         """This version of a save needs nothing more. Used after our own edits, so an undo isn't redone at once."""

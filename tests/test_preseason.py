@@ -184,6 +184,55 @@ class PreseasonTests(unittest.TestCase):
         self.assertEqual([v[2] for v in levels], sorted(v[2] for v in levels))
         self.assertEqual([v[3] for v in levels], sorted(v[3] for v in levels))
 
+    def test_what_is_known_about_the_other_cars(self):
+        at = lambda day: (go_to(self.con, day), preseason.phase(self.con))[1]
+        self.assertEqual([at(d) for d in (FIRST - 5, FIRST, LAST + 1)], ["before", "before", "after"])
+        preseason.carry_out(self.con)
+        self.assertEqual(preseason.phase(self.con), "after")
+        self.con.execute("INSERT INTO Races (RaceID, SeasonID, Day, State, TrackID) VALUES (8001, 2025, ?, 2, 1)", (LAST + 7,))
+        self.assertEqual(preseason.phase(self.con), "season")
+        hidden = lambda mode: [preseason.secret(p, mode) for p in ("before", "after", "season", "none")]
+        self.assertEqual(hidden("race"), [True, True, False, False])
+        self.assertEqual(hidden("season"), [True, True, True, False])
+        self.assertEqual(hidden("off"), [False] * 4)
+
+    def test_the_test_only_tells_what_could_be_seen(self):
+        go_to(self.con, LAST + 1)
+        shown = preseason.view(self.con, mode="race")
+        for team in shown["result"]["teams"]:
+            self.assertEqual({bool(d["power"]) for d in team["days"]}, {team["yours"]})
+            self.assertEqual({d["why"] for d in team["days"]}, {""})
+        self.assertTrue(all(d["power"] for t in preseason.view(self.con, mode="off")["result"]["teams"] for d in t["days"]))
+        looks = shown["result"]["looks"]
+        self.assertEqual(len(looks), len(shown["result"]["teams"]))
+        self.assertEqual(looks[0]["place"], "Front runner")
+        self.assertEqual(min(r["lap"] for r in looks if r["lap"] is not None), 0)
+
+    def test_low_power_makes_a_car_look_slower(self):
+        go_to(self.con, LAST + 1)
+        preseason._tables(self.con)
+        gap = {}
+        for power in ("lowest", "highest"):
+            self.con.execute("INSERT OR REPLACE INTO F1Mod_PreseasonPlan VALUES (2025, ?)", (json.dumps({"days": [{"focus": "long", "power": power, "drivers": self.mine[:2]}] * 3, "sets": None}),))
+            found = []
+            for seed in range(10):
+                self.con.execute("UPDATE Player SET UniqueSeed = ?", (seed,))
+                found.append(next(r["race"] for r in preseason._looks(preseason.run(self.con)) if r["team"] == self.team))
+            gap[power] = sum(found) / len(found)
+        self.assertGreater(gap["lowest"], gap["highest"] + 0.5)
+
+    def test_ratings_records_and_history_never_see_the_test(self):
+        results = lambda: {t: self.con.execute(f"SELECT * FROM {t}").fetchall() for (t,) in self.con.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'Races%' OR name LIKE '%RaceRecord%' OR name LIKE '%Standings%')").fetchall()}
+        go_to(self.con, LAST + 1)
+        before = results()
+        self.assertTrue(before)
+        preseason.carry_out(self.con)
+        self.assertEqual(results(), before)  # those pages are made from these tables alone
+        import inspect
+        from f1mod import archive, history, rating, results as race_results, stats
+        for module in (archive, history, rating, race_results, stats):
+            self.assertNotIn("preseason", inspect.getsource(module).lower())
+
     def test_the_clock(self):
         self.assertEqual([preseason.clock(s) for s in (0, preseason.HALF - 60, preseason.HALF, 2 * preseason.HALF)], ["10:00", "13:59", "15:00", "19:00"])
 
@@ -270,6 +319,22 @@ class PreseasonPanelTests(unittest.TestCase):
         self.assertEqual((after["state"], after["result"]), ("done", shown["result"]))
         self.assertEqual(self.client.get("/ingame/preseason.json").get_json(), laps)
         self.assertEqual(self.close_the_game(), [])
+
+    def test_the_other_cars_stay_secret(self):
+        ask = lambda: self.client.get("/ingame/secret.json").get_json()
+        self.assertEqual((ask()["hide"], ask()["phase"]), (True, "before"))
+        cars = lambda: self.client.get("/s/save12/teams/cars").get_data(as_text=True)
+        self.assertIn('class="spoiled"', cars())
+        self.assertNotIn('class="spoiled"', self.client.get("/s/save12/results").get_data(as_text=True))
+        reply = self.client.post("/ingame/choose", data=json.dumps({"kind": "secret", "mode": "off"})).get_json()
+        self.assertEqual((reply["test"]["secret"]["mode"], reply["programme"]["waiting"]), ("off", []))
+        self.assertFalse(ask()["hide"])
+        self.assertNotIn('class="spoiled"', cars())
+        page = self.client.get("/s/save12/preseason").get_data(as_text=True)
+        token = page.split('name="token" value="')[1].split('"')[0]
+        self.assertEqual(self.client.post("/s/save12/preseason/secret", data={"token": token, "mode": "x"}).status_code, 400)
+        self.client.post("/s/save12/preseason/secret", data={"token": token, "mode": "season"})
+        self.assertTrue(ask()["hide"])
 
     def test_going_back_forgets_the_test(self):
         self.edit(go_to, LAST + 1)

@@ -43,6 +43,11 @@
 <section class="card"><p>No test was recorded this season. The next one comes before the first race of {{ test.season + 1 }}, and you can plan it here from January.</p></section>
 {% endif %}
 
+<section class="card"><h2>The other cars</h2>
+  <p>Choose how long you don't know how good the other teams' cars are. It covers the game's Car Analysis screen, and the Cars and R&amp;D pages here. Your own car always shows.</p>
+  <form method="post" action="{{ url_for('secrecy_saved', slot=slot) }}" class="toolbar"><input type="hidden" name="token" value="{{ token }}">
+    {% for m in test.secret.modes %}<button class="btn {{ 'primary' if m.key == test.secret.mode }}" name="mode" value="{{ m.key }}" aria-pressed="{{ 'true' if m.key == test.secret.mode else 'false' }}">{{ {"race": "Secret until race 1 is over", "season": "Secret all season", "off": "Always show them"}[m.key] }}</button>{% endfor %}</form>
+</section>
 {% if test.result %}{% set r = test.result %}
 {% if test.seasons | length > 1 %}<nav class="toolbar" aria-label="Season">{% for s in test.seasons %}<a class="btn {{ 'primary' if s == r.season }}" href="{{ url_for('preseason_page', slot=slot, season=s) }}">{{ s }}</a>{% endfor %}</nav>{% endif %}
 <section class="card" id="live">
@@ -63,9 +68,9 @@
     {% if test.state == "due" and r.season == test.season %}<p><strong>It goes in when you close the game.</strong></p>{% endif %}
     <h3>Your days</h3><ol>{% for d in r.plan %}<li>{{ d.focus }}, {{ d.power | lower }} engine power: {{ d.drivers | join(", then ") }}{{ " all day" if d.drivers | length == 1 }}</li>{% endfor %}</ol>
   </section>
-  <section class="card"><h2>Race pace</h2>
-    <p class="help">From each team's longest runs, as if they were all on new C3 tyres. Teams hide how fast they are by carrying extra fuel, so take it as a hint and not a promise.</p>
-    <table class="tower"><tbody>{% for x in r.long %}<tr class="{{ 'highlight' if x.yours }}"><td>{{ loop.index }}</td><td>{{ team(x) }}</td><td>{{ "Quickest" if loop.first else "+%.2fs a lap" | format(x.gap) }}</td></tr>{% endfor %}</tbody></table>
+  <section class="card" id="looks"><h2>How the cars look</h2>
+    <p class="help">This only uses what happened at the test: each team's longest runs, as if they were all on new C3 tyres, and its fastest lap. Race pace counts for more. A team that ran little power or carried extra fuel is better than it looks here.</p>
+    <div class="scroll"><table class="tower"><thead><tr><th></th><th>Team</th><th>Looks like</th><th>Race pace</th><th>One lap</th><th>Lost</th></tr></thead><tbody>{% for x in r.looks %}<tr class="{{ 'highlight' if x.yours }}"><td>{{ loop.index }}</td><td>{{ team(x) }}</td><td>{{ x.place }}</td>{% for g in (x.race, x.lap) %}<td>{{ "–" if g is none else "Best" if not g else "+%.2fs" | format(g) }}</td>{% endfor %}<td>{{ x.lost ~ " min" if x.lost else "–" }}</td></tr>{% endfor %}</tbody></table></div>
   </section>
 </div>
 <section class="card"><h2>All three days</h2>{{ times(r.table) }}</section>
@@ -74,9 +79,9 @@
   {{ times(d.table) }}
   {% if d.stops %}<h3>Problems</h3><ul>{% for s in d.stops %}<li>{{ s.at }} {{ s.name }}, {{ s.driver }}: {{ s.what | lower }}, {{ s.lost }} minutes lost</li>{% endfor %}</ul>{% endif %}
 </section>{% endfor %}
-<section class="card"><h2>What every team did</h2><div class="scroll"><table>
+<section class="card"><h2>What every team did</h2>{% if test.secret.on and r.season == test.season %}<p class="muted">Only what could be seen from outside. Their engine power and reasons come out when their cars do.</p>{% endif %}<div class="scroll"><table>
   <thead><tr><th>Team</th>{% for d in r.days %}<th>Day {{ loop.index }}</th>{% endfor %}</tr></thead>
-  <tbody>{% for x in r.teams %}<tr class="{{ 'highlight' if x.yours }}"><td>{{ team(x) }}</td>{% for d in x.days %}<td><strong>{{ d.focus }}</strong> <span class="muted">{{ d.power | lower }} power</span><br>{{ d.drivers | join(", then ") }}{{ " all day" if d.drivers | length == 1 }}{% if d.why %}<br><span class="muted">{{ d.why }}</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  <tbody>{% for x in r.teams %}<tr class="{{ 'highlight' if x.yours }}"><td>{{ team(x) }}</td>{% for d in x.days %}<td><strong>{{ d.focus }}</strong> {% if d.power %}<span class="muted">{{ d.power | lower }} power</span>{% endif %}<br>{{ d.drivers | join(", then ") }}{{ " all day" if d.drivers | length == 1 }}{% if d.why %}<br><span class="muted">{{ d.why }}</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
 </table></div></section>
 <section class="card"><h2>Tyres</h2>
   <p class="help">Every car gets 35 sets for the three days, as in the real tests, and each team picks its own mix before it starts. C1 is the hardest and C5 the softest. Harder tyres are slower but last longer. A session can only use its share of the new sets, so cars also go out on used ones.</p>
