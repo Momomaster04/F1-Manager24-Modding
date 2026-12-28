@@ -172,7 +172,7 @@ def note_test(choices: Choices, path: Path, career: str) -> dict | None:
                 projects.apply_choices(con, waiting)
             season, old = projects._season(con), kept.get(career)
             now = preseason.state(con)
-            new = old if now == "due" and old and old["season"] == season else preseason.run(con) if now == "due" else None
+            new = old if now == "due" and old and old["season"] == season and old.get("version") == preseason.VERSION else preseason.run(con) if now == "due" else None
         if new != old:
             kept = {**kept, career: new} if new else {c: r for c, r in kept.items() if c != career}
             file.parent.mkdir(parents=True, exist_ok=True)

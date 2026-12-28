@@ -71,7 +71,7 @@ class PreseasonTests(unittest.TestCase):
         self.assertEqual(len(result["days"]), 3)
         for day in result["days"]:
             busy = {}
-            for team, _, _, start, laps, _ in day["runs"]:
+            for team, _, _, start, laps, *_ in day["runs"]:
                 self.assertGreaterEqual(start, busy.get(team, 0))  # one car per team, so never two runs at once
                 busy[team] = start + sum(laps) / 1000
                 self.assertLess(busy[team], 2 * preseason.HALF + 600)
@@ -84,7 +84,7 @@ class PreseasonTests(unittest.TestCase):
     def test_a_full_day_and_a_half_day(self):
         one = self.mine[0]
         other = self.mine[-1]
-        done, problems = self.plan([{"focus": "long", "drivers": [one, one]}, {"focus": "fast", "drivers": [other, one]}, {"focus": "reliability", "drivers": [other, other]}])
+        done, problems = self.plan([{"focus": "long", "drivers": [one, one]}, {"focus": "fast", "drivers": [other, one]}, {"focus": "reliability", "drivers": [other, self.mine[1]]}])
         self.assertEqual(problems, [])
         self.assertEqual(len(done), 3)
         self.assertFalse(projects.is_on(self.con))
@@ -93,10 +93,14 @@ class PreseasonTests(unittest.TestCase):
         self.assertEqual({r[1] for r in days[0]}, {one})
         self.assertEqual({r[1] for r in days[1] if r[3] < preseason.HALF}, {other})
         self.assertEqual({r[1] for r in days[1] if r[3] >= preseason.HALF} - {one}, set())
-        self.assertEqual({r[1] for r in days[2]}, {other})
+        self.assertEqual({r[1] for r in days[2] if r[3] >= preseason.HALF} - {self.mine[1]}, set())
 
     def test_the_plan_is_checked(self):
-        good = {"focus": "long", "drivers": [self.mine[0]] * 2}
+        good = {"focus": "long", "drivers": self.mine[:2]}
+        full = {"focus": "long", "drivers": [self.mine[0]] * 2}
+        with self.assertRaisesRegex(ValueError, "a day and a half"):
+            preseason.read_days(self.con, [full, full, {"focus": "long", "drivers": [self.mine[1]] * 2}])
+        self.assertEqual(len(preseason.read_days(self.con, [full, good, {"focus": "long", "drivers": [self.mine[1]] * 2}])), 3)
         for bad in (None, [good] * 2, [good, good, {**good, "focus": "x"}], [good, good, {**good, "drivers": [999999, self.mine[0]]}], [good, good, {**good, "drivers": [self.mine[0]]}], ["a", "b", "c"]):
             with self.assertRaises(ValueError):
                 projects.read_choice(self.con, {"kind": "test", "season": 2025, "days": bad}, 0)
@@ -119,9 +123,37 @@ class PreseasonTests(unittest.TestCase):
         for team, part, known in self.con.execute("SELECT TeamID, PartType, PartKnowledge FROM Parts_Designs JOIN Parts_CarLoadout USING (DesignID, TeamID, PartType)"):
             self.assertAlmostEqual(known, result["rewards"]["known"][str(team)] if 3 <= part <= 8 else 0)
 
+    def test_every_season_follows_the_real_rules(self):
+        go_to(self.con, LAST + 1)
+        for seed in range(25):
+            self.con.execute("UPDATE Player SET UniqueSeed = ?", (seed,))
+            result = preseason.run(self.con)
+            for team, plan in result["plans"].items():
+                halves = [w for d in plan for w in d["drivers"]]
+                self.assertLessEqual(max(halves.count(w) for w in halves), preseason.MOST_HALVES)
+                sets = result["ordered"][team]
+                self.assertEqual((sum(sets.values()), sets[preseason.WET]), (35, 1))
+                for tyre in preseason.TYRES:  # never more new sets of a compound than were ordered
+                    self.assertLessEqual(sum(r[0] == int(team) and r[2] == tyre and r[6] == 0 for d in result["days"] for r in d["runs"]), sets[tyre])
+            for row in preseason.summary(result)["tyres"]:
+                self.assertLessEqual(max(n for d in row["new"] for n in d), 10)
+
+    def test_the_clock(self):
+        self.assertEqual([preseason.clock(s) for s in (0, preseason.HALF - 60, preseason.HALF, 2 * preseason.HALF)], ["10:00", "13:59", "15:00", "19:00"])
+
+    def test_a_bad_day_changes_what_a_rival_does_next(self):
+        import random
+        drivers, team = [{"id": 1}, {"id": 2}], {"lasts": 0.8, "pace": 0}
+        day = lambda lost, laps: [{"focus": "long", "drivers": [1, 2], "laps": laps, "lost": lost}]
+        choices = lambda before: [preseason._rival_day(1, drivers, team, before, False, random.Random(i)) for i in range(400)]
+        reliable = lambda found: sum(c["focus"] == "reliability" for c in found)
+        self.assertGreater(reliable(choices(day(200, {1: 60, 2: 60}))), 1.5 * reliable(choices(day(0, {1: 60, 2: 60}))))
+        behind = [w for c in choices(day(0, {1: 80, 2: 10})) for w in c["drivers"]]
+        self.assertGreater(behind.count(2), behind.count(1))
+
     def test_what_a_day_is_for_matters(self):
         teams = {t: {"maker": 1} for t in (1, 2, 3)}
-        days = [{"runs": [[t, 1, "S", 0, [90000] * 100, True] for t in teams]} for _ in range(3)]
+        days = [{"runs": [[t, 1, "C3", 0, [90000] * 100, True, 0] for t in teams]} for _ in range(3)]
         got = preseason._rewards(days, {t: [{"focus": f}] * 3 for t, f in zip(teams, ("long", "fast", "reliability"))}, teams)
         self.assertGreater(got["known"][1], got["known"][3])
         self.assertGreater(got["known"][3], got["known"][2])
@@ -171,7 +203,8 @@ class PreseasonPanelTests(unittest.TestCase):
         shown = self.client.get("/ingame/engines.json").get_json()["test"]
         self.assertEqual((shown["state"], shown["chosen"]), ("plan", False))
         who = shown["drivers"][0]["id"]
-        days = [{"focus": "fast", "drivers": [who, who]}] * 3
+        other = shown["drivers"][1]["id"]
+        days = [{"focus": "fast", "drivers": [who, other]}] * 3
         shown = self.client.post("/ingame/choose", data=json.dumps({"kind": "test", "season": 2025, "days": days})).get_json()
         self.assertEqual((shown["test"]["days"], shown["programme"]["problems"]), (days, []))
         self.assertEqual(self.client.get("/ingame/preseason.json").status_code, 404)
@@ -202,12 +235,12 @@ class PreseasonPanelTests(unittest.TestCase):
         page = self.client.get("/s/save12/preseason").get_data(as_text=True)
         self.assertIn("Your plan", page)
         token, who = page.split('name="token" value="')[1].split('"')[0], page.split('<option value="')[1].split('"')[0]
-        form = {"token": token, **{f"focus_{i}": "long" for i in range(3)}, **{f"driver_{i}_{h}": who for i in range(3) for h in (0, 1)}}
+        form = {"token": token, **{f"focus_{i}": "long" for i in range(3)}, **{f"driver_{i}_{h}": str(int(who) + h) for i in range(3) for h in (0, 1)}}
         self.assertEqual(self.client.post("/s/save12/preseason", data={**form, "token": "x"}).status_code, 403)
         self.assertIn("every half day needs", self.client.post("/s/save12/preseason", data={**form, "driver_0_0": "zz"}, follow_redirects=True).get_data(as_text=True).lower())
         self.client.post("/s/save12/preseason", data=form)
         with Save.load(self.path).read() as con:
-            self.assertEqual(json.loads(con.execute("SELECT Days FROM F1Mod_PreseasonPlan").fetchone()[0]), [{"focus": "long", "drivers": [int(who)] * 2}] * 3)
+            self.assertEqual(json.loads(con.execute("SELECT Days FROM F1Mod_PreseasonPlan").fetchone()[0]), [{"focus": "long", "drivers": [int(who), int(who) + 1]}] * 3)
         self.edit(go_to, LAST + 1)
         page = self.client.get("/s/save12/preseason").get_data(as_text=True)
         self.assertIn("live timing", page)

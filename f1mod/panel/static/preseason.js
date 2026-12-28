@@ -42,9 +42,10 @@
   }
 
   function draw() {
-    const rows = standing(now), best = rows.length ? rows[0].best : 0;
+    const rows = standing(now >= LENGTH ? Infinity : now), best = rows.length ? rows[0].best : 0;
     slider.value = now;
-    find("clock").textContent = clock(Math.min(now, LENGTH - 1));
+    find("clock").textContent = clock(now);
+    find("half").textContent = now < data.half ? "Morning" : "Afternoon";
     for (const b of live.querySelectorAll("[data-day]")) b.setAttribute("aria-pressed", String(Number(b.dataset.day) === day));
     tower.replaceChildren(...rows.map((r, i) => {
       const line = document.createElement("div"), team = data.teams[r.team];

@@ -600,7 +600,10 @@ main:has(.records) { max-width: 1500px; }
 .test-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .test-row .time { font: 700 16px/1 var(--head); text-align: right; font-variant-numeric: tabular-nums; }
 .test-row .rubber { text-align: center; font-weight: 700; }
-.tyre-S { color: #ff5b5b; } .tyre-M { color: #ffd23f; } .tyre-H { color: #fff; }
+.tyre-C5 { color: #ff5b5b; } .tyre-C4 { color: #ff9d5c; } .tyre-C3 { color: #ffd23f; } .tyre-C2 { color: #fff; } .tyre-C1 { color: #aeb6c6; } .tyre-I { color: #46d483; }
+.test-half { color: var(--muted); min-width: 66px; text-align: right; }
+.tyre-table th, .tyre-table td { text-align: center; white-space: nowrap; }
+.tyre-table th:first-child, .tyre-table td:first-child { text-align: left; }
 .test-row .where { color: var(--muted); font-size: 13px; }
 .test-row.out .where { color: var(--good); }
 @media (max-width: 640px) { .test-row { grid-template-columns: 30px 5px minmax(0, 1fr) 80px 20px; } .test-row > :nth-child(n+6) { display: none; } }

@@ -354,7 +354,7 @@
 
     // The plan as it's being changed, and the day being played back: these have to outlive a redraw
     let plan = null, planFor = "", laps = null, lapsFor = 0, replayDay = 0, replayAt = 0, replaying = null, screen = null;
-    const TYRE = { S: "#ff5b5b", M: "#ffd23f", H: "#ffffff" };
+    const TYRE = { C5: "#ff5b5b", C4: "#ff9d5c", C3: "#ffd23f", C2: "#ffffff", C1: "#aeb6c6" };
 
     function preseason(parent, data) {
         const t = data.test;
@@ -371,7 +371,7 @@
         if (!plan || planFor !== saved) { plan = JSON.parse(saved); planFor = saved; }
         const top = panel(parent, true, { marginBottom: "0.8rem", flexShrink: "0" }, "0.8rem 1.2rem");
         label(top, "Preseason test, " + t.dates[0] + " to " + t.dates[1], { fontSize: "1.3rem", fontWeight: "bold" });
-        label(top, "Eight hours a day with one car per team. Pick who drives each half, and what the day is for.", { color: C.dim, marginTop: "0.2rem" });
+        label(top, "10:00 to 14:00 and 15:00 to 19:00 each day, one car per team. Pick who drives each half, and what the day is for. Nobody can do more than a day and a half.", { color: C.dim, marginTop: "0.2rem" });
         const days = row(parent, { alignItems: "stretch", flexShrink: "0" });
         const again = () => refreshPlan(parent, t);
         plan.forEach((d, i) => {
@@ -389,6 +389,8 @@
             label(card, t.focus.filter((f) => f.key === d.focus)[0].about, { color: C.dim, marginTop: "0.2rem", whiteSpace: "normal" });
         });
         const foot = row(parent, { marginTop: "0.9rem", flexShrink: "0" });
+        const halves = [].concat.apply([], plan.map((d) => d.drivers)), over = t.drivers.filter((p) => halves.filter((h) => h === p.id).length > t.most)[0];
+        if (over) { box(foot, { color: C.dark, fontSize: "1.1rem", fontWeight: "bold" }, over.name + " is down for more than a day and a half, so this can't be saved yet."); return; }
         if (JSON.stringify(plan) !== saved || !t.chosen) press(foot, "Save the plan", { height: "2.6rem", padding: "0 2rem", fontWeight: "bold" }, { backgroundColor: C.red, color: C.cream }, () => choose({ kind: "test", season: t.season, days: plan }));
         box(foot, { color: C.dark, fontSize: "1.05rem", marginLeft: "0.9rem" }, t.chosen ? "This is your plan." : "This is what happens if you leave it alone.");
     }
@@ -442,6 +444,13 @@
         label(got, t.result.season + " test: what you got", { fontSize: "1.2rem", fontWeight: "bold", marginBottom: "0.3rem" });
         for (const g of t.result.gains) label(got, g, { whiteSpace: "normal", marginTop: "0.2rem" });
         if (t.state === "due") label(got, "It goes in when you close the game.", { color: C.up, marginTop: "0.4rem" });
+        const own = t.result.tyres.filter((x) => x.yours)[0];
+        if (own) {
+            const sets = panel(right, false, { marginBottom: "0.7rem" }, "0.6rem 1.1rem"), kinds = row(sets, {});
+            label(kinds, "35 tyre sets", { fontWeight: "bold", marginRight: "1rem", whiteSpace: "nowrap" });
+            for (const c of ["C1", "C2", "C3", "C4", "C5"]) { label(kinds, c, { color: TYRE[c], fontWeight: "bold", marginRight: "0.3rem" }); label(kinds, String(own.ordered[c]), { marginRight: "0.9rem" }); }
+            label(sets, "New sets, morning and afternoon: " + own.new.map((d, i) => "day " + (i + 1) + ": " + d[0] + " and " + d[1]).join(", ") + ". Not used: " + own.left + ".", { color: C.dim, fontSize: "0.98rem", marginTop: "0.2rem", whiteSpace: "normal" });
+        }
         const pace = panel(right, false, { flex: "1 1 auto" }, "0.8rem 1.1rem");
         label(pace, "Race pace", { fontSize: "1.2rem", fontWeight: "bold" });
         label(pace, "From long runs. Teams hide how fast they are, so it's only a hint.", { color: C.dim, margin: "0.1rem 0 0.4rem 0", whiteSpace: "normal" });
@@ -451,6 +460,17 @@
             label(line, r.name, { flex: "1 1 0", whiteSpace: "nowrap", overflow: "hidden", color: r.yours ? C.up : C.cream });
             label(line, i ? "+" + r.gap.toFixed(2) + "s a lap" : "Quickest", { color: C.dim });
         });
+        const did = panel(parent, false, { flexShrink: "0", marginTop: "0.8rem" }, "0.8rem 1.1rem");
+        label(did, "What every team did", { fontSize: "1.2rem", fontWeight: "bold", marginBottom: "0.4rem" });
+        for (const x of t.result.teams) {
+            const line = row(did, { backgroundColor: C.row, padding: "0.35rem 0.7rem", marginBottom: "0.15rem", borderLeft: "0.25rem solid " + x.colour });
+            label(line, x.name, { width: "15rem", flexShrink: "0", whiteSpace: "nowrap", overflow: "hidden", color: x.yours ? C.up : C.cream });
+            for (const d of x.days) {
+                const cell = column(line, { flex: "1 1 0", minWidth: "0", marginRight: "0.8rem" });
+                label(cell, d.focus + ": " + d.drivers.join(", then ") + (d.drivers.length === 1 ? " all day" : ""), { fontSize: "0.98rem", whiteSpace: "nowrap", overflow: "hidden" });
+                if (d.why) label(cell, d.why, { fontSize: "0.9rem", color: C.dim, whiteSpace: "nowrap", overflow: "hidden" });
+            }
+        }
         if (lapsFor !== t.result.season) { laps = null; replayAt = 0; fetchLaps(t.result.season); }
         paintReplay();
     }
@@ -495,10 +515,10 @@
         if (!screen) return;
         const s = screen;
         if (!laps) { s.news.textContent = "Loading\u2026"; return; }
-        const day = laps.days[replayDay], rows = standing(day, replayAt), best = rows.length ? rows[0].best : 0;
+        const day = laps.days[replayDay], rows = standing(day, replayAt >= laps.half * 2 ? Infinity : replayAt), best = rows.length ? rows[0].best : 0;
         const flag = day.flags.some((f) => replayAt >= f[0] && replayAt < f[1]), last = day.events.filter((e) => e[0] <= replayAt && replayAt - e[0] < 1500).pop();
         s.play.textContent = replaying ? "Pause" : "Watch";
-        s.time.textContent = testClock(Math.min(replayAt, laps.half * 2 - 1));
+        s.time.textContent = testClock(replayAt);
         s.news.textContent = (flag ? "RED FLAG  " : "") + (last ? laps.teams[last[1]].name + ": " + last[3].toLowerCase() : "");
         s.news.style.color = flag ? C.down : C.cream;
         s.done.style.width = (replayAt / laps.half / 2 * 100).toFixed(1) + "%";

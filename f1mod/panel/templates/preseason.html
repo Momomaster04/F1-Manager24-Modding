@@ -9,14 +9,14 @@
 {% endmacro %}
 {% block content %}
 <h1>Preseason</h1>
-<p class="muted">Three days of eight hours before the first race, one car per team.{% if test.dates %} The {{ test.season }} test runs from {{ test.dates[0] }} to {{ test.dates[1] }}.{% endif %}</p>
+<p class="muted">Three days before the first race, one car per team. Each day runs from 10:00 to 14:00 and from 15:00 to 19:00.{% if test.dates %} The {{ test.season }} test runs from {{ test.dates[0] }} to {{ test.dates[1] }}.{% endif %}</p>
 {% for p in problems %}<section class="warning"><p>{{ p }}</p></section>{% endfor %}
 
 {% if test.state == "plan" and test.drivers %}
 <section class="card">
   <h2>Your plan</h2>
   {% if waiting %}<p><strong>Waiting: it goes in when you close the game.</strong></p>{% elif not test.chosen %}<p>This is what happens if you leave it alone.</p>{% endif %}
-  <p class="help">Pick one driver for the morning and one for the afternoon. The same driver twice is a full day. Long runs teach your team about the parts on the car now. Fast laps teach it for your next parts. Reliability makes your engine last longer, and helps every team that uses it.</p>
+  <p class="help">Pick one driver for the morning and one for the afternoon. The same driver twice is a full day, and nobody can do more than a day and a half. Long runs teach your team about the parts on the car now. Fast laps teach it for your next parts. Reliability makes your engine last longer, and helps every team that uses it.</p>
   <form method="post"><input type="hidden" name="token" value="{{ token }}">
     <div class="test-days">
       {% for d in test.days %}{% set day = loop.index0 %}
@@ -27,7 +27,7 @@
         <label>Work on<select name="focus_{{ day }}">{% for f in test.focus %}<option value="{{ f.key }}" {{ 'selected' if f.key == d.focus }}>{{ f.name }}: {{ f.about | lower }}</option>{% endfor %}</select></label>
       </fieldset>{% endfor %}
     </div>
-    <button class="btn primary">Save the plan</button>
+    <button class="btn primary">Save the plan</button> <span class="warn-text" data-most="{{ test.most }}" aria-live="polite"></span>
   </form>
 </section>
 {% elif test.state == "running" %}
@@ -44,7 +44,7 @@
     <button type="button" class="btn primary" data-play>Watch</button>
     {% for d in r.days %}<button type="button" class="btn" data-day="{{ loop.index0 }}">Day {{ loop.index }}</button>{% endfor %}
     <input type="range" min="0" max="28800" value="0" step="30" aria-label="Time of day" data-time>
-    <strong class="test-clock" data-clock>10:00</strong>
+    <span class="test-half" data-half>Morning</span> <strong class="test-clock" data-clock>10:00</strong>
     <button type="button" class="btn" data-end>Skip to the end</button>
   </div>
   <p class="test-news" data-news aria-live="polite">&nbsp;</p>
@@ -57,7 +57,7 @@
     <h3>Your days</h3><ol>{% for d in r.plan %}<li>{{ d.focus }}: {{ d.drivers | join(", then ") }}{{ " all day" if d.drivers | length == 1 }}</li>{% endfor %}</ol>
   </section>
   <section class="card"><h2>Race pace</h2>
-    <p class="help">From runs of eight laps or more, as if they were all on medium tyres. Teams hide how fast they are by carrying extra fuel, so take it as a hint and not a promise.</p>
+    <p class="help">From each team's longest runs, as if they were all on new C3 tyres. Teams hide how fast they are by carrying extra fuel, so take it as a hint and not a promise.</p>
     <table class="tower"><tbody>{% for x in r.long %}<tr class="{{ 'highlight' if x.yours }}"><td>{{ loop.index }}</td><td>{{ team(x) }}</td><td>{{ "Quickest" if loop.first else "+%.2fs a lap" | format(x.gap) }}</td></tr>{% endfor %}</tbody></table>
   </section>
 </div>
@@ -67,6 +67,17 @@
   {{ times(d.table) }}
   {% if d.stops %}<h3>Problems</h3><ul>{% for s in d.stops %}<li>{{ s.at }} {{ s.name }}, {{ s.driver }}: {{ s.what | lower }}, {{ s.lost }} minutes lost</li>{% endfor %}</ul>{% endif %}
 </section>{% endfor %}
+<section class="card"><h2>What every team did</h2><div class="scroll"><table>
+  <thead><tr><th>Team</th>{% for d in r.days %}<th>Day {{ loop.index }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for x in r.teams %}<tr class="{{ 'highlight' if x.yours }}"><td>{{ team(x) }}</td>{% for d in x.days %}<td><strong>{{ d.focus }}</strong><br>{{ d.drivers | join(", then ") }}{{ " all day" if d.drivers | length == 1 }}{% if d.why %}<br><span class="muted">{{ d.why }}</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table></div></section>
+<section class="card"><h2>Tyres</h2>
+  <p class="help">Every car gets 35 sets for the three days, as in the real tests, and each team picks its own mix before it starts. C1 is the hardest and C5 the softest. Harder tyres are slower but last longer. A session can only use its share of the new sets, so cars also go out on used ones.</p>
+  <div class="scroll"><table class="tyre-table">
+  <thead><tr><th rowspan="2">Team</th><th colspan="6">Sets picked</th>{% for d in r.days %}<th colspan="2">Day {{ loop.index }} new sets</th>{% endfor %}<th rowspan="2">Not used</th></tr>
+  <tr>{% for c in ("C1", "C2", "C3", "C4", "C5") %}<th class="tyre-{{ c }}">{{ c }}</th>{% endfor %}<th class="tyre-I">Inter</th>{% for d in r.days %}<th>AM</th><th>PM</th>{% endfor %}</tr></thead>
+  <tbody>{% for x in r.tyres %}<tr class="{{ 'highlight' if x.yours }}"><td>{{ team(x) }}</td>{% for c in ("C1", "C2", "C3", "C4", "C5", "Intermediate") %}<td>{{ x.ordered[c] }}</td>{% endfor %}{% for d in x.new %}{% for n in d %}<td>{{ n }}</td>{% endfor %}{% endfor %}<td>{{ x.left }}</td></tr>{% endfor %}</tbody>
+  </table></div></section>
 <section class="card"><h2>Laps</h2><div class="scroll"><table class="tower">
   <thead><tr><th></th><th>Team</th>{% for d in r.days %}<th>Day {{ loop.index }}</th>{% endfor %}<th>Total</th></tr></thead>
   <tbody>{% for x in r.laps %}<tr class="{{ 'highlight' if x.yours }}"><td>{{ loop.index }}</td><td>{{ team(x) }}</td>{% for n in x.each %}<td>{{ n }}</td>{% endfor %}<td><strong>{{ x.laps }}</strong></td></tr>{% endfor %}</tbody>
@@ -74,4 +85,16 @@
 <script type="application/json" id="test-laps">{{ laps | tojson }}</script>
 <script src="{{ url_for('static', filename='preseason.js') }}"></script>
 {% endif %}
+<script>
+for (const note of document.querySelectorAll("[data-most]")) {
+  const form = note.closest("form"), button = form.querySelector("button"), drivers = [...form.querySelectorAll("select[name^=driver]")];
+  const check = () => {
+    const over = drivers.find((s) => drivers.filter((o) => o.value === s.value).length > Number(note.dataset.most));
+    note.textContent = over ? over.selectedOptions[0].textContent + " is down for more than a day and a half" : "";
+    button.disabled = Boolean(over);
+  };
+  form.addEventListener("change", check);
+  check();
+}
+</script>
 {% endblock %}
